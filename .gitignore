@@ -1,0 +1,7 @@
+node_modules/
+# types the engine lays beside a loaded mod
+mods/*/.claude-plugin/types/
+.DS_Store
+*.log
+.superpowers/
+.worktrees/

@@ -1,0 +1,26 @@
+{
+  "name": "hokanosekai-mods",
+  "owner": {
+    "name": "Hokanosekai"
+  },
+  "plugins": [
+    {
+      "name": "better-line",
+      "source": "./mods/better-line",
+      "description": "One status line above the prompt: repo and branch, model and effort, context, 5-hour and 7-day plan usage, session cost.",
+      "category": "development"
+    },
+    {
+      "name": "account-switch",
+      "source": "./mods/account-switch",
+      "description": "Switch the logged-in Claude account of a config dir with saved profiles: /account save, /account use, active profile in the status line.",
+      "category": "development"
+    },
+    {
+      "name": "remind",
+      "source": "./mods/remind",
+      "description": "Dated reminders Claude keeps in context until done: once a day, per project or global, with lead time, recurrence, a side panel and a status line.",
+      "category": "development"
+    }
+  ]
+}

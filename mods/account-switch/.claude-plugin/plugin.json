@@ -1,0 +1,6 @@
+{
+  "name": "account-switch",
+  "version": "0.1.0",
+  "description": "Switch the logged-in account of a config dir by swapping credentials profile files.",
+  "author": { "name": "Hokanosekai", "url": "https://github.com/hokanosekai" }
+}
