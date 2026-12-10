@@ -1,0 +1,49 @@
+{
+  "name": "android-adb",
+  "version": "0.4.0",
+  "description": "Inspect and control Android apps through explicit, bounded ADB actions.",
+  "author": {
+    "name": "Hokanosekai",
+    "email": "hokanosekai@proton.me",
+    "url": "https://github.com/hokanosekai"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "adb_path": {
+      "title": "ADB executable path",
+      "type": "string",
+      "default": "adb",
+      "description": "ADB executable path."
+    },
+    "default_serial": {
+      "title": "Default device serial",
+      "type": "string",
+      "default": "",
+      "description": "Preferred device serial when it is connected and authorized."
+    },
+    "logcat_lines": {
+      "title": "Logcat lines",
+      "type": "number",
+      "default": 200,
+      "description": "Maximum lines returned by a logcat snapshot."
+    },
+    "output_max_chars": {
+      "title": "Maximum output characters",
+      "type": "number",
+      "default": 8000,
+      "description": "Maximum characters returned for process output."
+    },
+    "app_id_override": {
+      "title": "Application ID override",
+      "type": "string",
+      "default": "",
+      "description": "Application ID used when Gradle configuration cannot be resolved statically."
+    },
+    "live_capture_ms": {
+      "title": "Live capture interval (ms)",
+      "type": "number",
+      "default": 1000,
+      "description": "Interval of the live screen capture in the /adb Application view, 500 ms minimum. The UI tree refreshes every third capture."
+    }
+  }
+}

@@ -21,6 +21,12 @@
       "source": "./mods/remind",
       "description": "Dated reminders Claude keeps in context until done: once a day, per project or global, with lead time, recurrence, a side panel and a status line.",
       "category": "development"
+    },
+    {
+      "name": "android-adb",
+      "source": "./mods/android-adb",
+      "description": "Inspect and control Android apps through explicit, bounded ADB actions: devices, logs, UI tree, screenshots, taps, recordings, deploy, with a fail-closed Bash guard.",
+      "category": "development"
     }
   ]
 }
