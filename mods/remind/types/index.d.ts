@@ -26,7 +26,7 @@ declare module 'claude-code' {
         expanded: string[] // ids whose note is open
         rowsOpen: string[] // Later rows whose actions are shown
         path: string // the reminders file, as the footer shows it (~ for the home folder)
-        confirm: string | null // id waiting for the inline delete confirmation
+        confirm: string | null // id waiting for the inline delete confirmation, or 'end:' + id for the end-of-series one
         showDeleted: boolean
         error: string | null // last failed action, one line
       }>

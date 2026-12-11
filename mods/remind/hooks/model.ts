@@ -19,7 +19,7 @@ export type Reminder = {
   createdBy: By
   done: string | null
   deleted: string | null
-  history: { done: string; by: By }[]
+  history: { done: string; by: By; result?: string }[] // result: what the check found, 1..200 chars
 }
 export type RemindFile = { version: 1; reminders: Reminder[] }
 export const FILE_VERSION = 1
@@ -47,6 +47,14 @@ function cleanTitle(s: string): string {
 export function normalizeTitle(s: string): string | { error: string } {
   const t = cleanTitle(s)
   if (t.length < 1 || t.length > 120) return err('title must be 1 to 120 characters after cleanup')
+  return t
+}
+
+// The result of a check, stored in a history entry: cleaned like a title, at most 200 characters. '' means none.
+export const RESULT_MAX = 200
+export function normalizeResult(s: string): string | { error: string } {
+  const t = cleanTitle(s)
+  if (t.length > RESULT_MAX) return err(`result must be at most ${RESULT_MAX} characters`)
   return t
 }
 
@@ -188,6 +196,13 @@ export function parseFile(text: string): { file: RemindFile } | { corrupt: strin
       const e = h as Record<string, unknown> | null
       if (typeof e !== 'object' || e === null || typeof e.done !== 'string' || parseIso(e.done) === null || (e.by !== 'user' && e.by !== 'claude'))
         return bad('history')
+      // Repair in place, like titles: a stored result is cleaned and truncated, an empty one is dropped.
+      if (e.result !== undefined) {
+        if (typeof e.result !== 'string') return bad('history')
+        const res = cleanTitle(cut(cleanTitle(e.result), RESULT_MAX))
+        if (res === '') delete e.result
+        else e.result = res
+      }
     }
     // Repair in place: a hand-edited or synced file must never put a raw title in context.
     // An over-long stored title is truncated, an empty one is corrupt.

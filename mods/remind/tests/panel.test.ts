@@ -150,6 +150,35 @@ describe('remind panel', () => {
     await ui.unmount()
   })
 
+  test('recurring row shows its status and last completions; end asks first, then closes the series', async ($, on) => {
+    const w = mk([
+      rem('rlate', { due: iso(at(7)), repeat: { every: '1 month', anchorDay: 7 }, history: [{ done: iso(at(7, 13)), by: 'claude', result: 'all green' }] }),
+      rem('rnone', { due: iso(at(28)), repeat: { every: '1 week' } }),
+      rem('rone0', { due: iso(at(28)) }),
+    ])
+    boot(on, w)
+    await start($, w)
+    const ui = await open($)
+    let t = await all(ui)
+    expect(t).toContain('○ not done') // rnone: nothing since the last occurrence
+    expect(t).toContain('done 7 Dec by claude: "all green"') // listed without opening the note
+    expect(await ui.find({ key: 'end-rone0' })).toBeUndefined() // one-off: no end button
+    await ui.press({ key: 'end-rlate' })
+    expect(byId(w, 'rlate')!.done).toBeNull() // the first press only asks
+    expect(await all(ui)).toContain('End rlate for good?')
+    await ui.press({ key: 'cancel-rlate' })
+    expect(byId(w, 'rlate')!.done).toBeNull()
+    await ui.press({ key: 'end-rlate' })
+    await ui.press({ key: 'confirm-rlate' })
+    const r = byId(w, 'rlate')!
+    expect(r.done).not.toBeNull()
+    expect(r.history).toHaveLength(2)
+    expect(r.history[1]!.by).toBe('user')
+    t = await all(ui)
+    expect(t).not.toContain('title rlate')
+    await ui.unmount()
+  })
+
   test('done marks the reminder done in the file and the row leaves', async ($, on) => {
     const w = mk()
     boot(on, w)
