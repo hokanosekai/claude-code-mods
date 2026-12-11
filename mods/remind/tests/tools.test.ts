@@ -206,7 +206,9 @@ describe('tools: registration', () => {
     expect(SPECS.map((s) => s.name)).toEqual(['remind_add', 'remind_list', 'remind_done', 'remind_snooze', 'remind_update', 'remind_delete'])
     for (const s of SPECS) expect(s.isDeferred).toBe(false)
     const d = (n: string) => SPECS.find((s) => s.name === n)!.description
-    expect(d('remind_done')).toBe('Mark a reminder done. The mod asks the user to confirm. Only call it when the task was actually done.')
+    expect(d('remind_done')).toBe(
+      'Mark a reminder done. The mod asks the user to confirm. Only call it when the task was actually done. A recurring reminder moves to its next occurrence; pass end: true to close the series instead. Optional result: what the check found, one short line.',
+    )
     expect(d('remind_snooze')).toBe('Postpone a reminder to a later date.')
     expect(SPECS.find((s) => s.name === 'remind_list')!.isReadOnly).toBe(true)
     expect((SPECS.find((s) => s.name === 'remind_delete') as any).isDestructive).toBe(true)

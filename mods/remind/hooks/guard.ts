@@ -9,7 +9,7 @@ import { type Reminder, findActive, idText } from './model'
 import { markDone, update } from './recur'
 import { type Ctx, defaultCtx, load } from './store'
 import { type Local, parseIso } from './time'
-import { PREFIX, UPDATE_FIELDS, approve, callArgs, prepareUpdate } from './tools'
+import { PREFIX, UPDATE_FIELDS, approve, callArgs, prepareDone, prepareUpdate } from './tools'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -58,8 +58,16 @@ async function decide($: EngineInterface, e: Ev, ctx: Ctx, stamp: () => Promise<
   let q: string
   if (e.tool === PREFIX + 'remind_done') {
     // Accepted limitation: the "Next due" preview is computed now, at ask time; the run computes it again.
-    const next = r.repeat ? markDone(r, ctx.now(), 'user', L) : null
-    q = next && !next.done ? `Mark ${who} done? Next due: ${when(parseIso(next.due) ?? 0, L)}` : `Mark ${who} done?`
+    const prep = prepareDone(args)
+    if ('error' in prep) return { deny: `remind: ${prep.error}` }
+    const res = prep.result === undefined ? '' : ` Result: ${quote(prep.result)}`
+    const next = r.repeat && !prep.end ? markDone(r, ctx.now(), 'user', L) : null
+    q =
+      r.repeat && prep.end
+        ? `End ${who} for good? The series stops, no next occurrence.${res}`
+        : next && !next.done
+          ? `Mark ${who} done? Next due: ${when(parseIso(next.due) ?? 0, L)}${res}`
+          : `Mark ${who} done?${res}`
   } else if (e.tool === PREFIX + 'remind_update') {
     const prep = await prepareUpdate(args, $, L)
     if ('error' in prep) return { deny: `remind: ${prep.error}` }

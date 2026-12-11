@@ -3,7 +3,7 @@
 // never thrown, and never carry engine error text.
 import type { EngineInterface } from 'claude-code'
 
-import { type RemindFile, type Reminder, findActive, idText, newId, normalizeNote, normalizeRepeat, normalizeTitle, validateProject } from './model'
+import { type RemindFile, type Reminder, findActive, idText, newId, normalizeNote, normalizeRepeat, normalizeResult, normalizeTitle, validateProject } from './model'
 import { markDone, snooze, update } from './recur'
 import { frameData, listText } from './render'
 import { stateOf } from './select'
@@ -56,8 +56,17 @@ export const SPECS = [
   },
   {
     name: 'remind_done',
-    description: 'Mark a reminder done. The mod asks the user to confirm. Only call it when the task was actually done.',
-    inputSchema: { type: 'object', properties: { id: ID }, required: ['id'] },
+    description:
+      'Mark a reminder done. The mod asks the user to confirm. Only call it when the task was actually done. A recurring reminder moves to its next occurrence; pass end: true to close the series instead. Optional result: what the check found, one short line.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: ID,
+        result: { type: 'string', maxLength: 200, description: 'What the check found, up to 200 characters.' },
+        end: { type: 'boolean', description: 'Recurring reminder only: end the series instead of advancing to the next occurrence.' },
+      },
+      required: ['id'],
+    },
   },
   {
     name: 'remind_snooze',
@@ -147,7 +156,7 @@ async function mut<T>(
 
 // The tool's arguments sit beside `tool` and `tool_use_id` on the MCP event (not under `input`); only the
 // known argument keys are read.
-const ARG_KEYS = ['id', 'title', 'note', 'due', 'lead', 'repeat', 'project', 'until', 'filter'] as const
+const ARG_KEYS = ['id', 'title', 'note', 'due', 'lead', 'repeat', 'project', 'until', 'filter', 'result', 'end'] as const
 export function callArgs(e: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const k of ARG_KEYS) if (e[k] !== undefined) out[k] = e[k]
@@ -248,21 +257,36 @@ async function list(i: Record<string, any>, $: EngineInterface, ctx: Ctx) {
   return { result: frameData(listText(file, ctx.now(), ctx.local, filter, cwd, (p) => exists.has(p))) }
 }
 
+// The optional arguments of remind_done, validated and cleaned. Shared with the guard so the user is asked about
+// exactly what the run will do. Errors are the text after "remind: ".
+export function prepareDone(i: Record<string, any>): { result?: string; end: boolean } | { error: string } {
+  let result: string | undefined
+  if (i.result !== undefined && i.result !== null) {
+    const r = typeof i.result === 'string' ? normalizeResult(i.result) : { error: 'result must be a string' }
+    if (typeof r !== 'string') return r
+    if (r !== '') result = r
+  }
+  if (i.end !== undefined && i.end !== null && typeof i.end !== 'boolean') return { error: 'end must be true or false' }
+  return { ...(result ? { result } : {}), end: i.end === true }
+}
+
 async function done(i: Record<string, any>, $: EngineInterface, ctx: Ctx) {
+  const prep = prepareDone(i)
+  if ('error' in prep) return fail(prep.error)
   const now = ctx.now()
   const res = await mut(
     $,
     (f) => {
       const g = findActive(f.reminders, i.id)
       if ('error' in g) return g
-      const next = markDone(g.r, now, 'claude', ctx.local)
+      const next = markDone(g.r, now, 'claude', ctx.local, prep)
       return { file: { ...f, reminders: f.reminders.map((x) => (x.id === g.r.id ? next : x)) }, out: next }
     },
     ctx,
   )
   if ('error' in res) return fail(res.error)
   const r = res.out
-  return { result: r.done ? `done ${r.id} "${r.title}"` : `done ${r.id} "${r.title}", next due ${r.due}` }
+  return { result: r.done ? `done ${r.id} "${r.title}"${prep.end && r.repeat ? ', series ended' : ''}` : `done ${r.id} "${r.title}", next due ${r.due}` }
 }
 
 async function snoozeTool(i: Record<string, any>, $: EngineInterface, ctx: Ctx) {

@@ -9,7 +9,7 @@ type PanelState = PluginState['remind']['panel']['value']
 import { runCommand } from './command'
 import { type RemindFile, type Reminder, findActive } from './model'
 import { markDone, snooze } from './recur'
-import { leadText, repeatLabel, projectLabel, whenText, cronText } from './render'
+import { leadText, repeatLabel, projectLabel, whenText, cronText, resultText, shortDate, statusLabel } from './render'
 import { type State, stateOf } from './select'
 import { refreshStatus } from './status'
 import { configDir, load, mutate } from './store'
@@ -19,6 +19,10 @@ export const PANE_ID = 'remind'
 
 const EMPTY: PanelState = { loaded: false, problem: null, reminders: [], exists: {}, now: 0, expanded: [], rowsOpen: [], path: '', confirm: null, showDeleted: false, error: null }
 export const panelAtom = atom({ plugin: 'remind', key: 'panel' } as const, EMPTY, { shape: 'v2' })
+
+// p.confirm is the id waiting for the delete confirmation, or END + id for the end-of-series one.
+const END = 'end:'
+const confirmId = (c: string) => (c.startsWith(END) ? c.slice(END.length) : c)
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -46,7 +50,7 @@ export async function refreshPanel($: EngineInterface): Promise<void> {
       ...p, loaded: true, problem, reminders, exists, now, path,
       expanded: p.expanded.filter(id => ids.has(id)),
       rowsOpen: p.rowsOpen.filter(id => ids.has(id)),
-      confirm: p.confirm !== null && ids.has(p.confirm) ? p.confirm : null,
+      confirm: p.confirm !== null && ids.has(confirmId(p.confirm)) ? p.confirm : null,
     }))
   } catch {}
 }
@@ -93,6 +97,11 @@ const onActive = (id: string, edit: (r: Reminder, now: number, L: Local) => Remi
 
 function done($: EngineInterface, id: string): Promise<void> {
   return apply($, onActive(id, (r, now, L) => markDone(r, now, 'user', L)))
+}
+
+// Closes the series of a recurring reminder: the entry is recorded and the reminder is done. A one-off is plain done.
+function end($: EngineInterface, id: string): Promise<void> {
+  return apply($, onActive(id, (r, now, L) => markDone(r, now, 'user', L, { end: true })))
 }
 
 function snoozeBy($: EngineInterface, id: string, text: string): Promise<void> {
@@ -175,6 +184,12 @@ export function renderPanel($: EngineInterface, e: any, p: PanelState): RenderEl
 
   const actions = ({ r }: Row) => {
     const id = r.id
+    if (p.confirm === END + id)
+      return [
+        <Text key={`ask-${id}`} color="warning">{`End ${id} for good?`}</Text>,
+        <Button key={`confirm-${id}`} label="Confirm" variant="primary" onPress={() => end($, id)} />,
+        <Button key={`cancel-${id}`} label="Cancel" onPress={() => setUi($, { confirm: null })} />,
+      ]
     if (p.confirm === id)
       return [
         <Text key={`ask-${id}`} color="warning">{`Delete ${id}?`}</Text>,
@@ -183,6 +198,7 @@ export function renderPanel($: EngineInterface, e: any, p: PanelState): RenderEl
       ]
     return [
       <Button key={`done-${id}`} label="✓ done" onPress={() => done($, id)} />,
+      ...(r.repeat ? [<Button key={`end-${id}`} label="✓ end" onPress={() => setUi($, { confirm: END + id })} />] : []),
       <Button key={`plus1-${id}`} label="+1d" onPress={() => snoozeBy($, id, '+1d')} />,
       <Button key={`plus7-${id}`} label="+7d" onPress={() => snoozeBy($, id, '+7d')} />,
       <Button key={`snooze-${id}`} label="snooze…" onPress={() => snoozeAsk($, id)} />,
@@ -194,8 +210,14 @@ export function renderPanel($: EngineInterface, e: any, p: PanelState): RenderEl
   const notes = ({ r }: Row) => {
     if (!p.expanded.includes(r.id)) return []
     const out = r.note ? r.note.split('\n') : ['(no note)']
-    for (const h of r.history.slice(-5)) out.push(`done ${h.done.slice(0, 10)} by ${h.by}`)
     return out.map((t, i) => <Text key={`d-${r.id}-${i}`} dimColor wrap="truncate">{t}</Text>)
+  }
+
+  // A recurring row: the status of its current occurrence, then its last 5 completions, newest first.
+  const history = ({ r, s }: Row) => {
+    if (!r.repeat || s.kind === 'deleted' || s.kind === 'done') return []
+    const lines = [statusLabel(r, p.now, L) ?? '', ...[...r.history].reverse().slice(0, 5).map(h => `done ${shortDate(parseIso(h.done) ?? p.now, L)} by ${h.by}${resultText(h)}`)]
+    return lines.map((t, i) => <Text key={`h-${r.id}-${i}`} dimColor wrap="truncate">{t}</Text>)
   }
 
   // One reminder: id, quoted title, when on the right; the meta line; then its actions (always on the urgent
@@ -215,6 +237,7 @@ export function renderPanel($: EngineInterface, e: any, p: PanelState): RenderEl
           {withActions ? null : <Button key={`expand-${id}`} label={open ? '▾' : '▸'} onPress={() => toggleRow($, id)} />}
         </Box>
         {m ? <Box paddingLeft={6}><Text dimColor wrap="truncate">{m}</Text></Box> : null}
+        {history(x).length > 0 ? <Box flexDirection="column" paddingLeft={6}>{history(x)}</Box> : null}
         {open ? <Box flexDirection="row" gap={1} paddingLeft={6}>{actions(x)}</Box> : null}
         {notes(x).length > 0 ? <Box flexDirection="column" paddingLeft={6}>{notes(x)}</Box> : null}
       </Box>

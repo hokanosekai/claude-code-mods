@@ -1,6 +1,6 @@
 {
   "name": "remind",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Dated reminders Claude keeps in context until done: once a day, per project or global, with lead time, recurrence, a side panel and a status line.",
   "author": { "name": "Hokanosekai", "url": "https://github.com/hokanosekai" }
 }

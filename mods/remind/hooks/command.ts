@@ -2,7 +2,7 @@
 // "remind: "); openPanel asks the wiring to open the panel, the text is the fallback when it is not placed.
 import type { EngineInterface } from 'claude-code'
 
-import { ID_RE, type Reminder, findActive, idText, newId, normalizeRepeat, normalizeTitle, validateProject } from './model'
+import { ID_RE, type Reminder, findActive, idText, newId, normalizeRepeat, normalizeResult, normalizeTitle, validateProject } from './model'
 import { realPath } from './paths'
 import { markDone, snooze } from './recur'
 import { listText } from './render'
@@ -16,7 +16,7 @@ export const USAGE = [
   '  /remind                                  open the panel',
   '  /remind list                             list all reminders',
   '  /remind add <when> <title> [--every 1m | --cron "<expr>"] [--lead 7d] [--here]',
-  '  /remind done <id>',
+  '  /remind done <id> [--end] [result]',
   '  /remind snooze <id> <+7d|date>',
   '  /remind rm <id>',
   '  /remind restore <id>',
@@ -176,8 +176,15 @@ export async function runCommand($: EngineInterface, args: string, origin: { kin
     if (sub === 'done' || sub === 'snooze' || sub === 'rm' || sub === 'restore') {
       const id = needId(rest[0])
       if (typeof id !== 'string') return fail(id.error)
-      if (sub === 'done')
-        return await change(id, $, ctx, (r) => markDone(r, now, 'user', L), (r) => (r.done ? `done ${r.id} "${r.title}"` : `done ${r.id} "${r.title}", next due ${r.due}`))
+      if (sub === 'done') {
+        // --end closes a recurring series; the words after the id are the result of the check.
+        const words = rest.slice(1)
+        const end = words.includes('--end')
+        const text = normalizeResult(words.filter((w) => w !== '--end').join(' '))
+        if (typeof text !== 'string') return fail(text.error)
+        const opts = { end, ...(text ? { result: text } : {}) }
+        return await change(id, $, ctx, (r) => markDone(r, now, 'user', L, opts), (r) => (r.done ? `done ${r.id} "${r.title}"${end && r.repeat ? ', series ended' : ''}` : `done ${r.id} "${r.title}", next due ${r.due}`))
+      }
       if (sub === 'snooze') {
         const until = rest[1] === undefined ? null : parseWhen(rest[1], now, L)
         if (until === null) return fail('snooze needs <+7d|date> (ISO 8601, YYYY-MM-DD, today, +3d, +2w, +1m)')

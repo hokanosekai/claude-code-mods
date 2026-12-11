@@ -26,18 +26,67 @@ export function nextOccurrence(r: Reminder, afterMs: number, L: Local): number |
   return at(k)
 }
 
-export function markDone(r: Reminder, now: number, by: By, L: Local): Reminder {
-  if (!r.repeat) return { ...r, done: toIso(now, L) }
+// opts.result is already normalized (normalizeResult). opts.end closes a recurring series: the entry is
+// recorded and the reminder is done, with no next occurrence. On a one-off reminder end changes nothing; a
+// result alone is still kept, as the reminder's only history entry.
+export function markDone(r: Reminder, now: number, by: By, L: Local, opts: { result?: string; end?: boolean } = {}): Reminder {
+  const entry = { done: toIso(now, L), by, ...(opts.result ? { result: opts.result } : {}) }
+  if (!r.repeat) return { ...r, done: toIso(now, L), ...(opts.result ? { history: [...r.history, entry] } : {}) }
+  if (opts.end) return { ...r, history: [...r.history, entry], done: toIso(now, L), snoozedUntil: null }
   const due = parseIso(r.due) ?? now
   const next = nextOccurrence(r, Math.max(now, due), L)
   // No further occurrence (a cron that never matches): the sequence is over, treat the reminder as finished.
   if (next === null) return { ...r, done: toIso(now, L), snoozedUntil: null }
   return {
     ...r,
-    history: [...r.history, { done: toIso(now, L), by }],
+    history: [...r.history, entry],
     due: toIso(next, L),
     snoozedUntil: null,
   }
+}
+
+// Latest occurrence of the sequence at or before now: the boundary of the occurrence that just ended (or that is
+// pending, when due has passed). The sequence is the one anchored on r.due, extended backwards. Null without a
+// recurrence or when none is found (a cron looked up over 5 years).
+export function lastOccurrence(r: Reminder, now: number, L: Local): number | null {
+  const rep = r.repeat
+  if (!rep) return null
+  if ('cron' in rep) {
+    const c = parseCron(rep.cron)
+    if ('error' in c) return null
+    // Walk forward through windows that grow backwards from now; the last match of the first non-empty window wins.
+    for (let span = DAY; span <= 366 * 5 * DAY; span *= 2) {
+      let last: number | null = null
+      for (let t = nextCron(c.cron, now - span - 1, L); t !== null && t <= now; t = nextCron(c.cron, t, L)) last = t
+      if (last !== null) return last
+    }
+    return null
+  }
+  const d = parseDuration(rep.every)
+  const base = parseIso(r.due)
+  if (!d || base === null) return null
+  const anchor = d.unit === 'month' ? (rep.anchorDay ?? L.parts(base).d) : undefined
+  const at = (k: number) => addDuration(base, { n: k * d.n, unit: d.unit }, L, anchor)
+  let k = 0
+  if (base <= now) while (at(k + 1) <= now) k++
+  else while (at(k) > now) k--
+  return at(k)
+}
+
+// Status of a recurring reminder's current occurrence: done when a history entry is at or after the latest
+// occurrence at or before now (the one that just ended, or the pending one), else not done. Done early or late,
+// markDone moves due on, so an entry from before that boundary belongs to an older occurrence.
+export type Status = { done: true; ms: number; by: By; result?: string } | { done: false }
+export function occurrenceStatus(r: Reminder, now: number, L: Local): Status | null {
+  if (!r.repeat) return null
+  const b = lastOccurrence(r, now, L)
+  let best: { ms: number; h: Reminder['history'][number] } | null = null
+  for (const h of r.history) {
+    const ms = parseIso(h.done)
+    if (ms !== null && (best === null || ms >= best.ms)) best = { ms, h }
+  }
+  if (best === null || (b !== null && best.ms < b)) return { done: false }
+  return { done: true, ms: best.ms, by: best.h.by, ...(best.h.result ? { result: best.h.result } : {}) }
 }
 
 export function snooze(r: Reminder, untilMs: number, now: number, L: Local): Reminder | { error: string } {

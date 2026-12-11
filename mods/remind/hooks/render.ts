@@ -1,17 +1,28 @@
 // Text renderers: the block injected into Claude's context, the /remind list text and the status line.
 import { humanizeCron } from './cron'
 import type { RemindFile, Reminder, Repeat } from './model'
+import { occurrenceStatus } from './recur'
 import { type State, inScope, stateOf } from './select'
 import { type Local, dayKey, daysBetween, parseDuration, parseIso } from './time'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const CAP = 10
 
-const shortDate = (ms: number, L: Local) => {
+export const shortDate = (ms: number, L: Local) => {
   const p = L.parts(ms)
   return `${p.d} ${MONTHS[p.mo - 1]}`
 }
 const fullDate = (ms: number, L: Local) => `${shortDate(ms, L)} ${L.parts(ms).y}`
+
+// Row status of a recurring reminder (see occurrenceStatus), e.g. "✓ done 8 Dec by claude" or "○ not done".
+export function statusLabel(r: Reminder, now: number, L: Local): string | null {
+  const st = occurrenceStatus(r, now, L)
+  if (!st) return null
+  return st.done ? `✓ done ${shortDate(st.ms, L)} by ${st.by}${resultText(st)}` : '○ not done'
+}
+
+// Result texts are quoted JSON strings: the quotes fence the text and keep it from passing for a field.
+export const resultText = (h: { result?: string }): string => (h.result ? `: ${JSON.stringify(h.result)}` : '')
 
 export function frameData(text: string): string {
   return [
@@ -153,7 +164,9 @@ export function listText(f: RemindFile, now: number, L: Local, filter: Filter, c
       out.push(`  ${cols.join('  ')}`)
       // Fixed marker on every note line: no note line can pass for an entry or a header.
       if (r.note) for (const l of r.note.split('\n')) out.push(`    note| ${l}`)
-      for (const h of [...r.history].sort((a, b) => (parseIso(b.done) ?? 0) - (parseIso(a.done) ?? 0)).slice(0, 5)) out.push(`    done| ${fullDate(parseIso(h.done) ?? now, L)} by ${h.by}`)
+      const status = s.kind === 'done' || s.kind === 'deleted' ? null : statusLabel(r, now, L)
+      if (status) out.push(`    status| ${status}`)
+      for (const h of [...r.history].sort((a, b) => (parseIso(b.done) ?? 0) - (parseIso(a.done) ?? 0)).slice(0, 5)) out.push(`    done| ${fullDate(parseIso(h.done) ?? now, L)} by ${h.by}${resultText(h)}`)
       if (r.history.length > 5) out.push(`    done| +${r.history.length - 5} more`)
     }
   }

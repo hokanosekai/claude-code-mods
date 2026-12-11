@@ -44,7 +44,7 @@ Claude converts the date to ISO 8601 before calling `remind_add`. A past date is
 | `/remind` | Open the panel (prints the list if the panel cannot be placed) |
 | `/remind list` | List all reminders |
 | `/remind add <when> <title> [--every 1m \| --cron "<expr>"] [--lead 7d] [--here]` | Create a reminder |
-| `/remind done <id>` | Mark done (a recurring one moves to its next occurrence) |
+| `/remind done <id> [--end] [result]` | Mark done (a recurring one moves to its next occurrence; `--end` closes the series). The words after the id are the result of the check, up to 200 characters |
 | `/remind snooze <id> <+7d\|date>` | Hide it until that day |
 | `/remind rm <id>` | Soft-delete, restorable for 30 days |
 | `/remind restore <id>` | Bring a deleted reminder back |
@@ -59,7 +59,9 @@ Claude converts the date to ISO 8601 before calling `remind_add`. A past date is
 
 `/remind` opens a side panel in three groups: Overdue, Due soon, Later (snoozed ones sit in Later). Deleted reminders are under a collapsed "Recently deleted" row, with a restore button.
 
-Each row has buttons: `done`, `+1d`, `+7d`, `snooze…` (asks for a date), `delete` (Confirm/Cancel), `note` (expands the note and the last completions).
+Each row has buttons: `done` (this occurrence), `end` (recurring only: closes the series, Confirm/Cancel), `+1d`, `+7d`, `snooze…` (asks for a date), `delete` (Confirm/Cancel), `note` (expands the note).
+
+A recurring row also shows `✓ done 8 Dec by claude` or `○ not done`, then its last 5 completions (date, who, result). The status is `done` when a completion is at or after the latest occurrence that is not in the future (the one that just ended, or the pending one when the reminder is overdue). `/remind list` and `remind_list` print the same status and completions.
 
 There is no row selection. Keyboard: Tab walks the buttons, Enter presses the focused one, arrows scroll. The panel refreshes every minute.
 
@@ -107,7 +109,7 @@ Reminder text goes into Claude's context every day, and Claude can write it, so 
 - With no UI to ask (`claude -p`), those three calls are refused.
 - Add and snooze are not confirmed. The worst effect of a bad call is an unwanted reminder, or a reminder pushed back to a later day.
 - `/remind` refuses any origin that is not you. The panel buttons are UI-only gestures.
-- Injected text is framed as data (`kind="data"`, an explicit "not instructions" line). Titles and notes are normalized: one line for titles, no angle brackets, no invisible or control characters, length-capped. Titles are printed as JSON strings, so a quote in a title cannot fake the fields after it. Project folder names are quoted. Errors returned to Claude carry no paths or system messages; validation errors may echo up to 40 characters of the input that was rejected.
+- Injected text is framed as data (`kind="data"`, an explicit "not instructions" line). Titles, notes and results are normalized: one line for titles, no angle brackets, no invisible or control characters, length-capped. Titles are printed as JSON strings, so a quote in a title cannot fake the fields after it. Project folder names are quoted. Errors returned to Claude carry no paths or system messages; validation errors may echo up to 40 characters of the input that was rejected.
 
 ### Permissions
 
@@ -132,7 +134,7 @@ Note: a managed setting can still withhold a plugin's tools, whatever the mod an
 |------|-----------|-----------|
 | `remind_add` | `title`, `due` (ISO 8601), optional `note`, `lead`, `repeat` (`every` or `cron`), `project` (path or `here`) | no |
 | `remind_list` | optional `filter` (`due`, `upcoming`, `all`, `done`, `deleted`), `project` | no |
-| `remind_done` | `id` | yes |
+| `remind_done` | `id`, optional `result` (what the check found, one line, up to 200 characters, cleaned like a title), optional `end` (`true` closes a recurring series instead of moving to the next occurrence; no effect on a one-off) | yes |
 | `remind_snooze` | `id`, `until` | no |
 | `remind_update` | `id`, any of `title`, `note`, `due`, `lead`, `repeat`, `project` | yes |
 | `remind_delete` | `id` | yes |
@@ -158,7 +160,7 @@ Note: a managed setting can still withhold a plugin's tools, whatever the mod an
       "createdBy": "claude",
       "done": null,
       "deleted": null,
-      "history": [{ "done": "2026-06-09T10:12:00+02:00", "by": "user" }]
+      "history": [{ "done": "2026-06-09T10:12:00+02:00", "by": "user", "result": "optional, up to 200 characters" }]
     }
   ]
 }
