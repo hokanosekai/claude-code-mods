@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import { ensureHelper, verifier } from './bootstrap'
 import { answer } from './command'
 import { type Launch, supervise } from './helper'
-import { attach, detach, liveToken } from './link'
+import { rpcAttach, rpcDetach, rpcLiveToken, rpcOnResult } from './rpc'
 import { PRINTER_ID, asModel } from './model'
 import { PANE_ID, onPaneRender } from './panel'
 import { HELPER } from './pinned'
@@ -30,15 +30,16 @@ async function resolveHelper($: EngineInterface, cfg: Config): Promise<{ path: s
 export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: readonly string[]): Promise<void> {
   if (ev.t === 'state' && ev.state.id === PRINTER_ID) await putPrinter($, ev.state)
   else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${clean(mask(ev.msg, secrets), 300)}`, { to: 'debug' })
+  else if (ev.t === 'res') rpcOnResult(ev)
 }
 
 // Ends the live helper child, if any: closing its stdin makes it exit, the signal is the backstop. A reload
 // that leaves this module untouched does not run session.start again, so a stale child is stopped here, by
 // the next boot or by /bambu restart, never by the engine.
 export async function stopHelper($: EngineInterface): Promise<void> {
-  const token = liveToken()
+  const token = rpcLiveToken()
   if (token === null) return
-  detach()
+  rpcDetach()
   try { await $.process.end({ token }) } catch {}
   try { await $.process.signal({ token, signal: 'SIGTERM' }) } catch {}
 }
@@ -75,7 +76,7 @@ export async function boot($: EngineInterface, cfg: Config): Promise<void> {
       await setHelper($, phase === 'running' ? { phase, version: detail, detail: null } : { phase, detail })
     },
     onEvent: ev => onEvent($, ev, secrets),
-  }, { onOpen: attach, onClose: detach })
+  }, { onOpen: rpcAttach, onClose: rpcDetach })
 }
 
 export async function runToolHook($: EngineInterface, e: { tool: string }, next: (e: any) => unknown): Promise<unknown> {
