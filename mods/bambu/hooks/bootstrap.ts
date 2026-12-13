@@ -20,22 +20,24 @@ export function platformFrom(uname: string): Platform | null {
 export async function detectPlatform($: EngineInterface): Promise<Platform | null> {
   try {
     const r = await $.process.run(['uname', '-sm'], { timeoutMs: 5_000 })
-    if (r.exitCode === 0) return platformFrom(r.stdout)
+    const p = r.exitCode === 0 ? platformFrom(r.stdout) : null
+    if (p) return p
   } catch {}
   const os = await $.env.get('OS')
   const arch = await $.env.get('PROCESSOR_ARCHITECTURE')
   return os === 'Windows_NT' && arch === 'AMD64' ? 'windows-amd64' : null
 }
 
-// First 64-hex token (sha256sum, shasum) or a line of spaced hex pairs (older certutil).
+// A line that is only the hash (certutil, possibly as spaced hex pairs), else a first line that
+// starts with the hash (sha256sum, shasum). Never a 64-hex token found inside a path or header.
 export function parseHash(stdout: string): string | null {
-  const m = /\b[0-9a-fA-F]{64}\b/.exec(stdout)
-  if (m) return m[0].toLowerCase()
-  for (const line of stdout.split(/\r?\n/)) {
-    const t = line.replace(/\s+/g, '')
-    if (/^[0-9a-fA-F]{64}$/.test(t)) return t.toLowerCase()
+  const lines = stdout.split(/\r?\n/)
+  for (const line of lines) {
+    const t = line.trim()
+    if (/^[0-9a-fA-F]{64}$/.test(t) || /^([0-9a-fA-F]{2} ){31}[0-9a-fA-F]{2}$/.test(t)) return t.replace(/ /g, '').toLowerCase()
   }
-  return null
+  const m = /^([0-9a-fA-F]{64})\s/.exec(lines[0] ?? '')
+  return m ? m[1]!.toLowerCase() : null
 }
 
 export async function sha256Of($: EngineInterface, path: string, platform: Platform): Promise<string | null> {
@@ -54,6 +56,20 @@ export async function sha256Of($: EngineInterface, path: string, platform: Platf
 const BAD_HASH = 'hash du helper invalide, rien n’est exécuté'
 
 export async function ensureHelper($: EngineInterface, helperPath: string, pin: Pin): Promise<Resolved> {
+  try {
+    return await resolve($, helperPath, pin)
+  } catch {
+    return { ok: false, reason: 'erreur interne pendant l’installation du helper' }
+  }
+}
+
+async function makeExecutable($: EngineInterface, path: string, platform: Platform): Promise<boolean> {
+  if (platform.startsWith('windows')) return true
+  const c = await $.process.run(['chmod', '+x', path], { timeoutMs: 5_000 }).catch(() => ({ exitCode: 1 }))
+  return c.exitCode === 0
+}
+
+async function resolve($: EngineInterface, helperPath: string, pin: Pin): Promise<Resolved> {
   if (helperPath) {
     return (await $.fs.exists(helperPath))
       ? { ok: true, path: helperPath, pinned: null }
@@ -70,7 +86,10 @@ export async function ensureHelper($: EngineInterface, helperPath: string, pin: 
   const pinned = { platform, sha256: asset.sha256 }
 
   if (await $.fs.exists(final)) {
-    if ((await sha256Of($, final, platform)) === asset.sha256) return { ok: true, path: final, pinned }
+    if ((await sha256Of($, final, platform)) === asset.sha256) {
+      await makeExecutable($, final, platform) // best effort: a failure shows up when the helper starts
+      return { ok: true, path: final, pinned }
+    }
     await $.fs.remove(final).catch(() => {})
   }
 
@@ -79,7 +98,7 @@ export async function ensureHelper($: EngineInterface, helperPath: string, pin: 
   const curl = platform.startsWith('windows') ? 'curl.exe' : 'curl'
   let r: { exitCode: number }
   try {
-    r = await $.process.run([curl, '-fsSL', '--proto', '=https', '--create-dirs', '-o', tmp, url], { timeoutMs: 120_000 })
+    r = await $.process.run([curl, '-fsSL', '--proto', '=https', '--max-filesize', '64M', '--create-dirs', '-o', tmp, url], { timeoutMs: 120_000 })
   } catch {
     return { ok: false, reason: 'curl introuvable : installe curl ou renseigne helper_path' }
   }
@@ -91,14 +110,18 @@ export async function ensureHelper($: EngineInterface, helperPath: string, pin: 
     await $.fs.remove(tmp).catch(() => {})
     return { ok: false, reason: BAD_HASH }
   }
-  if (!platform.startsWith('windows')) {
-    const c = await $.process.run(['chmod', '+x', tmp], { timeoutMs: 5_000 }).catch(() => ({ exitCode: 1 }))
-    if (c.exitCode !== 0) {
-      await $.fs.remove(tmp).catch(() => {})
-      return { ok: false, reason: 'chmod du helper échoué' }
-    }
+  if (!(await makeExecutable($, tmp, platform))) {
+    await $.fs.remove(tmp).catch(() => {})
+    return { ok: false, reason: 'chmod du helper échoué' }
   }
-  await $.fs.rename(tmp, final)
+  try {
+    await $.fs.rename(tmp, final)
+  } catch {
+    // Another session may have installed the same file first: accept it only if its hash is right.
+    await $.fs.remove(tmp).catch(() => {})
+    if ((await $.fs.exists(final)) && (await sha256Of($, final, platform)) === asset.sha256) return { ok: true, path: final, pinned }
+    return { ok: false, reason: 'installation du helper échouée (déplacement du fichier)' }
+  }
   return { ok: true, path: final, pinned }
 }
 
