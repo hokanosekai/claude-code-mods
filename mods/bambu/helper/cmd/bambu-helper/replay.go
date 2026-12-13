@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"time"
 
@@ -26,9 +27,16 @@ func replay(ctx context.Context, e *rpc.Emitter, file string, interval time.Dura
 			events = append(events, m)
 		}
 	}
+	scanErr := sc.Err()
 	f.Close()
+	if scanErr != nil {
+		return scanErr
+	}
 	if len(events) == 0 {
-		return nil
+		return errors.New("replay file has no usable event")
+	}
+	if err := e.Log("warn", "replay mode: demo data, not a printer"); err != nil {
+		return err
 	}
 	for i := 0; ; i++ {
 		ev := events[i%len(events)]
