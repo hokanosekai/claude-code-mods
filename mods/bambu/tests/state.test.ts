@@ -65,3 +65,13 @@ test('snapshot reads the three atoms, newGeneration invalidates the older check'
   expect(await first()).toBe(false)
   expect(await second()).toBe(true)
 })
+
+test('two overlapping boots: exactly one is current, even at the same clock time', async () => {
+  const { $ } = bare()
+  const [a, b] = await Promise.all([newGeneration($), newGeneration($)])
+  expect([await a(), await b()].filter(Boolean).length).toBe(1)
+  const c = await newGeneration($)
+  expect(await a()).toBe(false)
+  expect(await b()).toBe(false)
+  expect(await c()).toBe(true)
+})

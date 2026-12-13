@@ -60,9 +60,12 @@ export function setTick($: EngineInterface, t: number): Promise<unknown> {
   return update($, tickAtom, () => t)
 }
 
-// A new supervisor generation: the returned check is false once a newer one started.
+// A new supervisor generation: the returned check is false once a newer one started. The generation is a token
+// written once and compared as written, so two overlapping boots cannot both read the same counter back.
+let genCounter = 0
 export async function newGeneration($: EngineInterface): Promise<() => Promise<boolean>> {
-  await update($, genAtom, n => n + 1)
-  const gen = await read($, genAtom)
-  return async () => (await read($, genAtom)) === gen
+  const n = (genCounter = (genCounter + 1) % 1000)
+  const token = (await $.clock.now()) * 1000 + n
+  await update($, genAtom, () => token)
+  return async () => (await read($, genAtom)) === token
 }
