@@ -1,5 +1,6 @@
 # Reproducible builds: same source + same Go version = same bytes.
 VERSION ?= dev
+export GOTOOLCHAIN = local
 GO_FLAGS = -trimpath -buildvcs=false
 LD_FLAGS = -s -w -buildid= -X main.version=$(VERSION)
 TARGETS = linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
