@@ -1,6 +1,7 @@
 // The helper's stdout protocol: JSON lines, one event each.
 import type { ActiveSlot, Ams, Connection, JobState, PrinterState, Slot, Temp } from '../types'
 import { PRINTER_ID, asModel } from './model'
+import { clean } from './sanitize'
 
 export const PROTOCOL = 1
 
@@ -145,7 +146,7 @@ export function parseLine(line: string): HelperEvent | null {
   }
   if (!isObj(v)) return null
   if (v.t === 'hello' && typeof v.version === 'string' && typeof v.protocol === 'number')
-    return { t: 'hello', version: v.version, protocol: v.protocol }
+    return { t: 'hello', version: clean(v.version, 40), protocol: v.protocol }
   if (v.t === 'state' && typeof v.id === 'string') {
     const state = toState(v.state)
     return state !== null && state.id === v.id && v.id === PRINTER_ID ? { t: 'state', id: v.id, state } : null

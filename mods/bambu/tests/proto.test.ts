@@ -171,3 +171,11 @@ describe('parseLine', () => {
       expect(parseLine(l)).toBe(null)
   })
 })
+
+describe('parseLine hello version', () => {
+  test('the version is cleaned and bounded to 40 characters', () => {
+    const ev = parseLine(JSON.stringify({ t: 'hello', version: '1.0\u{202e}\n' + 'x'.repeat(100), protocol: PROTOCOL }))
+    expect(ev?.t === 'hello' ? ev.version : '').toBe('1.0 ' + 'x'.repeat(35) + '…')
+    expect(ev?.t === 'hello' ? Array.from(ev.version).length : 0).toBe(40)
+  })
+})
