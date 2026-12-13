@@ -86,16 +86,22 @@ export function statusReport(p: PrinterState, now: number, forModel: boolean): s
     lines.push(`Fichier : ${name}${j.plate !== null ? ` · plate ${j.plate}` : ''}`)
   }
   lines.push(`Températures : ${tempsLine(p)}`)
-  if (p.errors.length > 0) lines.push(`Erreurs : ${p.errors.map(e => e.code).join(', ')}`)
+  if (p.errors.length > 0) lines.push(`Erreurs : ${p.errors.map(e => field('error', e.code, forModel)).join(', ')}`)
   if (p.commands === 'refused_by_firmware') lines.push('Commandes refusées par le firmware (mode développeur ?)')
   return lines.join('\n')
 }
 
-function slotLine(s: Slot, label: string, active: boolean, forModel: boolean): string {
-  const mark = active ? '▶' : ' '
-  if (s.empty) return `${mark} ${label}  vide`
-  const name = s.brand ? `${forModel ? untrusted('brand', s.brand) : clean(s.brand)} (${clean(s.type)})` : clean(s.type) || '?'
-  return `${mark} ${label}  ${name} · ${hexColor(s.color) ?? '?'} · ${remainText(s)}`
+// A printer-sourced string: framed for the model, only cleaned for the user. '' when nothing is left of it.
+const field = (name: string, v: string | null, forModel: boolean): string =>
+  clean(v) === '' ? '' : forModel ? untrusted(name, v) : clean(v)
+
+// head is the line's lead: the active marker and slot number, or the external spool's own.
+function slotLine(s: Slot, head: string, forModel: boolean): string {
+  if (s.empty) return `${head}  vide`
+  const brand = field('brand', s.brand, forModel)
+  const type = field('type', s.type, forModel)
+  const name = brand && type ? `${brand} (${type})` : brand || type || '?'
+  return `${head}  ${name} · ${hexColor(s.color) ?? '?'} · ${remainText(s)}`
 }
 
 export function amsReport(p: PrinterState, forModel: boolean): string {
@@ -103,9 +109,11 @@ export function amsReport(p: PrinterState, forModel: boolean): string {
   for (const a of p.ams) {
     const head = [`AMS ${a.id + 1}`, humidityText(a), a.temp !== null ? `${Math.round(a.temp)}°` : ''].filter(Boolean)
     lines.push(head.join(' · '))
-    for (const s of a.slots)
-      lines.push(slotLine(s, String(s.local + 1), p.activeSlot.kind === 'ams' && p.activeSlot.global === s.global, forModel))
+    for (const s of a.slots) {
+      const active = p.activeSlot.kind === 'ams' && p.activeSlot.global === s.global
+      lines.push(slotLine(s, `${active ? '▶' : ' '} ${s.local + 1}`, forModel))
+    }
   }
-  if (p.external) lines.push(slotLine(p.external, 'ext', p.activeSlot.kind === 'external', forModel).replace(/^(.) ext {2}/, 'ext  '))
+  if (p.external) lines.push(slotLine(p.external, p.activeSlot.kind === 'external' ? '▶ ext' : 'ext', forModel))
   return lines.length > 0 ? lines.join('\n') : 'Aucun AMS ni bobine externe signalés.'
 }
