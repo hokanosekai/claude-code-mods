@@ -6,6 +6,7 @@ import { type Launch, supervise } from './helper'
 import { PRINTER_ID, asModel } from './model'
 import { PANE_ID, onPaneRender } from './panel'
 import type { HelperEvent } from './proto'
+import { clean, mask } from './sanitize'
 import { armTicker, markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper } from './state'
 import { EXPOSED, PREFIX, registerTools, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
@@ -23,12 +24,12 @@ async function resolveHelper(_$: EngineInterface, cfg: Config): Promise<{ path: 
   return { error: 'aucun binaire : renseigne helper_path (téléchargement automatique pas encore câblé)' }
 }
 
-async function onEvent($: EngineInterface, ev: HelperEvent): Promise<void> {
+export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: readonly string[]): Promise<void> {
   if (ev.t === 'state' && ev.state.id === PRINTER_ID) await putPrinter($, ev.state)
-  else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${ev.msg}`, { to: 'debug' })
+  else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${clean(mask(ev.msg, secrets), 300)}`, { to: 'debug' })
 }
 
-async function boot($: EngineInterface, cfg: Config): Promise<void> {
+export async function boot($: EngineInterface, cfg: Config): Promise<void> {
   const isCurrent = await newGeneration($)
   if (!cfg.host || !cfg.serial || !cfg.accessCode) {
     await setHelper($, { phase: 'unconfigured', detail: null })
@@ -50,24 +51,42 @@ async function boot($: EngineInterface, cfg: Config): Promise<void> {
       BAMBU_ID: PRINTER_ID,
     },
   }
-  await supervise($, launch, [cfg.serial, cfg.accessCode], {
+  const secrets = [cfg.serial, cfg.accessCode]
+  await supervise($, launch, secrets, {
     isCurrent,
     verify: bin.verify,
     onPhase: async (phase, detail) => {
       if (!(await isCurrent())) return
       await setHelper($, phase === 'running' ? { phase, version: detail, detail: null } : { phase, detail })
     },
-    onEvent: ev => onEvent($, ev),
+    onEvent: ev => onEvent($, ev, secrets),
   })
 }
 
-async function runToolHook($: EngineInterface, e: { tool: string }, next: (e: any) => unknown): Promise<unknown> {
+export async function runToolHook($: EngineInterface, e: { tool: string }, next: (e: any) => unknown): Promise<unknown> {
   if (!EXPOSED.has(e.tool)) return next(e)
   try {
     const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
     return runTool(e.tool.slice(PREFIX.length) as ToolName, p, h, now)
   } catch {
     return { result: 'bambu: erreur interne' }
+  }
+}
+
+export async function onCommand($: EngineInterface, e: { args?: string }): Promise<{ text: string }> {
+  try {
+    const sub = (e.args ?? '').trim().toLowerCase().split(/\s+/)[0] || 'panel'
+    const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
+    if (sub === 'panel') {
+      try {
+        const opened = await $.ui.open({ id: PANE_ID, title: 'Bambu' })
+        if (opened.isPlaced) return { text: 'Panneau Bambu ouvert.' }
+      } catch {}
+      return { text: answer('status', p, h, now) }
+    }
+    return { text: answer(sub, p, h, now) }
+  } catch {
+    return { text: 'bambu : erreur interne' }
   }
 }
 
@@ -87,18 +106,7 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  on('command.run', { command: 'bambu' }, async ($, e) => {
-    const sub = e.args.trim().split(/\s+/)[0] || 'panel'
-    const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
-    if (sub === 'panel') {
-      try {
-        const opened = await $.ui.open({ id: PANE_ID, title: 'Bambu' })
-        if (opened.isPlaced) return { text: 'Panneau Bambu ouvert.' }
-      } catch {}
-      return { text: answer('status', p, h, now) }
-    }
-    return { text: answer(sub, p, h, now) }
-  })
+  on('command.run', { command: 'bambu' }, ($, e) => onCommand($, e))
 
   on('tool.run', { tool: 'mcp__bambu__bambu_status' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_ams' }, ($, e, next) => runToolHook($, e, next) as any)
