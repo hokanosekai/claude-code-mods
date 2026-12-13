@@ -231,13 +231,15 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 	}
 	connectedAt := s.o.Now()
 	s.mu.Lock()
-	conn := "connecting"
-	if s.last != nil {
-		conn = "stale"
+	conn, retry := s.conn, s.retry
+	if s.last == nil {
+		conn, retry = "connecting", nil
+	} else if connectedAt.Sub(*s.last) >= s.o.StaleAfter {
+		conn, retry = "stale", nil
 	}
 	s.lastPush = connectedAt
 	s.mu.Unlock()
-	s.setConn(conn, nil)
+	s.setConn(conn, retry)
 	s.pushall(ctx, c, request)
 
 	reported := false

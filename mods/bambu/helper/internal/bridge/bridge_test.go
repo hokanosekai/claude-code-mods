@@ -190,7 +190,9 @@ func TestConnectsPushallAndEmitsState(t *testing.T) {
 		return r.any(func(s state.PrinterState) bool { return s.Connection == "online" && s.Job.State == "IDLE" })
 	})
 	r.mu.Lock()
-	for _, s := range r.states {
+	snapshot := append([]state.PrinterState(nil), r.states...)
+	r.mu.Unlock()
+	for _, s := range snapshot {
 		if s.Connection == "online" {
 			if s.Serial4 != "3456" || s.Temps.Nozzle.Current == nil || *s.Temps.Nozzle.Current != 25 {
 				t.Fatalf("state %+v", s)
@@ -198,7 +200,6 @@ func TestConnectsPushallAndEmitsState(t *testing.T) {
 			break
 		}
 	}
-	r.mu.Unlock()
 	reqs := b.reqs()
 	if len(reqs) == 0 {
 		t.Fatal("no request")
@@ -398,8 +399,12 @@ func TestAuthRefusedAfterSuccessKeepsRetrying(t *testing.T) {
 		t.Fatal("auth_failed not shown")
 	}
 	wmu.Lock()
-	defer wmu.Unlock()
-	if len(waits) == 0 || waits[len(waits)-1] != OfflineRetry {
-		t.Fatalf("waits %v", waits)
+	got := append([]time.Duration(nil), waits...)
+	wmu.Unlock()
+	if len(got) == 0 || got[len(got)-1] != OfflineRetry {
+		t.Fatalf("waits %v", got)
+	}
+	if l := r.last(); l.Retry == nil || l.Retry.Attempt < 1 {
+		t.Fatalf("auth retry must show attempt >= 1, got %+v", l.Retry)
 	}
 }
