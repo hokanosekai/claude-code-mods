@@ -6,6 +6,7 @@ import { notReady } from './command'
 import { amsReport, statusReport } from './render'
 import { refuse } from './report'
 import { runPresetTool } from './toolsPresets'
+import { run3mfTool } from './tools3mf'
 
 export const PREFIX = 'mcp__bambu__'
 
@@ -52,6 +53,20 @@ export const SPECS = [
     },
     isReadOnly: true,
   },
+  {
+    name: 'bambu_inspect_3mf',
+    description:
+      'Read a 3MF file: title, plates, filaments (type, colour), whether it is already sliced, and how its filaments map onto the AMS slots loaded right now. Relative paths are resolved against the project folder.' + FRAME,
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    isReadOnly: true,
+  },
+  {
+    name: 'bambu_analyze',
+    description:
+      'Measure an STL or OBJ model: bounding box, triangle count, volume, and warnings (open mesh, inverted normals). Relative paths are resolved against the project folder.' + FRAME,
+    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    isReadOnly: true,
+  },
 ] as const
 
 export type ToolName = (typeof SPECS)[number]['name']
@@ -70,6 +85,9 @@ export async function runHelperTool($: EngineInterface, name: ToolName, args: Re
     case 'bambu_presets':
     case 'bambu_preset_detail':
       return runPresetTool($, name, args)
+    case 'bambu_inspect_3mf':
+    case 'bambu_analyze':
+      return run3mfTool($, name, args)
     default:
       return refuse('outil inconnu')
   }
@@ -84,4 +102,6 @@ export async function registerTools($: EngineInterface): Promise<void> {
   await $.tool.register({ ...SPECS[1], name: 'bambu_ams' } as any)
   await $.tool.register({ ...SPECS[2], name: 'bambu_presets' } as any)
   await $.tool.register({ ...SPECS[3], name: 'bambu_preset_detail' } as any)
+  await $.tool.register({ ...SPECS[4], name: 'bambu_inspect_3mf' } as any)
+  await $.tool.register({ ...SPECS[5], name: 'bambu_analyze' } as any)
 }

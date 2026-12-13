@@ -1,0 +1,62 @@
+// Matching the filaments of a 3MF to the loaded AMS slots. Pure: no I/O, no clock.
+import type { PrinterState, Slot } from '../types'
+import { hexColor } from './render'
+
+export type Need = { id: number; type: string; color: string } // 1-based id of the 3MF, color "#RRGGBB" or ""
+export type Pick = {
+  id: number // the 3MF filament
+  slot: number | null // global slot (ams*4+local, 254 external), null when nothing fits
+  quality: 'exact' | 'close' | 'type_only' | 'none'
+  note: string
+}
+export type Match = { picks: Pick[]; warnings: string[]; amsMapping: number[] }
+
+export const CLOSE_DISTANCE = 60 // RGB euclidean distance under which two colors read as the same
+
+export function colorDistance(a: string, b: string): number | null {
+  const pa = /^#([0-9A-F]{6})$/.exec(a.toUpperCase())
+  const pb = /^#([0-9A-F]{6})$/.exec(b.toUpperCase())
+  if (!pa || !pb) return null
+  const c = (h: string) => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16))
+  const [x, y] = [c(pa[1]!), c(pb[1]!)]
+  return Math.hypot(x[0]! - y[0]!, x[1]! - y[1]!, x[2]! - y[2]!)
+}
+
+const slotsOf = (p: PrinterState): Slot[] => [...p.ams.flatMap(a => a.slots), ...(p.external ? [p.external] : [])].filter(s => !s.empty)
+
+const sameType = (a: string, b: string | null) => b !== null && a.trim().toUpperCase() === b.trim().toUpperCase()
+
+// For each needed filament, the best loaded slot. Unused slots come first; sharing a slot is allowed but warned.
+export function matchFilaments(needs: readonly Need[], p: PrinterState): Match {
+  const slots = slotsOf(p)
+  const used = new Map<number, number>() // slot -> how many filaments took it
+  const picks: Pick[] = []
+  const warnings: string[] = []
+  for (const n of needs) {
+    const typed = slots.filter(s => sameType(n.type, s.type))
+    let best: { s: Slot; dist: number | null } | null = null
+    for (const s of typed) {
+      const sc = hexColor(s.color)
+      const dist = n.color && sc ? colorDistance(n.color, sc) : null
+      // order: a slot nobody took yet, then the closest color (an unknown color ranks last)
+      const rank = (x: { s: Slot; dist: number | null }) => (used.has(x.s.global) ? 1e12 : 0) + (x.dist ?? 1e9)
+      const cand = { s, dist }
+      if (!best || rank(cand) < rank(best)) best = cand
+    }
+    if (!best) {
+      picks.push({ id: n.id, slot: null, quality: 'none', note: `aucun slot ${n.type || 'de ce type'} chargé` })
+      warnings.push(`filament ${n.id} (${n.type || '?'}) : aucun slot compatible chargé`)
+      continue
+    }
+    const quality: Pick['quality'] =
+      best.dist === null ? 'type_only' : best.dist === 0 ? 'exact' : best.dist <= CLOSE_DISTANCE ? 'close' : 'type_only'
+    if (used.has(best.s.global)) warnings.push(`filament ${n.id} partage le slot ${best.s.global} avec un autre filament`)
+    if (quality === 'type_only') warnings.push(`filament ${n.id} : même type, couleur différente ou inconnue`)
+    used.set(best.s.global, (used.get(best.s.global) ?? 0) + 1)
+    picks.push({ id: n.id, slot: best.s.global, quality, note: quality })
+  }
+  const max = Math.max(0, ...needs.map(n => n.id))
+  const amsMapping = Array.from({ length: max }, () => -1)
+  for (const pk of picks) if (pk.slot !== null) amsMapping[pk.id - 1] = pk.slot
+  return { picks, warnings, amsMapping }
+}

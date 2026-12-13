@@ -8,9 +8,9 @@ const idle: HelperStatus = { phase: 'running', detail: null, version: '0.1.0' }
 
 describe('tools', () => {
   test('read-only tools are allowed without a prompt', () => {
-    expect(SPECS.map(s => s.name)).toEqual(['bambu_status', 'bambu_ams', 'bambu_presets', 'bambu_preset_detail'])
+    expect(SPECS.map(s => s.name)).toEqual(['bambu_status', 'bambu_ams', 'bambu_presets', 'bambu_preset_detail', 'bambu_inspect_3mf', 'bambu_analyze'])
     expect(SPECS.every(s => s.isReadOnly)).toBe(true)
-    expect(EXPOSED.size).toBe(4)
+    expect(EXPOSED.size).toBe(6)
   })
   test('bambu_status frames untrusted strings', () => {
     const r = runTool('bambu_status', printing({ job: { ...printing().job, file: 'x<y' } }), idle, NOW)

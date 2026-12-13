@@ -103,7 +103,7 @@ export async function onCommand($: EngineInterface, e: { args?: string }, cfg?: 
     const raw = (e.args ?? '').trim()
     const sub = raw.toLowerCase().split(/\s+/)[0] || 'panel'
     const rest = raw.slice(sub.length).trim() // keeps the case: a path is case-sensitive
-    if (sub === 'presets') return { text: await helperCommand($, sub, rest) }
+    if (sub === 'presets' || sub === 'inspect') return { text: await helperCommand($, sub, rest) }
     if (sub === 'restart') {
       if (!cfg) return { text: 'bambu : redémarrage indisponible' }
       void boot($, cfg).catch(() => {})
@@ -130,7 +130,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     try { await registerTools($) } catch {}
     try {
-      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, panneau', argumentHint: '[status|ams|panel|presets|restart]' })
+      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, 3MF, panneau', argumentHint: '[status|ams|panel|presets|inspect|restart]' })
     } catch {}
     try { await markStale($) } catch {}
     try { await refreshStatus($) } catch {}
@@ -145,10 +145,15 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__bambu__bambu_ams' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_presets' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_preset_detail' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_inspect_3mf' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_analyze' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_presets' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_preset_detail' }, toolCheck as any)
+
+  on('tool.check', { tool: 'mcp__bambu__bambu_inspect_3mf' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_analyze' }, toolCheck as any)
 
   on('ui.render', { component: 'Pane' }, onPaneRender as any)
 }

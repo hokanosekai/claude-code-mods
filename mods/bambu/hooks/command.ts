@@ -3,12 +3,18 @@ import type { EngineInterface } from 'claude-code'
 
 import type { HelperStatus, PrinterState } from '../types'
 import { amsReport, statusReport } from './render'
+import { matchFilaments } from './match'
+import { resolvePath } from './paths'
 import { errorReport, presetDetailReport, presetListReport } from './report'
+import { inspectReport } from './report3mf'
 import { isKind, toPresetDetail, toPresetList } from './replies'
+import { toInspect } from './replies3mf'
 import { rpcCall } from './rpc'
 import { clean, untrusted } from './sanitize'
+import { printer } from './state'
 
-export const USAGE = 'usage : /bambu [status|ams|panel|presets|restart]'
+export const USAGE = 'usage : /bambu [status|ams|panel|presets|inspect|restart]'
+export const USAGE_INSPECT = 'usage : /bambu inspect <chemin du .3mf>'
 export const USAGE_PRESETS = 'usage : /bambu presets [machine|filament|process] [texte]'
 
 // The helper's detail comes from its stderr or its hello: cleaned for the user, framed as data for the model.
@@ -42,7 +48,8 @@ export function answer(sub: string, p: PrinterState | null, h: HelperStatus, now
 }
 
 // /bambu presets: ask the helper, answer in text for the user (strings cleaned, not framed).
-export async function helperCommand($: EngineInterface, _sub: 'presets', rest: string): Promise<string> {
+export async function helperCommand($: EngineInterface, sub: 'presets' | 'inspect', rest: string): Promise<string> {
+  if (sub === 'inspect') return inspectCommand($, rest)
   const [first = '', ...more] = rest.split(/\s+/).filter(Boolean)
   const kind = isKind(first) ? first : undefined
   const text = (kind ? more : [first, ...more]).join(' ')
@@ -59,4 +66,16 @@ export async function helperCommand($: EngineInterface, _sub: 'presets', rest: s
     return detail ? presetDetailReport(detail, false) : 'bambu: réponse du helper illisible'
   }
   return presetListReport(r, false)
+}
+
+// /bambu inspect <path>: the 3MF report for the user, with the slot proposal from the AMS loaded right now.
+async function inspectCommand($: EngineInterface, rest: string): Promise<string> {
+  const p = await resolvePath($, rest)
+  if (!p) return USAGE_INSPECT
+  const o = await rpcCall($, 'inspect', { path: p })
+  if (!o.ok) return errorReport(o.error, false)
+  const r = toInspect(o.result)
+  if (!r) return 'bambu: réponse du helper illisible'
+  const pr = await printer($)
+  return inspectReport(r, pr && r.filaments.length > 0 ? matchFilaments(r.filaments, pr) : null, false)
 }
