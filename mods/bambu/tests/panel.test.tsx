@@ -71,3 +71,51 @@ test('a frozen tick never shows a stale freshness: the clock is used instead', a
   expect(await ui.find({ type: 'Text', text: /il y a 2s/ })).toBeTruthy()
   await ui.unmount()
 })
+
+const texts = async (ui: any): Promise<string[]> => ((await ui.findAll({ type: 'Text' })) ?? []).map((t: any) => t.text)
+
+test('external spool only, no AMS: one card, the spool named once', async ($, on) => {
+  seed(on, { printers: { main: printing({ ams: [], activeSlot: { kind: 'external' } }) }, helper: running, tick: NOW })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const t = await texts(ui)
+  expect(t.some(x => x === 'TPU')).toBe(true)
+  expect(t.some(x => /AMS/.test(x))).toBe(false)
+  await ui.unmount()
+})
+
+test('a narrow pane (20 columns) still draws and its fallback line fits', async ($, on) => {
+  seed(on, { printers: { main: printing() }, helper: running, tick: NOW })
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 20 }, surface: 'terminal' })
+  const t = await texts(ui)
+  expect(t.some(x => /^BAMBU · P1S/.test(x))).toBe(true)
+  for (const x of t.filter(x => /^─+$/.test(x))) expect(x.length).toBeLessThanOrEqual(16)
+  await ui.unmount()
+})
+
+test('offline without any message: no "depuis"', async ($, on) => {
+  seed(on, { printers: { main: printing({ connection: 'offline', lastMessageAt: null }) }, helper: running, tick: NOW })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const t = await texts(ui)
+  expect(t).toContain('hors ligne')
+  expect(t.some(x => /depuis/.test(x))).toBe(false)
+  await ui.unmount()
+})
+
+test('a hostile file name is cleaned and bounded', async ($, on) => {
+  const file = 'evil\u{202e}\nname' + 'x'.repeat(300)
+  seed(on, { printers: { main: printing({ job: { ...printing().job, file } }) }, helper: running, tick: NOW })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const t = await texts(ui)
+  const line = t.find(x => /evil name/.test(x))
+  expect(line).toBeTruthy()
+  expect(/[\u{202e}\n]/u.test(line!)).toBe(false)
+  expect(line!.length).toBeLessThan(120)
+  await ui.unmount()
+})
+
+test('an error code shows in the job card and turns it red', async ($, on) => {
+  seed(on, { printers: { main: printing({ errors: [{ code: '0300_0001', label: null }] }) }, helper: running, tick: NOW })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /erreurs : 0300_0001/ })).toBeTruthy()
+  await ui.unmount()
+})

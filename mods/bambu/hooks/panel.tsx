@@ -30,7 +30,7 @@ const hhmm = (ms: number) => {
 export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, helper: HelperStatus, now: number): RenderElement {
   const els: any = $.ui.resolve(e)
   const { Box, Text } = els
-  const width = Math.max(20, (e.props?.bodyColumns ?? 46) - 4)
+  const width = Math.max(1, (e.props?.bodyColumns ?? 46) - 4)
 
   if (!p) {
     return (
@@ -51,10 +51,10 @@ export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, 
   const slotRow = (s: Slot, label: string, isActive: boolean) => (
     <Box key={`slot-${s.global}`} flexDirection="row" gap={1}>
       <Text>{isActive ? '▶' : ' '}</Text>
-      <Text dimColor>{label.padStart(3)}</Text>
+      <Text dimColor wrap="truncate">{label.padStart(3)}</Text>
       <Text color={s.empty ? undefined : (hexColor(s.color) ?? undefined)}>{s.empty ? ' ' : '■'}</Text>
       <Box flexGrow={1} flexShrink={1}>
-        <Text wrap="truncate" dimColor={s.empty}>{s.empty ? 'vide' : [clean(s.brand ?? s.type, 40), clean(s.type, 10)].filter(Boolean).join(' · ')}</Text>
+        <Text wrap="truncate" dimColor={s.empty}>{s.empty ? 'vide' : [...new Set([clean(s.brand ?? s.type, 40), clean(s.type, 10)])].filter(Boolean).join(' · ')}</Text>
       </Box>
       <Text>{remainText(s)}</Text>
     </Box>
@@ -63,8 +63,8 @@ export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, 
   const amsCard = (a: Ams) => (
     <Box key={`ams-${a.id}`} flexDirection="column" borderStyle="round" borderColor={dim ? C.idle : C.run} paddingX={1}>
       <Box justifyContent="space-between">
-        <Text bold color={dim ? undefined : C.run}>{`AMS ${a.id + 1} · ${a.slots.length} slots`}</Text>
-        <Text dimColor>{[humidityText(a), a.temp !== null ? `${Math.round(a.temp)}°` : ''].filter(Boolean).join(' · ')}</Text>
+        <Text bold wrap="truncate" color={dim ? undefined : C.run}>{`AMS ${a.id + 1} · ${a.slots.length} slots`}</Text>
+        <Text dimColor wrap="truncate">{[humidityText(a), a.temp !== null ? `${Math.round(a.temp)}°` : ''].filter(Boolean).join(' · ')}</Text>
       </Box>
       {a.slots.map(s => slotRow(s, String(s.local + 1), p.activeSlot.kind === 'ams' && p.activeSlot.global === s.global))}
       {p.external && a === p.ams[p.ams.length - 1] ? slotRow(p.external, 'ext', p.activeSlot.kind === 'external') : null}
