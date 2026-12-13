@@ -4,10 +4,13 @@ package presets
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/safefile"
 )
 
 type Kind string
@@ -82,7 +85,7 @@ func Scan(dir string, lim Limits) (*Library, error) {
 			}
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "system", "BBL.json")); err == nil && len(b) < 1<<20 {
+	if b, err := readBounded(filepath.Join(dir, "system", "BBL.json"), lim.MaxFile); err == nil {
 		var v struct {
 			Version string `json:"version"`
 		}
@@ -109,6 +112,9 @@ func subdirs(base string) []string {
 }
 
 func (l *Library) readDir(dir string, o Origin, k Kind, lim Limits, budget *int) {
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() { // a linked kind directory is not followed
+		return
+	}
 	es, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -122,7 +128,7 @@ func (l *Library) readDir(dir string, o Origin, k Kind, lim Limits, budget *int)
 			continue
 		}
 		*budget--
-		p := l.readFile(filepath.Join(dir, e.Name()), e, o, k, lim)
+		p := l.readFile(filepath.Join(dir, e.Name()), o, k, lim)
 		if p == nil {
 			l.Skipped++
 			continue
@@ -133,14 +139,8 @@ func (l *Library) readDir(dir string, o Origin, k Kind, lim Limits, budget *int)
 	}
 }
 
-func (l *Library) readFile(path string, e os.DirEntry, o Origin, k Kind, lim Limits) *Preset {
-	if !e.Type().IsRegular() {
-		return nil
-	}
-	if info, err := e.Info(); err != nil || info.Size() > lim.MaxFile {
-		return nil
-	}
-	b, err := os.ReadFile(path)
+func (l *Library) readFile(path string, o Origin, k Kind, lim Limits) *Preset {
+	b, err := readBounded(path, lim.MaxFile)
 	if err != nil {
 		return nil
 	}
@@ -186,4 +186,22 @@ func (l *Library) all(k Kind) []*Preset {
 		out = append(out, group...)
 	}
 	return out
+}
+
+// readBounded reads a regular file (never a link) of at most max bytes: opened without following, then read
+// through a limit, so a file that grows between the check and the read is refused too.
+func readBounded(path string, max int64) ([]byte, error) {
+	f, _, err := safefile.OpenRegular(path, max)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, safefile.ErrTooLarge
+	}
+	return b, nil
 }

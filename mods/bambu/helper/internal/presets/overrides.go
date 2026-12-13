@@ -6,6 +6,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/untrusted"
 )
 
 type valueType int
@@ -87,6 +89,9 @@ func AllowedKeys() []string {
 	return out
 }
 
+// MaxReason bounds the free-text reason an override carries.
+const MaxReason = 200
+
 type Override struct {
 	Key    string
 	Value  any // string, float64 or bool, as decoded from JSON
@@ -112,6 +117,11 @@ func Apply(proc *Flat, fils []*Flat, ovs []Override) ([]Applied, error) {
 	jobs, err := check(fils, ovs)
 	if err != nil {
 		return nil, err
+	}
+	for _, j := range jobs {
+		if j.s.target == Filament && len(fils) == 0 {
+			return nil, &OverrideError{j.o.Key, "bad_value", "no filament to apply this setting to"}
+		}
 	}
 	var applied []Applied
 	for _, j := range jobs {
@@ -165,6 +175,7 @@ func check(fils []*Flat, ovs []Override) ([]checked, error) {
 				}
 			}
 		}
+		o.Reason = untrusted.Clean(o.Reason, MaxReason)
 		jobs = append(jobs, checked{o, s, val})
 	}
 	return jobs, nil
@@ -215,11 +226,11 @@ func format(s spec, v any) (string, error) {
 		switch x := v.(type) {
 		case float64:
 			if !math.IsNaN(x) && !math.IsInf(x, 0) {
-				return strconv.FormatFloat(x, 'f', -1, 64) + "%", nil
+				return num(x) + "%", nil
 			}
 		case string:
 			if n, err := parseNumber(strings.TrimSuffix(strings.TrimSpace(x), "%")); err == nil {
-				return strconv.FormatFloat(n, 'f', -1, 64) + "%", nil
+				return num(n) + "%", nil
 			}
 		}
 		return "", fmt.Errorf("expected a percentage such as 15 or \"15%%\"")
@@ -243,7 +254,7 @@ func format(s spec, v any) (string, error) {
 		if s.typ == tInt && n != math.Trunc(n) {
 			return "", fmt.Errorf("expected an integer")
 		}
-		return strconv.FormatFloat(n, 'f', -1, 64), nil
+		return num(n), nil
 	}
 }
 
@@ -278,4 +289,12 @@ func nozzleRange(f *Flat) (lo, hi float64, ok bool) {
 		return 0, 0, false
 	}
 	return a, b, true
+}
+
+// num writes a number as Studio stores it. Negative zero reads as 0.
+func num(n float64) string {
+	if n == 0 {
+		n = 0
+	}
+	return strconv.FormatFloat(n, 'f', -1, 64)
 }

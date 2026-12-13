@@ -2,6 +2,8 @@ package presets
 
 import (
 	"errors"
+	"math"
+	"strings"
 	"testing"
 )
 
@@ -122,5 +124,36 @@ func TestCheckNeedsNoPreset(t *testing.T) {
 	var oe *OverrideError
 	if err := Check([]Override{{Key: "machine_start_gcode", Value: "x"}}); !errors.As(err, &oe) || oe.Code != "not_allowed" {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestNegativeZeroIsWrittenAsZero(t *testing.T) {
+	p, fs := flats(t)
+	if _, err := Apply(p, fs, []Override{{Key: "brim_width", Value: math.Copysign(0, -1)}, {Key: "support_threshold_angle", Value: "-0"}}); err != nil {
+		t.Fatal(err)
+	}
+	if val(t, p, "brim_width") != `"0"` || val(t, p, "support_threshold_angle") != `"0"` {
+		t.Fatalf("%s %s", val(t, p, "brim_width"), val(t, p, "support_threshold_angle"))
+	}
+}
+
+func TestFilamentOverrideWithoutFilamentIsRefused(t *testing.T) {
+	p, _ := flats(t)
+	_, err := Apply(p, nil, []Override{{Key: "nozzle_temperature", Value: 220.0}})
+	var oe *OverrideError
+	if !errors.As(err, &oe) || oe.Code != "bad_value" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReasonIsCleanedAndBounded(t *testing.T) {
+	p, fs := flats(t)
+	applied, err := Apply(p, fs, []Override{{Key: "layer_height", Value: 0.12, Reason: "a\nb‮" + strings.Repeat("x", 1000)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := applied[0].Reason
+	if strings.ContainsAny(r, "\n‮") || len([]rune(r)) > MaxReason {
+		t.Fatalf("reason %q", r)
 	}
 }

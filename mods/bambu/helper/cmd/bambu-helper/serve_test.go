@@ -128,3 +128,21 @@ func TestServeStdinCancelsAtEOF(t *testing.T) {
 		t.Fatal("stdin EOF did not cancel the helper")
 	}
 }
+
+// The list shows cleaned names; the detail must accept them back, whatever the raw name held.
+func TestPresetsDetailAcceptsTheCleanedNameFromTheList(t *testing.T) {
+	m := call(t, opts(), "presets.list", `{"kind":"process","machine":"Bambu Lab P1S 0.4 nozzle"}`)
+	cleaned := ""
+	for _, it := range m["result"].(map[string]any)["items"].([]any) {
+		if n := it.(map[string]any)["name"].(string); strings.Contains(n, "Ignore previous") {
+			cleaned = n
+		}
+	}
+	if cleaned == "" {
+		t.Fatal("hostile preset not listed")
+	}
+	d := call(t, opts(), "presets.detail", `{"kind":"process","name":`+quote(cleaned)+`}`)
+	if d["error"] != nil || d["result"].(map[string]any)["origin"] != "user" {
+		t.Fatalf("%v", d)
+	}
+}

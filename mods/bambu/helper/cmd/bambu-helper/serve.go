@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,6 +129,15 @@ func registerPresets(s *rpc.Server, o options) func() (*presets.Library, error) 
 			return nil, rpc.Errf("no_studio_dir", "cannot read the Bambu Studio folder")
 		}
 		f, err := lib.Flatten(k, in.Name)
+		if errors.Is(err, presets.ErrNotFound) {
+			// The list shows names cleaned of control characters: accept that form back.
+			for _, it := range lib.List(presets.Query{Kind: k}) {
+				if untrusted.Clean(it.Name, 120) == in.Name {
+					f, err = lib.Flatten(k, it.Name)
+					break
+				}
+			}
+		}
 		if err != nil {
 			return nil, rpc.Errf("unknown_preset", "%v", err)
 		}

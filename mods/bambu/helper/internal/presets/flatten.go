@@ -30,19 +30,29 @@ type Flat struct {
 func (l *Library) Flatten(k Kind, name string) (*Flat, error) {
 	var chain []*Preset
 	seen := map[string]bool{}
+	var prev *Preset
 	for cur := name; cur != ""; {
-		if seen[cur] {
+		var p *Preset
+		var ok bool
+		if prev != nil && prev.Origin == User && prev.Name == cur {
+			// A user preset that inherits its own name is a copy of the system preset of that name.
+			p, ok = l.byOrigin[System][k][cur]
+		} else {
+			p, ok = l.Get(k, cur)
+		}
+		if !ok {
+			return nil, fmt.Errorf("%w: %s %q", ErrNotFound, k, cur)
+		}
+		key := string(p.Origin) + "\x00" + cur
+		if seen[key] {
 			return nil, fmt.Errorf("%w at %q", ErrCycle, cur)
 		}
 		if len(chain) >= maxDepth {
 			return nil, ErrDepth
 		}
-		seen[cur] = true
-		p, ok := l.Get(k, cur)
-		if !ok {
-			return nil, fmt.Errorf("%w: %s %q", ErrNotFound, k, cur)
-		}
+		seen[key] = true
 		chain = append(chain, p)
+		prev = p
 		cur = p.Inherits
 	}
 	f := &Flat{Kind: k, Name: chain[0].Name, Origin: chain[0].Origin, Values: map[string]json.RawMessage{}, From: map[string]string{}}

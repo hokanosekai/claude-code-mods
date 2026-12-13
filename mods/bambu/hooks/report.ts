@@ -4,7 +4,8 @@ import type { PresetDetail, PresetList } from './replies'
 import type { RpcError } from './rpc'
 import { clean, untrusted } from './sanitize'
 
-export const t = (field: string, s: string, forModel: boolean, max = 120): string => (forModel ? untrusted(field, s) : clean(s, max))
+// 120 characters per field, for the model and for the user alike.
+export const t = (field: string, s: string, forModel: boolean): string => (forModel ? untrusted(field, s) : clean(s))
 
 export function duration(sec: number | null): string {
   if (sec === null || sec < 0) return '--'
@@ -29,7 +30,7 @@ const ERRORS: Record<string, string> = {
 
 export function errorReport(e: RpcError, forModel: boolean): string {
   const known = ERRORS[e.code]
-  const detail = e.message ? ` : ${t('helper', e.message, forModel, 300)}` : ''
+  const detail = e.message ? ` : ${t('helper', e.message, forModel)}` : ''
   return `bambu: ${known ?? `erreur ${clean(e.code, 40)}`}${detail}`
 }
 
@@ -46,7 +47,7 @@ export function presetListReport(l: PresetList, forModel: boolean): string {
 
 export function presetDetailReport(d: PresetDetail, forModel: boolean): string {
   const head = `${d.kind} ${t('name', d.name, forModel)} (${d.origin === 'user' ? 'perso' : 'système'}), héritage : ${d.chain.map(c => t('name', c, forModel)).join(' > ')}`
-  const rows = d.entries.map(e => `${t('key', e.key, forModel, 80)} = ${t('value', e.value, forModel, 200)}  [${t('from', e.from, forModel)}]`)
+  const rows = d.entries.map(e => `${t('key', e.key, forModel)} = ${t('value', e.value, forModel)}  [${t('from', e.from, forModel)}]`)
   const tail = [d.truncated ? '… liste tronquée' : '', `réglages que la découpe accepte : ${d.allowed.join(', ')}`].filter(Boolean)
   return [head, ...rows, ...tail].join('\n')
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -75,7 +76,7 @@ func TestScanRefusesMissingDirAndSkipsBadFiles(t *testing.T) {
 	if _, ok := l.Get(Filament, "big"); ok {
 		t.Fatal("an oversized file must be skipped")
 	}
-	if l.Skipped < 2 {
+	if l.Skipped != 3 { // bad json, too big, link
 		t.Fatalf("skipped %d", l.Skipped)
 	}
 }
@@ -152,5 +153,92 @@ func TestDisplayCutsLongValuesAndKeepsProvenance(t *testing.T) {
 	d := f.Display()
 	if d[0].Key != "machine_start_gcode" || len([]rune(d[0].Value)) != maxValue || d[1].Value != "3" || d[1].From != "My Draft" {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScanSkipsALinkedKindDir(t *testing.T) {
+	d, outside := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(outside, "leak.json"), `{"name":"leak"}`)
+	if err := os.MkdirAll(filepath.Join(d, "user", "1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(d, "user", "1", "filament")); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Scan(d, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := l.Get(Filament, "leak"); ok {
+		t.Fatal("a linked kind directory must not be followed")
+	}
+}
+
+func TestScanBoundsTheVendorBundleFile(t *testing.T) {
+	d := t.TempDir()
+	write(t, filepath.Join(d, "system", "BBL.json"), `{"version":"9.9","pad":"`+strings.Repeat("x", 200)+`"}`)
+	l, err := Scan(d, Limits{MaxFile: 100, MaxFiles: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Version != "" {
+		t.Fatalf("an oversized BBL.json must be ignored, got %q", l.Version)
+	}
+	d2, target := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(target, "b.json"), `{"version":"1.2"}`)
+	if err := os.MkdirAll(filepath.Join(d2, "system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Symlink(filepath.Join(target, "b.json"), filepath.Join(d2, "system", "BBL.json"))
+	if l, _ := Scan(d2, DefaultLimits); l.Version != "" {
+		t.Fatal("a linked BBL.json must be ignored")
+	}
+}
+
+func TestFlattenDepthLimit(t *testing.T) {
+	d := t.TempDir()
+	for i := 0; i < 12; i++ {
+		inh := ""
+		if i < 11 {
+			inh = `,"inherits":"n` + strconv.Itoa(i+1) + `"`
+		}
+		write(t, filepath.Join(d, "user", "1", "process", "n"+strconv.Itoa(i)+".json"), `{"name":"n`+strconv.Itoa(i)+`"`+inh+`}`)
+	}
+	l, err := Scan(d, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Flatten(Process, "n0"); !errors.Is(err, ErrDepth) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := l.Flatten(Process, "n5"); err != nil {
+		t.Fatalf("a chain of 7 must flatten: %v", err)
+	}
+}
+
+func TestUserPresetOverridingASystemOneOfTheSameName(t *testing.T) {
+	d := t.TempDir()
+	write(t, filepath.Join(d, "system", "BBL", "filament", "A.json"), `{"name":"A","hot_plate_temp":["55"],"nozzle_temperature":["200"]}`)
+	write(t, filepath.Join(d, "user", "1", "filament", "A.json"), `{"name":"A","inherits":"A","hot_plate_temp":["60"]}`)
+	l, err := Scan(d, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := l.Flatten(Filament, "A")
+	if err != nil {
+		t.Fatalf("a user preset inheriting the system preset of its own name is not a cycle: %v", err)
+	}
+	if len(f.Chain) != 2 || val(t, f, "hot_plate_temp") != `["60"]` || val(t, f, "nozzle_temperature") != `["200"]` {
+		t.Fatalf("chain %v", f.Chain)
 	}
 }
