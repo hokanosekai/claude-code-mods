@@ -27,6 +27,12 @@
       "source": "./mods/android-adb",
       "description": "Inspect and control Android apps through explicit, bounded ADB actions: devices, logs, UI tree, screenshots, taps, recordings, deploy, with a fail-closed Bash guard.",
       "category": "development"
+    },
+    {
+      "name": "bambu",
+      "source": "./mods/bambu",
+      "description": "Live status of a Bambu Lab printer on your LAN: job, temperatures, AMS slots, in a side panel, the status line and read-only tools for Claude.",
+      "category": "development"
     }
   ]
 }

@@ -1,0 +1,52 @@
+{
+  "name": "bambu",
+  "version": "0.1.0",
+  "description": "Live status of a Bambu Lab printer on your LAN: job, temperatures, AMS slots, in a side panel, the status line and read-only tools for Claude.",
+  "author": {
+    "name": "Hokanosekai",
+    "url": "https://github.com/hokanosekai"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "host": {
+      "title": "Printer IP",
+      "type": "string",
+      "default": "",
+      "description": "LAN IP address of the printer, e.g. 192.168.1.50."
+    },
+    "serial": {
+      "title": "Printer serial number",
+      "type": "string",
+      "default": "",
+      "sensitive": true,
+      "description": "Serial number shown in the printer settings. Stored in secure storage."
+    },
+    "access_code": {
+      "title": "LAN access code",
+      "type": "string",
+      "default": "",
+      "sensitive": true,
+      "description": "LAN access code shown on the printer screen. Stored in secure storage."
+    },
+    "model": {
+      "title": "Model",
+      "type": "string",
+      "options": [
+        "P1S",
+        "P1P",
+        "X1C",
+        "X1",
+        "A1",
+        "A1M"
+      ],
+      "default": "P1S",
+      "description": "Printer model."
+    },
+    "helper_path": {
+      "title": "Helper path",
+      "type": "string",
+      "default": "",
+      "description": "Path to a bambu-helper binary you built yourself. Empty: the mod downloads the pinned release and checks its sha256."
+    }
+  }
+}
