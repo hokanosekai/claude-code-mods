@@ -10,5 +10,6 @@ import (
 // running slicer to be killed once ctx has ended: call it on the way out, after cancelling ctx.
 func registerAll(_ context.Context, s *rpc.Server, o options, _ func(any)) (shutdown func()) {
 	registerPresets(s, o)
+	registerInspect(s)
 	return func() {}
 }
