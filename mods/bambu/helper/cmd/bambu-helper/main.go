@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +27,11 @@ import (
 var version = "dev" // set by -ldflags "-X main.version=..."
 
 type config struct{ host, serial, code, model, id string }
+
+// printer reports whether a printer is configured: all three of host, serial and access code.
+func (c config) printer() bool { return c.host != "" && c.serial != "" && c.code != "" }
+
+func osName() string { return runtime.GOOS }
 
 func env() config {
 	c := config{
@@ -95,9 +101,18 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 		}
 		return 0
 	}
-	if c.host == "" || c.serial == "" || c.code == "" {
-		stderrf(mask, "BAMBU_HOST, BAMBU_SERIAL and BAMBU_ACCESS_CODE are required")
-		return 2
+	// Requests arrive on stdin. When the parent closes it (or dies), Serve returns and the helper stops: no orphan.
+	srv := rpc.NewServer(e)
+	srv.Log = func(msg string) { stderrf(mask, "%s", msg) }
+	ctx, cancel := context.WithCancel(ctx)
+	// On the way out: end the context (a running slicer is killed with its whole group), then wait for that.
+	shutdown := registerAll(ctx, srv, optionsFromEnv(c), func(job any) { _ = e.Job(job) })
+	defer func() { cancel(); shutdown() }()
+	go serveStdin(ctx, os.Stdin, srv, cancel)
+	if !c.printer() {
+		// No printer configured: presets, 3MF inspection and slicing still work, the MQTT bridge just never starts.
+		<-ctx.Done()
+		return 0
 	}
 	pool, err := tlsbambu.BambuPool()
 	if err != nil {
@@ -109,12 +124,6 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 		stderrf(mask, "%s", err.Error())
 		return 2
 	}
-	// Requests arrive on stdin. When the parent closes it (or dies), Serve returns and the helper stops: no orphan.
-	srv := rpc.NewServer(e)
-	srv.Log = func(msg string) { stderrf(mask, "%s", msg) }
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go serveStdin(ctx, os.Stdin, srv, cancel)
 	err = bridge.Run(ctx, bridge.Options{
 		Broker: "ssl://" + c.host + ":8883", Serial: c.serial, AccessCode: c.code, ID: c.id, Model: c.model,
 		TLS:  cfg,
