@@ -1,9 +1,15 @@
-// /bambu: status and AMS in text, or the panel.
+// /bambu: status and AMS in text, presets from the helper, or the panel.
+import type { EngineInterface } from 'claude-code'
+
 import type { HelperStatus, PrinterState } from '../types'
 import { amsReport, statusReport } from './render'
+import { errorReport, presetDetailReport, presetListReport } from './report'
+import { isKind, toPresetDetail, toPresetList } from './replies'
+import { rpcCall } from './rpc'
 import { clean, untrusted } from './sanitize'
 
-export const USAGE = 'usage : /bambu [status|ams|panel|restart]'
+export const USAGE = 'usage : /bambu [status|ams|panel|presets|restart]'
+export const USAGE_PRESETS = 'usage : /bambu presets [machine|filament|process] [texte]'
 
 // The helper's detail comes from its stderr or its hello: cleaned for the user, framed as data for the model.
 const detailOf = (h: HelperStatus, forModel: boolean, fallback: string): string =>
@@ -13,6 +19,8 @@ export function notReady(h: HelperStatus, forModel = false): string {
   switch (h.phase) {
     case 'unconfigured':
       return 'Imprimante non configurée : /plugin configure bambu (IP, numéro de série, code d’accès LAN).'
+    case 'no_printer':
+      return 'Imprimante non configurée : /plugin configure bambu (IP, numéro de série, code d’accès LAN). Presets, 3MF et découpe restent disponibles.'
     case 'installing':
       return 'Installation du helper en cours…'
     case 'starting':
@@ -31,4 +39,24 @@ export function answer(sub: string, p: PrinterState | null, h: HelperStatus, now
   if (sub !== 'status' && sub !== 'ams') return USAGE
   if (!p) return notReady(h)
   return sub === 'status' ? statusReport(p, now, false) : amsReport(p, false)
+}
+
+// /bambu presets: ask the helper, answer in text for the user (strings cleaned, not framed).
+export async function helperCommand($: EngineInterface, _sub: 'presets', rest: string): Promise<string> {
+  const [first = '', ...more] = rest.split(/\s+/).filter(Boolean)
+  const kind = isKind(first) ? first : undefined
+  const text = (kind ? more : [first, ...more]).join(' ')
+  const o = await rpcCall($, 'presets.list', { kind, text })
+  if (!o.ok) return errorReport(o.error, false)
+  const r = toPresetList(o.result)
+  if (!r) return 'bambu: réponse du helper illisible'
+  // /bambu presets <kind> <exact name>: the detail of that preset, effective values and where each comes from.
+  const exact = kind && text ? r.items.find(i => i.name.toLowerCase() === text.toLowerCase()) : undefined
+  if (kind && exact) {
+    const d = await rpcCall($, 'presets.detail', { kind, name: exact.name })
+    if (!d.ok) return errorReport(d.error, false)
+    const detail = toPresetDetail(d.result)
+    return detail ? presetDetailReport(detail, false) : 'bambu: réponse du helper illisible'
+  }
+  return presetListReport(r, false)
 }

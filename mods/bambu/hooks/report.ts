@@ -1,0 +1,52 @@
+// Texts for the preset, inspection and slicing commands and tools. forModel frames every untrusted string
+// (names from files, helper messages); for the user the same strings are only cleaned.
+import type { PresetDetail, PresetList } from './replies'
+import type { RpcError } from './rpc'
+import { clean, untrusted } from './sanitize'
+
+export const t = (field: string, s: string, forModel: boolean, max = 120): string => (forModel ? untrusted(field, s) : clean(s, max))
+
+export function duration(sec: number | null): string {
+  if (sec === null || sec < 0) return '--'
+  const m = Math.round(sec / 60)
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`
+}
+
+export const grams = (v: number | null): string => (v === null ? '--' : `${v.toFixed(1)} g`)
+
+const ERRORS: Record<string, string> = {
+  helper_gone: 'le helper ne tourne pas (/bambu restart)',
+  timeout: 'le helper ne répond pas',
+  bad_params: 'paramètres refusés',
+  unknown_preset: 'preset inconnu ou illisible',
+  override_refused: 'réglage refusé',
+  source_refused: 'fichier refusé',
+  busy: 'une découpe est déjà en cours',
+  no_slicer: 'Bambu Studio introuvable : renseigne slicer_path',
+  no_studio_dir: 'dossier Bambu Studio illisible : renseigne bambu_studio_dir',
+  no_data_dir: 'dossier de données du mod inconnu',
+}
+
+export function errorReport(e: RpcError, forModel: boolean): string {
+  const known = ERRORS[e.code]
+  const detail = e.message ? ` : ${t('helper', e.message, forModel, 300)}` : ''
+  return `bambu: ${known ?? `erreur ${clean(e.code, 40)}`}${detail}`
+}
+
+// The two ways a tool answers without data: its own refusal, or the helper's error.
+export const refuse = (what: string): { result: string } => ({ result: `bambu: ${what}` })
+export const fail = (e: RpcError): { result: string } => ({ result: errorReport(e, true) })
+
+export function presetListReport(l: PresetList, forModel: boolean): string {
+  if (l.items.length === 0) return 'Aucun preset ne correspond.'
+  const lines = l.items.map(i => `- [${i.kind}${i.origin === 'user' ? ', perso' : ''}${i.compatible ? '' : ', autre machine'}] ${t('name', i.name, forModel)}`)
+  const more = l.truncated ? [`… ${l.total - l.items.length} de plus : précise le filtre.`] : []
+  return [`${l.total} preset(s) :`, ...lines, ...more].join('\n')
+}
+
+export function presetDetailReport(d: PresetDetail, forModel: boolean): string {
+  const head = `${d.kind} ${t('name', d.name, forModel)} (${d.origin === 'user' ? 'perso' : 'système'}), héritage : ${d.chain.map(c => t('name', c, forModel)).join(' > ')}`
+  const rows = d.entries.map(e => `${t('key', e.key, forModel, 80)} = ${t('value', e.value, forModel, 200)}  [${t('from', e.from, forModel)}]`)
+  const tail = [d.truncated ? '… liste tronquée' : '', `réglages que la découpe accepte : ${d.allowed.join(', ')}`].filter(Boolean)
+  return [head, ...rows, ...tail].join('\n')
+}

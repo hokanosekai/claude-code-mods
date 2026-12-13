@@ -12,7 +12,7 @@ describe('/bambu', () => {
     expect(answer('ams', printing(), idle, NOW)).toContain('AMS 1')
   })
   test('unknown subcommand gives usage', () => {
-    expect(answer('foo', printing(), idle, NOW)).toBe('usage : /bambu [status|ams|panel|restart]')
+    expect(answer('foo', printing(), idle, NOW)).toBe('usage : /bambu [status|ams|panel|presets|restart]')
   })
   test('no printer yet: the helper phase explains why', () => {
     expect(answer('status', null, idle, NOW)).toBe(notReady(idle))

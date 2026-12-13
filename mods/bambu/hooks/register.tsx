@@ -2,7 +2,7 @@
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import { ensureHelper, verifier } from './bootstrap'
-import { answer } from './command'
+import { answer, helperCommand } from './command'
 import { type Launch, supervise } from './helper'
 import { rpcAttach, rpcDetach, rpcLiveToken, rpcOnResult } from './rpc'
 import { PRINTER_ID, asModel } from './model'
@@ -11,14 +11,18 @@ import { HELPER } from './pinned'
 import type { HelperEvent } from './proto'
 import { clean, mask } from './sanitize'
 import { armTicker, markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper } from './state'
-import { EXPOSED, PREFIX, registerTools, runTool, toolCheck } from './tools'
+import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
 
-type Config = { host: string; serial: string; accessCode: string; model: string; helperPath: string }
+type Config = {
+  host: string; serial: string; accessCode: string; model: string; helperPath: string
+  nozzle: string; studioDir: string; slicerPath: string
+}
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const configOf = (o: PluginOptions): Config => ({
   host: str(o.host), serial: str(o.serial), accessCode: str(o.access_code), model: str(o.model), helperPath: str(o.helper_path),
+  nozzle: str(o.nozzle), studioDir: str(o.bambu_studio_dir), slicerPath: str(o.slicer_path),
 })
 
 // Resolves the binary to run: helper_path (not hashed), or the pinned release downloaded and hash-checked.
@@ -47,10 +51,9 @@ export async function stopHelper($: EngineInterface): Promise<void> {
 export async function boot($: EngineInterface, cfg: Config): Promise<void> {
   const isCurrent = await newGeneration($)
   await stopHelper($) // a child an older boot left running is not ours: never two helpers on one printer
-  if (!cfg.host || !cfg.serial || !cfg.accessCode) {
-    await setHelper($, { phase: 'unconfigured', detail: null })
-    return
-  }
+  // No printer is not a reason to stay down: presets, 3MF inspection and slicing need none. Without host,
+  // serial and access code the helper runs with its MQTT bridge off and the phase says so (no_printer).
+  const hasPrinter = Boolean(cfg.host && cfg.serial && cfg.accessCode)
   await setHelper($, { phase: 'installing', detail: null })
   const bin = await resolveHelper($, cfg)
   if ('error' in bin) {
@@ -60,30 +63,36 @@ export async function boot($: EngineInterface, cfg: Config): Promise<void> {
   const launch: Launch = {
     argv: [bin.path, 'run'],
     env: {
-      BAMBU_HOST: cfg.host,
-      BAMBU_SERIAL: cfg.serial,
-      BAMBU_ACCESS_CODE: cfg.accessCode,
+      BAMBU_HOST: hasPrinter ? cfg.host : '',
+      BAMBU_SERIAL: hasPrinter ? cfg.serial : '',
+      BAMBU_ACCESS_CODE: hasPrinter ? cfg.accessCode : '',
       BAMBU_MODEL: asModel(cfg.model),
       BAMBU_ID: PRINTER_ID,
+      BAMBU_NOZZLE: cfg.nozzle,
+      BAMBU_STUDIO_DIR: cfg.studioDir,
+      BAMBU_SLICER_PATH: cfg.slicerPath,
+      BAMBU_DATA_DIR: str((await $.process.hookEnv())?.CLAUDE_PLUGIN_DATA),
     },
   }
-  const secrets = [cfg.serial, cfg.accessCode]
+  const secrets = hasPrinter ? [cfg.serial, cfg.accessCode] : []
   await supervise($, launch, secrets, {
     isCurrent,
     verify: bin.verify,
     onPhase: async (phase, detail) => {
       if (!(await isCurrent())) return
-      await setHelper($, phase === 'running' ? { phase, version: detail, detail: null } : { phase, detail })
+      await setHelper($, phase === 'running' ? { phase: hasPrinter ? phase : 'no_printer', version: detail, detail: null } : { phase, detail })
     },
     onEvent: ev => onEvent($, ev, secrets),
   }, { onOpen: rpcAttach, onClose: rpcDetach })
 }
 
 export async function runToolHook($: EngineInterface, e: { tool: string }, next: (e: any) => unknown): Promise<unknown> {
-  if (!EXPOSED.has(e.tool)) return next(e)
+  if (!NAMES.has(e.tool)) return next(e)
   try {
+    const name = e.tool.slice(PREFIX.length) as ToolName
+    if (name !== 'bambu_status' && name !== 'bambu_ams') return await runHelperTool($, name, e as unknown as Record<string, unknown>)
     const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
-    return runTool(e.tool.slice(PREFIX.length) as ToolName, p, h, now)
+    return runTool(name, p, h, now)
   } catch {
     return { result: 'bambu: erreur interne' }
   }
@@ -91,7 +100,10 @@ export async function runToolHook($: EngineInterface, e: { tool: string }, next:
 
 export async function onCommand($: EngineInterface, e: { args?: string }, cfg?: Config): Promise<{ text: string }> {
   try {
-    const sub = (e.args ?? '').trim().toLowerCase().split(/\s+/)[0] || 'panel'
+    const raw = (e.args ?? '').trim()
+    const sub = raw.toLowerCase().split(/\s+/)[0] || 'panel'
+    const rest = raw.slice(sub.length).trim() // keeps the case: a path is case-sensitive
+    if (sub === 'presets') return { text: await helperCommand($, sub, rest) }
     if (sub === 'restart') {
       if (!cfg) return { text: 'bambu : redémarrage indisponible' }
       void boot($, cfg).catch(() => {})
@@ -118,7 +130,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     try { await registerTools($) } catch {}
     try {
-      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, panneau', argumentHint: '[status|ams|panel|restart]' })
+      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, panneau', argumentHint: '[status|ams|panel|presets|restart]' })
     } catch {}
     try { await markStale($) } catch {}
     try { await refreshStatus($) } catch {}
@@ -131,8 +143,12 @@ export const register: Register = (on, options) => {
 
   on('tool.run', { tool: 'mcp__bambu__bambu_status' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_ams' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_presets' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_preset_detail' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_presets' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_preset_detail' }, toolCheck as any)
 
   on('ui.render', { component: 'Pane' }, onPaneRender as any)
 }

@@ -53,7 +53,7 @@ export type PrinterState = {
   task: { kind: 'slice' | 'upload'; progress: number | null } | null
 }
 
-export type HelperPhase = 'unconfigured' | 'installing' | 'starting' | 'running' | 'failed' | 'incompatible'
+export type HelperPhase = 'unconfigured' | 'no_printer' | 'installing' | 'starting' | 'running' | 'failed' | 'incompatible'
 
 export type HelperStatus = {
   phase: HelperPhase

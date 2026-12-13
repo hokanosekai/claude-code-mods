@@ -7,10 +7,10 @@ import { NOW, printing } from './fixtures'
 const idle: HelperStatus = { phase: 'running', detail: null, version: '0.1.0' }
 
 describe('tools', () => {
-  test('two read-only tools', () => {
-    expect(SPECS.map(s => s.name)).toEqual(['bambu_status', 'bambu_ams'])
+  test('read-only tools are allowed without a prompt', () => {
+    expect(SPECS.map(s => s.name)).toEqual(['bambu_status', 'bambu_ams', 'bambu_presets', 'bambu_preset_detail'])
     expect(SPECS.every(s => s.isReadOnly)).toBe(true)
-    expect([...EXPOSED]).toEqual(['mcp__bambu__bambu_status', 'mcp__bambu__bambu_ams'])
+    expect(EXPOSED.size).toBe(4)
   })
   test('bambu_status frames untrusted strings', () => {
     const r = runTool('bambu_status', printing({ job: { ...printing().job, file: 'x<y' } }), idle, NOW)

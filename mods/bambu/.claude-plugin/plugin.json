@@ -42,6 +42,25 @@
       "default": "P1S",
       "description": "Printer model."
     },
+    "nozzle": {
+      "title": "Nozzle diameter",
+      "type": "string",
+      "options": ["0.2", "0.4", "0.6", "0.8"],
+      "default": "0.4",
+      "description": "Nozzle diameter in mm. Filters the presets that fit your printer."
+    },
+    "bambu_studio_dir": {
+      "title": "Bambu Studio settings folder",
+      "type": "string",
+      "default": "",
+      "description": "Folder where Bambu Studio keeps its presets (read only). Empty: the default for your system."
+    },
+    "slicer_path": {
+      "title": "Bambu Studio executable",
+      "type": "string",
+      "default": "",
+      "description": "Path to the Bambu Studio executable used to slice. Empty: looked up on PATH, then in the usual install places."
+    },
     "helper_path": {
       "title": "Helper path",
       "type": "string",
