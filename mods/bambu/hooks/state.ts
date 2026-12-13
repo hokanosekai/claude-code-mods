@@ -47,14 +47,18 @@ export async function setHelper($: EngineInterface, patch: Partial<HelperStatus>
 }
 
 // The module scan resolves an atom only in the file that declares it: other modules go through these.
-export const readHelper = ($: EngineInterface): Promise<HelperStatus> => read($, helperAtom)
+export function readHelper($: EngineInterface): Promise<HelperStatus> {
+  return read($, helperAtom)
+}
 
 export async function snapshot($: EngineInterface): Promise<{ printers: Record<string, PrinterState>; helper: HelperStatus; tick: number }> {
   const [printers, helper, tick] = await Promise.all([read($, printersAtom), read($, helperAtom), read($, tickAtom)])
   return { printers, helper, tick }
 }
 
-export const setTick = ($: EngineInterface, t: number): Promise<unknown> => update($, tickAtom, () => t)
+export function setTick($: EngineInterface, t: number): Promise<unknown> {
+  return update($, tickAtom, () => t)
+}
 
 // A new supervisor generation: the returned check is false once a newer one started.
 export async function newGeneration($: EngineInterface): Promise<() => Promise<boolean>> {

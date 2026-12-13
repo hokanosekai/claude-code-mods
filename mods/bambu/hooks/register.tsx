@@ -1,9 +1,118 @@
 // bambu: live status of a Bambu Lab printer on the LAN.
-import type { Register } from 'claude-code'
+import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import { onPaneRender } from './panel'
+import { answer } from './command'
+import { type Launch, supervise } from './helper'
+import { PRINTER_ID, asModel } from './model'
+import { PANE_ID, onPaneRender } from './panel'
+import type { HelperEvent } from './proto'
+import { markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper, setTick } from './state'
+import { EXPOSED, PREFIX, registerTools, runTool, toolCheck } from './tools'
+import type { ToolName } from './tools'
 
-export const register: Register = on => {
-  on('session.start', async ($, e, next) => next(e))
+const TICK_MS = 5_000
+
+type Config = { host: string; serial: string; accessCode: string; model: string; helperPath: string }
+
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+const configOf = (o: PluginOptions): Config => ({
+  host: str(o.host), serial: str(o.serial), accessCode: str(o.access_code), model: str(o.model), helperPath: str(o.helper_path),
+})
+
+// Resolves the binary to run. Task 21 replaces this with the download + hash bootstrap.
+async function resolveHelper(_$: EngineInterface, cfg: Config): Promise<{ path: string; verify: () => Promise<boolean> } | { error: string }> {
+  if (cfg.helperPath) return { path: cfg.helperPath, verify: async () => true }
+  return { error: 'aucun binaire : renseigne helper_path (téléchargement automatique pas encore câblé)' }
+}
+
+async function onEvent($: EngineInterface, ev: HelperEvent): Promise<void> {
+  if (ev.t === 'state' && ev.state.id === PRINTER_ID) await putPrinter($, ev.state)
+  else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${ev.msg}`, { to: 'debug' })
+}
+
+async function boot($: EngineInterface, cfg: Config): Promise<void> {
+  const isCurrent = await newGeneration($)
+  if (!cfg.host || !cfg.serial || !cfg.accessCode) {
+    await setHelper($, { phase: 'unconfigured', detail: null })
+    return
+  }
+  await setHelper($, { phase: 'installing', detail: null })
+  const bin = await resolveHelper($, cfg)
+  if ('error' in bin) {
+    await setHelper($, { phase: 'failed', detail: bin.error })
+    return
+  }
+  const launch: Launch = {
+    argv: [bin.path, 'run'],
+    env: {
+      BAMBU_HOST: cfg.host,
+      BAMBU_SERIAL: cfg.serial,
+      BAMBU_ACCESS_CODE: cfg.accessCode,
+      BAMBU_MODEL: asModel(cfg.model),
+      BAMBU_ID: PRINTER_ID,
+    },
+  }
+  await supervise($, launch, [cfg.serial, cfg.accessCode], {
+    isCurrent,
+    verify: bin.verify,
+    onPhase: async (phase, detail) => {
+      if (!(await isCurrent())) return
+      await setHelper($, phase === 'running' ? { phase, version: detail, detail: null } : { phase, detail })
+    },
+    onEvent: ev => onEvent($, ev),
+  })
+}
+
+async function runToolHook($: EngineInterface, e: { tool: string }, next: (e: any) => unknown): Promise<unknown> {
+  if (!EXPOSED.has(e.tool)) return next(e)
+  try {
+    const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
+    return runTool(e.tool.slice(PREFIX.length) as ToolName, p, h, now)
+  } catch {
+    return { result: 'bambu: erreur interne' }
+  }
+}
+
+export const register: Register = (on, options) => {
+  const cfg = configOf(options)
+
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    try { await registerTools($) } catch {}
+    try {
+      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, panneau', argumentHint: '[status|ams|panel]' })
+    } catch {}
+    try { await markStale($) } catch {}
+    try { await refreshStatus($) } catch {}
+    try {
+      $.clock.every(TICK_MS, () => {
+        void (async () => {
+          await setTick($, await $.clock.now())
+          await refreshStatus($)
+        })().catch(() => {})
+      })
+    } catch {}
+    void boot($, cfg).catch(async () => setHelper($, { phase: 'failed', detail: 'erreur interne au démarrage' }).catch(() => {}))
+    return result
+  })
+
+  on('command.run', { command: 'bambu' }, async ($, e) => {
+    const sub = e.args.trim().split(/\s+/)[0] || 'panel'
+    const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
+    if (sub === 'panel') {
+      try {
+        const opened = await $.ui.open({ id: PANE_ID, title: 'Bambu' })
+        if (opened.isPlaced) return { text: 'Panneau Bambu ouvert.' }
+      } catch {}
+      return { text: answer('status', p, h, now) }
+    }
+    return { text: answer(sub, p, h, now) }
+  })
+
+  on('tool.run', { tool: 'mcp__bambu__bambu_status' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_ams' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
+
   on('ui.render', { component: 'Pane' }, onPaneRender as any)
 }
