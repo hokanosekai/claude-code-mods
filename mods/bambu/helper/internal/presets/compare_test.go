@@ -3,15 +3,14 @@
 package presets
 
 import (
-	"archive/zip"
 	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/threemf"
 )
 
 // Keys that name or date a preset instead of configuring the slicer: Studio rewrites them on export.
@@ -146,31 +145,12 @@ func TestRealFlattenMatchesStudioExport(t *testing.T) {
 	}
 }
 
-// readProjectSettings reads Metadata/project_settings.config out of an exported 3MF (a zip), capped at 8 MiB.
-// The threemf package arrives in a later task: this test only needs that one entry.
+// readProjectSettings reads Metadata/project_settings.config out of an exported 3MF, bounded by the threemf limits.
 func readProjectSettings(path string) ([]byte, error) {
-	z, err := zip.OpenReader(path)
+	a, err := threemf.Open(path, threemf.DefaultLimits)
 	if err != nil {
 		return nil, err
 	}
-	defer z.Close()
-	for _, f := range z.File {
-		if f.Name != "Metadata/project_settings.config" {
-			continue
-		}
-		r, err := f.Open()
-		if err != nil {
-			return nil, err
-		}
-		defer r.Close()
-		b, err := io.ReadAll(io.LimitReader(r, 8<<20+1))
-		if err != nil {
-			return nil, err
-		}
-		if len(b) > 8<<20 {
-			return nil, fmt.Errorf("project_settings.config is larger than 8 MiB")
-		}
-		return b, nil
-	}
-	return nil, fmt.Errorf("no Metadata/project_settings.config in the archive")
+	defer a.Close()
+	return a.Read("Metadata/project_settings.config", threemf.DefaultLimits.MaxMeta)
 }
