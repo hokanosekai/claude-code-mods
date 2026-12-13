@@ -1,0 +1,48 @@
+name: bambu-helper
+
+on:
+  pull_request:
+    paths: ['mods/bambu/**', '.github/workflows/bambu-helper.yml']
+  push:
+    tags: ['bambu-helper-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: mods/bambu/helper } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: mods/bambu/helper/go.mod }
+      - run: make test
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/bambu-helper-v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    defaults: { run: { working-directory: mods/bambu/helper } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: mods/bambu/helper/go.mod }
+      - name: Build twice and compare
+        run: |
+          V="${GITHUB_REF_NAME#bambu-helper-v}"
+          make dist VERSION="$V" && cp dist/checksums.txt /tmp/first.txt
+          make dist VERSION="$V" && diff /tmp/first.txt dist/checksums.txt
+      - name: Publish
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes "bambu-helper ${GITHUB_REF_NAME#bambu-helper-v}. Checksums in checksums.txt."
+
+  pinned:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned hashes match the release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: scripts/pin-bambu-helper.sh --check
