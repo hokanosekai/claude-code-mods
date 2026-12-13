@@ -1,0 +1,36 @@
+{
+  "print": {
+    "command": "push_status",
+    "gcode_state": "RUNNING",
+    "mc_percent": 62,
+    "mc_remaining_time": 74,
+    "layer_num": 87,
+    "total_layer_num": 140,
+    "subtask_name": "benchy_PLA",
+    "nozzle_temper": 219.6,
+    "nozzle_target_temper": 220,
+    "bed_temper": 55.0,
+    "bed_target_temper": 55,
+    "chamber_temper": 31,
+    "print_error": 0,
+    "hms": [{ "attr": 50331904, "code": 65543 }],
+    "ams": {
+      "ams_exist_bits": "1",
+      "tray_now": "0",
+      "ams": [
+        {
+          "id": "0",
+          "humidity": "2",
+          "temp": "28.1",
+          "tray": [
+            { "id": "0", "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "tray_color": "0A2989FF", "remain": 78, "tray_info_idx": "GFA00" },
+            { "id": "1", "tray_type": "PLA", "tray_sub_brands": "PLA Matte", "tray_color": "FFFFFFFF", "remain": 40, "tray_info_idx": "GFA01" },
+            { "id": "2", "tray_type": "PETG", "tray_sub_brands": "PETG HF", "tray_color": "000000FF", "remain": -1, "tray_info_idx": "GFG02" },
+            { "id": "3" }
+          ]
+        }
+      ]
+    },
+    "vt_tray": { "id": "254", "tray_type": "TPU", "tray_color": "FF0000FF", "remain": -1, "tray_info_idx": "" }
+  }
+}
