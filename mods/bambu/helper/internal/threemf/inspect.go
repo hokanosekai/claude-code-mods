@@ -15,9 +15,14 @@ import (
 )
 
 const (
-	maxField  = 120
-	maxPlates = 64
-	maxItems  = 64
+	maxField   = 120
+	maxPlates  = 64
+	maxItems   = 64
+	maxObjects = 50 // objects listed per plate
+	maxName    = 80 // code points of an object or plate name
+	// byteBudget bounds the object and plate names of one result: json escapes "<" as 6 bytes, and the whole
+	// reply line must stay under rpc.MaxReply.
+	byteBudget = 100 << 10
 )
 
 type Plate struct {
@@ -47,6 +52,7 @@ type Inspect struct {
 	Model       string     `json:"model"`  // printer_model of the project
 	Nozzle      string     `json:"nozzle"` // nozzle diameter of the project
 	Warnings    []string   `json:"warnings"`
+	Truncated   bool       `json:"truncated"` // some object names were left out to keep the reply small
 }
 
 type kv struct {
@@ -138,6 +144,8 @@ func inspect(a *Archive) (*Inspect, error) {
 		if json.Unmarshal(b, &proj) != nil {
 			warn("project_settings.config is not valid JSON")
 		}
+	} else if a.Has("Metadata/project_settings.config") {
+		warn("project_settings.config could not be read")
 	}
 	out.Model = untrusted.Clean(proj.Model, maxField)
 	if len(proj.Nozzle) > 0 {
@@ -153,9 +161,10 @@ func inspect(a *Archive) (*Inspect, error) {
 	objName := map[string]string{}
 	objExtruder := map[string]string{}
 	for _, o := range ms.Objects {
-		objName[o.ID] = untrusted.Clean(meta(o.Meta, "name"), maxField)
+		objName[o.ID] = untrusted.Clean(meta(o.Meta, "name"), maxName)
 		objExtruder[o.ID] = meta(o.Meta, "extruder")
 	}
+	budget := byteBudget
 	usedObj := map[int]bool{}
 	usedSlice := map[int]bool{}
 	for i, p := range ms.Plates {
@@ -167,11 +176,14 @@ func inspect(a *Archive) (*Inspect, error) {
 		if err != nil || idx < 1 || idx > 9999 {
 			idx = i + 1
 		}
-		pl := Plate{Index: idx, Name: untrusted.Clean(meta(p.Meta, "plater_name"), maxField), Objects: []string{}, Sliced: a.Has(fmt.Sprintf("Metadata/plate_%d.gcode", idx))}
+		pl := Plate{Index: idx, Name: untrusted.Clean(meta(p.Meta, "plater_name"), maxName), Objects: []string{}, Sliced: a.Has(fmt.Sprintf("Metadata/plate_%d.gcode", idx))}
 		for _, in := range p.Instances {
 			id := meta(in.Meta, "object_id")
-			if len(pl.Objects) < maxItems {
-				pl.Objects = append(pl.Objects, objName[id])
+			if n := objName[id]; len(pl.Objects) < maxObjects && budget >= len(n) {
+				pl.Objects = append(pl.Objects, n)
+				budget -= len(n)
+			} else {
+				out.Truncated = true
 			}
 			e, err := strconv.Atoi(objExtruder[id])
 			if err != nil || e < 1 {
@@ -181,11 +193,22 @@ func inspect(a *Archive) (*Inspect, error) {
 				usedObj[e] = true
 			}
 		}
+		budget -= len(pl.Name)
 		out.Plates = append(out.Plates, pl)
+	}
+	if out.Truncated {
+		warn("object names were cut to keep the reply small")
 	}
 
 	var si sliceInfo
-	if b, err := a.Read("Metadata/slice_info.config", a.lim.MaxMeta); err == nil && xml.Unmarshal(b, &si) == nil {
+	b, err := a.Read("Metadata/slice_info.config", a.lim.MaxMeta)
+	if err != nil && a.Has("Metadata/slice_info.config") {
+		warn("slice_info.config could not be read")
+	} else if err == nil && xml.Unmarshal(b, &si) != nil {
+		si = sliceInfo{}
+		warn("slice_info.config is not valid XML")
+	}
+	if err == nil {
 		for _, sp := range si.Plates {
 			idx, _ := strconv.Atoi(meta(sp.Meta, "index"))
 			for i := range out.Plates {

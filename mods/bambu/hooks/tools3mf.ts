@@ -23,6 +23,6 @@ export async function run3mfTool($: EngineInterface, name: 'bambu_inspect_3mf' |
   const r = toInspect(o.result)
   if (!r) return refuse('réponse du helper illisible')
   const pr = await printer($)
-  const m = pr && r.filaments.length > 0 ? matchFilaments(r.filaments, pr) : null
+  const m = r.filaments.length > 0 ? matchFilaments(r.filaments, pr) : null
   return { result: inspectReport(r, m, true) }
 }

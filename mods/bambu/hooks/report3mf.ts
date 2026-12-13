@@ -9,7 +9,7 @@ export function inspectReport(i: Inspect3mf, m: Match | null, forModel: boolean)
     `machine du projet : ${t('model', i.model || '?', forModel)} buse ${t('nozzle', i.nozzle || '?', forModel)}`,
   ]
   for (const p of i.plates)
-    out.push(`plaque ${p.index} : ${t('name', p.name || '-', forModel)}, ${p.sliced ? `${duration(p.predictionSec)}, ${grams(p.weightG)}` : 'non découpée'}, ${p.objects.length} objet(s)`)
+    out.push(`plaque ${p.index} : ${t('name', p.name || '-', forModel)}, ${p.sliced ? `${duration(p.predictionSec)}, ${grams(p.weightG)}` : 'non découpée'}, ${p.objects.length} objet(s)${p.objects.length > 0 ? ` : ${p.objects.slice(0, 10).map(o => t('object', o, forModel)).join(', ')}${p.objects.length > 10 ? ', …' : ''}` : ''}`)
   for (const f of i.filaments) {
     const pick = m?.picks.find(x => x.id === f.id)
     const slot = pick ? (pick.slot === null ? 'aucun slot' : `slot ${pick.slot} (${pick.quality})`) : ''

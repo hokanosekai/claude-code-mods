@@ -77,5 +77,5 @@ async function inspectCommand($: EngineInterface, rest: string): Promise<string>
   const r = toInspect(o.result)
   if (!r) return 'bambu: réponse du helper illisible'
   const pr = await printer($)
-  return inspectReport(r, pr && r.filaments.length > 0 ? matchFilaments(r.filaments, pr) : null, false)
+  return inspectReport(r, r.filaments.length > 0 ? matchFilaments(r.filaments, pr) : null, false)
 }

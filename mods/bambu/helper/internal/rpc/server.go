@@ -25,7 +25,14 @@ func Errf(code, format string, a ...any) *Error {
 }
 
 func (e *Emitter) Result(id string, v any) error {
-	return e.Emit(map[string]any{"t": "res", "id": id, "result": v})
+	line, err := e.encode(map[string]any{"t": "res", "id": id, "result": v})
+	if err != nil {
+		return err
+	}
+	if len(line) > MaxReply { // the mod would drop the line and the call would time out
+		return e.Fail(id, Errf("reply_too_large", "the answer is too large to send"))
+	}
+	return e.write(line)
 }
 
 func (e *Emitter) Fail(id string, err *Error) error {

@@ -99,3 +99,15 @@ func TestMaskJSONKeepsNumbersAndMasksStringsAndKeys(t *testing.T) {
 		t.Fatal("invalid JSON must fail")
 	}
 }
+
+func TestOversizedResultBecomesAnError(t *testing.T) {
+	var b bytes.Buffer
+	e := New(&b, nil)
+	if err := e.Result("r1", map[string]string{"x": strings.Repeat("a", MaxReply+1)}); err != nil {
+		t.Fatal(err)
+	}
+	line := b.String()
+	if len(line) > 1<<10 || !strings.Contains(line, `"reply_too_large"`) || !strings.Contains(line, `"id":"r1"`) {
+		t.Fatalf("%.200s", line)
+	}
+}

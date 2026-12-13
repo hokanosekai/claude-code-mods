@@ -1,11 +1,14 @@
 package threemf
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -188,5 +191,72 @@ func TestHostileNumbersAndExtruderIndexes(t *testing.T) {
 	}
 	if _, err := json.Marshal(in); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorstCaseReplyStaysUnderALine(t *testing.T) {
+	// 64 plates of 64 instances of one object whose name is 200 "<": json escapes each one as 6 bytes.
+	var sb strings.Builder
+	sb.WriteString(`<?xml version="1.0"?><config><object id="2"><metadata key="name" value="` + strings.Repeat("&lt;", 200) + `"/></object>`)
+	for p := 1; p <= 64; p++ {
+		sb.WriteString(`<plate><metadata key="plater_id" value="` + strconv.Itoa(p) + `"/><metadata key="plater_name" value="` + strings.Repeat("&lt;", 200) + `"/>`)
+		for i := 0; i < 64; i++ {
+			sb.WriteString(`<model_instance><metadata key="object_id" value="2"/></model_instance>`)
+		}
+		sb.WriteString(`</plate>`)
+	}
+	sb.WriteString(`</config>`)
+	es := baseEntries("t", "d", "", "Body", "Lid", "", false)
+	es[2].data = []byte(sb.String())
+	p := filepath.Join(t.TempDir(), "worst.3mf")
+	os.WriteFile(p, zipBytes(es), 0o600)
+	in, err := InspectFile(p, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) > 900<<10 {
+		t.Fatalf("a reply line of %d bytes", len(b))
+	}
+	if !in.Truncated {
+		t.Fatal("the byte budget must be flagged")
+	}
+	for _, pl := range in.Plates {
+		if len(pl.Objects) > 50 {
+			t.Fatalf("%d objects on a plate", len(pl.Objects))
+		}
+		for _, o := range pl.Objects {
+			if len([]rune(o)) > 80 {
+				t.Fatalf("object name of %d code points", len([]rune(o)))
+			}
+		}
+	}
+}
+
+func TestUnreadableSettingsWarnAndEncryptedEntriesAreRefused(t *testing.T) {
+	es := baseEntries("t", "d", "", "Body", "Lid", "", true)
+	es[1].data = []byte("not json")
+	es[3].data = []byte("<config><plate>")
+	p := filepath.Join(t.TempDir(), "bad.3mf")
+	os.WriteFile(p, zipBytes(es), 0o600)
+	in, err := InspectFile(p, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Warnings) < 2 {
+		t.Fatalf("warnings %v", in.Warnings)
+	}
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	f, _ := w.CreateHeader(&zip.FileHeader{Name: "3D/3dmodel.model", Method: zip.Deflate, Flags: 1})
+	f.Write([]byte("x"))
+	w.Close()
+	q := filepath.Join(t.TempDir(), "enc.3mf")
+	os.WriteFile(q, b.Bytes(), 0o600)
+	if _, err := InspectFile(q, DefaultLimits); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("encrypted entry: %v", err)
 	}
 }

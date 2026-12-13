@@ -6,7 +6,7 @@ import type { EngineInterface } from 'claude-code'
 const isAbs = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\')
 
 const SECRET_DIRS = new Set(['.ssh', '.gnupg', '.aws'])
-const touchesSecrets = (p: string) => p.split(/[\\/]+/).some(seg => SECRET_DIRS.has(seg))
+const touchesSecrets = (p: string) => p.split(/[\\/]+/).some(seg => SECRET_DIRS.has(seg.toLowerCase()))
 
 export async function resolvePath($: EngineInterface, p: unknown): Promise<string | null> {
   if (typeof p !== 'string') return null

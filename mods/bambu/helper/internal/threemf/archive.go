@@ -94,6 +94,9 @@ func (a *Archive) validate() error {
 		if why := badName(zf.Name); why != "" {
 			return fmt.Errorf("%w: entry name %s", ErrUnsafe, why)
 		}
+		if zf.Flags&1 != 0 {
+			return fmt.Errorf("%w: an encrypted entry", ErrUnsafe)
+		}
 		if zf.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("%w: a symbolic link entry", ErrUnsafe)
 		}

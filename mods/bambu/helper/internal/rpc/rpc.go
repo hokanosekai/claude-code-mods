@@ -83,19 +83,33 @@ func MaskJSON(raw []byte, redactFn func(string) string, indent bool, secrets ...
 	return maskJSON(raw, redactFn, redact.Escaped(secrets...), indent)
 }
 
-func (e *Emitter) Emit(v any) error {
+// MaxReply is the largest reply line the helper sends: the mod drops lines over 1 MiB.
+const MaxReply = 900 << 10
+
+func (e *Emitter) encode(v any) (string, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return err
+		return "", err
 	}
 	b, err := maskJSON(raw, e.redact, e.escaped, false)
 	if err != nil {
+		return "", err
+	}
+	return string(b) + "\n", nil
+}
+
+func (e *Emitter) Emit(v any) error {
+	line, err := e.encode(v)
+	if err != nil {
 		return err
 	}
-	line := string(b) + "\n"
+	return e.write(line)
+}
+
+func (e *Emitter) write(line string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	_, err = io.WriteString(e.w, line)
+	_, err := io.WriteString(e.w, line)
 	return err
 }
 

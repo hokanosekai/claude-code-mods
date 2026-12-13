@@ -27,19 +27,30 @@ const slotsOf = (p: PrinterState): Slot[] => [...p.ams.flatMap(a => a.slots), ..
 const sameType = (a: string, b: string | null) => b !== null && a.trim().toUpperCase() === b.trim().toUpperCase()
 
 // For each needed filament, the best loaded slot. Unused slots come first; sharing a slot is allowed but warned.
-export function matchFilaments(needs: readonly Need[], p: PrinterState): Match {
+export const UNKNOWN_AMS = 'AMS inconnue, correspondance non vérifiée'
+
+export function matchFilaments(needs: readonly Need[], p: PrinterState | null): Match {
+  if (!p) {
+    return {
+      picks: needs.map(n => ({ id: n.id, slot: null, quality: 'none' as const, note: 'AMS inconnue' })),
+      warnings: [UNKNOWN_AMS],
+      amsMapping: [],
+    }
+  }
+  const warnings: string[] = p.connection === 'online' ? [] : [UNKNOWN_AMS]
   const slots = slotsOf(p)
   const used = new Map<number, number>() // slot -> how many filaments took it
   const picks: Pick[] = []
-  const warnings: string[] = []
   for (const n of needs) {
     const typed = slots.filter(s => sameType(n.type, s.type))
     let best: { s: Slot; dist: number | null } | null = null
     for (const s of typed) {
       const sc = hexColor(s.color)
       const dist = n.color && sc ? colorDistance(n.color, sc) : null
-      // order: a slot nobody took yet, then the closest color (an unknown color ranks last)
-      const rank = (x: { s: Slot; dist: number | null }) => (used.has(x.s.global) ? 1e12 : 0) + (x.dist ?? 1e9)
+      // order: a close or exact color first (even on a slot already taken), then a slot nobody took yet,
+      // then the closest color (an unknown color ranks last)
+      const rank = (x: { s: Slot; dist: number | null }) =>
+        (x.dist === null || x.dist > CLOSE_DISTANCE ? 1e13 : 0) + (used.has(x.s.global) ? 1e12 : 0) + (x.dist ?? 1e9)
       const cand = { s, dist }
       if (!best || rank(cand) < rank(best)) best = cand
     }
