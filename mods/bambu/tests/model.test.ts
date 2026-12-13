@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { PRINTER_ID, STALE_MS, emptyPrinter, shownConnection } from '../hooks/model'
+import { MODELS, PRINTER_ID, STALE_MS, asModel, emptyPrinter, shownConnection } from '../hooks/model'
 import { NOW, printing } from './fixtures'
 
 describe('model', () => {
@@ -22,5 +22,17 @@ describe('model', () => {
   test('other connections are shown as they are', () => {
     expect(shownConnection(printing({ connection: 'offline', lastMessageAt: null }), NOW)).toBe('offline')
     expect(shownConnection(printing({ connection: 'auth_failed' }), NOW)).toBe('auth_failed')
+  })
+})
+
+// The test runner only loads code files, so plugin.json cannot be imported or read here: this is a copy of
+// userConfig.model.options. Keep it identical to plugin.json when a model is added.
+const MANIFEST_MODEL_OPTIONS = ['P1S', 'P1P', 'X1C', 'X1', 'A1', 'A1M']
+
+describe('manifest', () => {
+  test('the model options of plugin.json are exactly MODELS, and the default is one of them', () => {
+    expect([...MANIFEST_MODEL_OPTIONS].sort()).toEqual([...MODELS].sort())
+    expect(MODELS).toContain(asModel('P1S'))
+    expect(asModel('nope')).toBe('P1S')
   })
 })
