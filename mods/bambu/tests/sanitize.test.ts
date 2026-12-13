@@ -4,7 +4,7 @@ import { clean, mask, untrusted } from '../hooks/sanitize'
 
 describe('sanitize', () => {
   test('clean removes control and bidi characters, folds spaces, bounds length', () => {
-    expect(clean('a\nb\tc‮d')).toBe('a b c d')
+    expect(clean('a\nb\tc' + String.fromCharCode(0x202e) + 'd')).toBe('a b c d')
     expect(clean('x'.repeat(200), 10)).toBe('xxxxxxxxx…')
     expect(clean(null)).toBe('')
   })
