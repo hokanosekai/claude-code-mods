@@ -1,0 +1,73 @@
+# bambu
+
+Live status of a Bambu Lab printer on your LAN: job, temperatures and AMS slots, in a side panel, on the status line, and through two read-only tools for Claude.
+
+v0.1 is read-only. The mod never sends a command to the printer: no start, pause, stop, heat or move. The only message it publishes is the status request (`pushall`) that makes the printer report its full state.
+
+## Requirements
+
+- A printer reachable on your LAN (P1S, P1P, X1C, X1, A1, A1 mini).
+- LAN mode on, and the LAN access code from the printer screen.
+- Developer mode may be required on recent firmware for the local MQTT feed. Not confirmed yet: it needs a check on a real printer.
+- `curl` and `sha256sum` (Linux), `shasum` (macOS) or `certutil` (Windows), unless you set `helper_path`.
+- Printer IP, serial number and access code.
+
+## Install
+
+```
+/plugin marketplace add hokanosekai/claude-code-mods
+/plugin install bambu@hokanosekai-mods
+/plugin configure bambu
+```
+
+Options:
+
+| Option | Meaning |
+|--------|---------|
+| `host` | LAN IP of the printer |
+| `serial` | Serial number (sensitive) |
+| `access_code` | LAN access code (sensitive) |
+| `model` | `P1S`, `P1P`, `X1C`, `X1`, `A1`, `A1M` |
+| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release |
+
+## Usage
+
+| Command | Effect |
+|---------|--------|
+| `/bambu` or `/bambu panel` | Open the panel (prints the status if the panel cannot be placed) |
+| `/bambu status` | Job, progress, temperatures, connection |
+| `/bambu ams` | AMS units and slots |
+
+Claude gets two tools: `bambu_status` and `bambu_ams`. Both only read the last state the helper reported. Strings that come from the printer (job name, filament names) are cleaned and framed as data before they reach Claude.
+
+## How it works
+
+A small Go helper (`bambu-helper`) runs as a child of the mod. It connects to the printer over MQTT with TLS, merges the partial reports, and writes one JSON state per line on stdout. The mod reads those lines and draws. It reconnects with backoff when the printer goes away, and shows `stale`, `reconnecting` or `offline` instead of old numbers presented as live.
+
+## Security
+
+- Serial and access code live in the secure storage and reach the helper through its environment. They are not put in argv, logs or the plugin state.
+- TLS checks the certificate chain against the Bambu CA, then checks that the certificate CN equals the printer serial. The CA is embedded in the helper, taken from Bambu Studio's `resources/cert/printer.cer`. The hostname is not checked, since you connect by IP.
+- The downloaded helper is pinned by sha256. The mod downloads over HTTPS with `curl` into a temp file, checks the hash, then marks it executable and moves it into place. A file that fails the check is deleted and never run. The hash is checked again before every start.
+- `helper_path` is your own binary and is not hashed. You trust it by choosing it.
+- On a wrong access code the helper stops at once and shows `auth_failed` instead of hammering the printer with retries.
+
+## Build the helper yourself
+
+```
+cd mods/bambu/helper
+make dist VERSION=0.1.0
+```
+
+Binaries and `checksums.txt` land in `dist/`. Builds are reproducible: same source and same Go version give the same bytes. Then point `helper_path` at the binary for your platform. Releases are cut by CI on a `bambu-helper-v*` tag, and `scripts/pin-bambu-helper.sh` writes the pinned hashes into the mod.
+
+## Limits
+
+- Read-only. Actions (pause, stop, light, speed) are not in v0.1.
+- One printer.
+- Untested on real hardware so far: developer mode need and per-model field differences are to be confirmed.
+- Pre-built binaries exist for linux and darwin (amd64, arm64) and windows (amd64). Anything else needs `helper_path`.
+
+## License
+
+MIT
