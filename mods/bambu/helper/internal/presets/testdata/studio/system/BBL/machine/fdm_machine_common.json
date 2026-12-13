@@ -1,0 +1,11 @@
+{
+  "name": "fdm_machine_common",
+  "type": "machine",
+  "from": "system",
+  "instantiation": "false",
+  "nozzle_diameter": [
+    "0.4"
+  ],
+  "printable_height": "250",
+  "printer_technology": "FFF"
+}

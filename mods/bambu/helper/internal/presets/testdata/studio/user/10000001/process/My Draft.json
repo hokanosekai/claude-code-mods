@@ -1,0 +1,10 @@
+{
+  "from": "User",
+  "inherits": "0.20mm Standard @BBL X1C",
+  "name": "My Draft",
+  "layer_height": "0.3",
+  "outer_wall_speed": [
+    "150",
+    "250"
+  ]
+}

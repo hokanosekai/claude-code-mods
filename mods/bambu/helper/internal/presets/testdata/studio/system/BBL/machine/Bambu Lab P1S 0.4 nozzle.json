@@ -1,0 +1,13 @@
+{
+  "name": "Bambu Lab P1S 0.4 nozzle",
+  "type": "machine",
+  "from": "system",
+  "instantiation": "true",
+  "setting_id": "TESTM01",
+  "inherits": "fdm_machine_common",
+  "printer_model": "Bambu Lab P1S",
+  "printer_variant": "0.4",
+  "nozzle_diameter": [
+    "0.4"
+  ]
+}

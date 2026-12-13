@@ -1,0 +1,8 @@
+{
+  "from": "User",
+  "inherits": "Test PLA @P1S - Copy",
+  "name": "Test PLA Tuned",
+  "hot_plate_temp": [
+    "60"
+  ]
+}

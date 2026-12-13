@@ -1,0 +1,12 @@
+{
+  "name": "0.28mm Extra Draft @BBL X1C",
+  "type": "process",
+  "from": "system",
+  "instantiation": "true",
+  "setting_id": "TESTP02",
+  "inherits": "fdm_process_common",
+  "layer_height": "0.28",
+  "compatible_printers": [
+    "Bambu Lab X1 Carbon 0.4 nozzle"
+  ]
+}

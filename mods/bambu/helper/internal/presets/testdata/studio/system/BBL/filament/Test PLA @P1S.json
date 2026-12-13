@@ -1,0 +1,15 @@
+{
+  "name": "Test PLA @P1S",
+  "type": "filament",
+  "from": "system",
+  "instantiation": "true",
+  "setting_id": "TESTF01",
+  "inherits": "Test PLA @base",
+  "nozzle_temperature": [
+    "215",
+    "215"
+  ],
+  "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle"
+  ]
+}

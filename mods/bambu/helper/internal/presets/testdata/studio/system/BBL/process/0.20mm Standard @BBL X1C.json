@@ -1,0 +1,13 @@
+{
+  "name": "0.20mm Standard @BBL X1C",
+  "type": "process",
+  "from": "system",
+  "instantiation": "true",
+  "setting_id": "TESTP01",
+  "inherits": "fdm_process_common",
+  "wall_loops": "3",
+  "compatible_printers": [
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab P1S 0.4 nozzle"
+  ]
+}
