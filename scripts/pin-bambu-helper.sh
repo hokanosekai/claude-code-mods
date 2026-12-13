@@ -3,7 +3,8 @@
 # Usage: scripts/pin-bambu-helper.sh 0.1.0      (write)
 #        scripts/pin-bambu-helper.sh --check    (compare pinned.ts with its release)
 set -euo pipefail
-cd "$(dirname "$0")/.."
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+cd "$(dirname "$SELF")/.."
 PINNED=mods/bambu/hooks/pinned.ts
 REPO=${GITHUB_REPOSITORY:-hokanosekai/claude-code-mods}
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+$'
@@ -14,14 +15,14 @@ if [ "${1:-}" = "--check" ]; then
   if [ "$V" = "0.0.0" ]; then echo "no helper pinned yet"; exit 0; fi
   [[ "$V" =~ $SEMVER ]] || { echo "bad version in $PINNED: $V" >&2; exit 1; }
   WANT=$(mktemp); trap 'rm -f "$WANT"' EXIT
-  "$0" "$V" --stdout > "$WANT"
+  bash "$SELF" "$V" --stdout > "$WANT"
   diff -u "$PINNED" "$WANT"
   echo "pinned.ts matches bambu-helper-v$V"
   exit 0
 fi
 
 V="${1:-}"
-[[ "$V" =~ $SEMVER ]] || { echo "usage: $0 X.Y.Z [--stdout] | --check" >&2; exit 1; }
+[[ "$V" =~ $SEMVER ]] || { echo "usage: pin-bambu-helper.sh X.Y.Z [--stdout] | --check" >&2; exit 1; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 gh release download "bambu-helper-v$V" --repo "$REPO" --pattern checksums.txt --dir "$TMP"
 
