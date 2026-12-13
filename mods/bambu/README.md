@@ -62,6 +62,20 @@ make dist VERSION=0.1.0
 
 Binaries and `checksums.txt` land in `dist/`. Builds are reproducible for the same Go toolchain (pinned in `go.mod`, and the Makefile sets `GOTOOLCHAIN=local`, so install that exact Go): same source and same toolchain give the same bytes. Then point `helper_path` at the binary for your platform. Releases are cut by CI on a `bambu-helper-v*` tag, and `scripts/pin-bambu-helper.sh` writes the pinned hashes into the mod.
 
+## Helper tools
+
+Two things for debugging and development, both run on the helper directly:
+
+- `bambu-helper capture <out.json>` connects once, waits for one full report and writes it, masked (serial and access code removed), to `<out.json>` with mode 0600. It reads `BAMBU_HOST`, `BAMBU_SERIAL` and `BAMBU_ACCESS_CODE` from the environment. Read the file before you share it: it may still contain your IP or network names.
+- `BAMBU_REPLAY_FILE=<file.jsonl> bambu-helper run` replays recorded states instead of connecting to a printer. It logs a warning that the data is demo data, not a printer. Meant for development.
+
+## Releasing (maintainers)
+
+1. Push the tag `bambu-helper-vX.Y.Z`.
+2. Wait for the release job to finish: it builds twice, compares the checksums, then publishes.
+3. Run `scripts/pin-bambu-helper.sh X.Y.Z` and commit `hooks/pinned.ts`.
+4. Publish the mod.
+
 ## Limits
 
 - Read-only. Actions (pause, stop, light, speed) are not in v0.1.
