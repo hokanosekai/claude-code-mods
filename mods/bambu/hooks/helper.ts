@@ -15,7 +15,8 @@ export type SupervisorHooks = {
 }
 
 // The live child's token, for the code that talks to it or stops it. onClose runs before the child is released.
-export type ChildLink = { onOpen?: (token: string) => void; onClose?: (token: string) => void }
+// onOpen returns false to refuse the child (it is closed at once and never reported as live).
+export type ChildLink = { onOpen?: (token: string) => void | boolean | Promise<void | boolean>; onClose?: (token: string) => void }
 
 type RunResult = { exit: { code: number | null; signal: string | null }; lastStderr: string; stopped: string | null }
 
@@ -32,7 +33,6 @@ export async function runOnce(
   link: ChildLink = {},
 ): Promise<RunResult> {
   const { token } = await $.process.open({ argv: launch.argv, env: launch.env })
-  link.onOpen?.(token)
   const push = lineBuffer()
   const pushErr = lineBuffer()
   let lastStderr = ''
@@ -42,6 +42,8 @@ export async function runOnce(
     if (last !== undefined) lastStderr = clean(mask(last, secrets), 200)
   }
   try {
+    // A refused child (its supervisor was superseded while it started) must not overwrite the live token.
+    if ((await link.onOpen?.(token)) === false) return { exit: { code: null, signal: null }, lastStderr, stopped: 'superseded' }
     for (;;) {
       const piece: ChildPiece = await $.process.read({ token })
       if ('exit' in piece) {
@@ -97,11 +99,11 @@ export async function supervise($: EngineInterface, launch: Launch, secrets: rea
           await h.onPhase('running', ev.version)
         }
         await h.onEvent(ev)
-      }, secrets, link)
+      }, secrets, { onOpen: async t => ((await h.isCurrent()) ? link.onOpen?.(t) : false), onClose: link.onClose })
     } catch (err) {
       res = { exit: { code: null, signal: null }, lastStderr: clean(mask(String(err), secrets), 200), stopped: null }
     }
-    if (superseded) return
+    if (superseded || res.stopped === 'superseded') return
     if (res.stopped !== null) {
       await h.onPhase('incompatible', res.stopped)
       return

@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
+import { supervise } from '../hooks/helper'
 import { boot, onCommand, stopHelper } from '../hooks/register'
 import { attach, liveToken } from '../hooks/link'
 import { NOW } from './fixtures'
@@ -54,4 +55,21 @@ test('/bambu restart stops the live child and boots again', async () => {
 test('/bambu restart without a config object is explained', async () => {
   const { $ } = bare()
   expect((await onCommand($, E('restart'))).text).toContain('indisponible')
+})
+
+test('a child opened by a superseded supervisor is closed and never becomes the live one', async () => {
+  const w = portWorld({ children: [[{ stream: 'stdout', text: '{"t":"hello","version":"0.2.0","protocol":2}\n' }]] })
+  attach('live')
+  let checks = 0
+  const attached: string[] = []
+  await supervise(port(w), { argv: ['h'], env: {} }, [], {
+    // current for the loop guard and the announce, superseded by the time the child opens
+    isCurrent: async () => ++checks <= 2,
+    verify: async () => true,
+    onPhase: async () => {},
+    onEvent: async () => {},
+  }, { onOpen: t => void attached.push(t), onClose: () => {} })
+  expect(attached).toEqual([])
+  expect(liveToken() as unknown).toBe('live')
+  expect(w.calls).toContain('close t1')
 })
