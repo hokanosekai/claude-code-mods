@@ -36,13 +36,54 @@ describe('runOnce', () => {
   })
 })
 
+describe('runOnce robustness', () => {
+  test('a secret split across two stderr pieces is still masked', async () => {
+    const w = portWorld({ children: [[{ stream: 'stderr', text: 'boom 1234' }, { stream: 'stderr', text: '5678\n' }, exit(2)]] })
+    const r = await runOnce(port(w), { argv: ['h'], env: {} }, async () => {}, ['12345678'])
+    expect(r.lastStderr).toBe('boom ***')
+  })
+  test('an unterminated last stderr line is masked at exit', async () => {
+    const w = portWorld({ children: [[{ stream: 'stderr', text: 'tail 1234' }, { stream: 'stderr', text: '5678' }, exit(2)]] })
+    const r = await runOnce(port(w), { argv: ['h'], env: {} }, async () => {}, ['12345678'])
+    expect(r.lastStderr).toBe('tail ***')
+  })
+  test('a throwing handler is not a child crash: the loop keeps reading and the token is released', async () => {
+    const w = portWorld({ children: [[state(), state(), exit(3)]] })
+    let n = 0
+    const r = await runOnce(port(w), { argv: ['h'], env: {} }, async () => {
+      n++
+      if (n === 1) throw new Error('handler boom')
+    }, [])
+    expect(n).toBe(2)
+    expect(r.exit.code).toBe(3)
+    expect(w.calls).toContain('close t1')
+  })
+})
+
 describe('supervise', () => {
+  test('a superseded supervisor closes its live child and delivers nothing more', async () => {
+    const w = portWorld({ children: [[hello(), state(), state(), exit(0)]] })
+    let current = true
+    const log: string[] = []
+    await supervise(port(w), { argv: ['h'], env: {} }, [], hooks(log, {
+      isCurrent: async () => current,
+      onEvent: async ev => void (log.push(`event ${ev.t}`), (current = false)),
+    }))
+    expect(w.opens.length).toBe(1)
+    expect(w.calls).toContain('close t1')
+    expect(log).toContain('event hello')
+    expect(log).not.toContain('event state')
+    expect(log.some(l => l.startsWith('phase incompatible') || l.startsWith('phase failed'))).toBe(false)
+  })
   test('restarts with backoff, gives up after 5 exits in 5 minutes', async () => {
     const w = portWorld({ children: [[exit()], [exit()], [exit()], [exit()], [exit()], [exit()]] })
     const log: string[] = []
     await supervise(port(w), { argv: ['h'], env: {} }, [], hooks(log))
     expect(w.opens.length).toBe(5)
-    expect(log.filter(l => l.startsWith('phase starting')).length).toBe(5)
+    expect(log.filter(l => l === 'phase starting').length).toBe(5)
+    expect(log.filter(l => l.startsWith('phase starting redémarrage')).length).toBe(4)
+    expect(log).toContain('phase starting redémarrage dans 1s')
+    expect(log).toContain('phase starting redémarrage dans 8s')
     expect(log[log.length - 1]).toMatch(/^phase failed/)
     expect(w.now).toBe(1000 + 2000 + 4000 + 8000) // waits between the 5 runs
   })

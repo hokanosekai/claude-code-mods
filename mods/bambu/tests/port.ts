@@ -57,7 +57,7 @@ export function port(w: PortWorld): any {
         if (!p) throw new Error('token ended')
         return p
       },
-      close: async ({ token: t }: { token: string }) => void pending.delete(t),
+      close: async ({ token: t }: { token: string }) => void (w.calls.push(`close ${t}`), pending.delete(t)),
     },
     ui: { status: () => {}, log: () => {} },
   }
