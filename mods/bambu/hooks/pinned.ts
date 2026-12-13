@@ -2,8 +2,14 @@
 import type { Platform } from './bootstrap'
 
 export const HELPER = {
-  version: '0.0.0',
-  tag: 'bambu-helper-v0.0.0',
+  version: '0.1.0',
+  tag: 'bambu-helper-v0.1.0',
   base: 'https://github.com/hokanosekai/claude-code-mods/releases/download',
-  assets: {} as Partial<Record<Platform, { file: string; sha256: string }>>,
+  assets: {
+    'linux-amd64': { file: 'bambu-helper_linux_amd64', sha256: '03ef2125bf3be47af201f161c8ae9ec6e78062994a34d344fc3a1ad47f958dc1' },
+    'linux-arm64': { file: 'bambu-helper_linux_arm64', sha256: '8d36de45338d5959857b2569d07f5689550ed57c4b438012be1c6886feacf02a' },
+    'darwin-amd64': { file: 'bambu-helper_darwin_amd64', sha256: 'c6004e2e32b0ba5bbe6cf3f10e28fac9fe5babff23e4f34b00ef856e566cf6a9' },
+    'darwin-arm64': { file: 'bambu-helper_darwin_arm64', sha256: '32475ebb72ffb37c3f1f220b8a965398db34c5926d451e226d3b9ce90a3c47e3' },
+    'windows-amd64': { file: 'bambu-helper_windows_amd64.exe', sha256: '2672e262d0fa325259269de508b214025320a188d86ff9f54a381f5b46f206da' },
+  } as Partial<Record<Platform, { file: string; sha256: string }>>,
 }
