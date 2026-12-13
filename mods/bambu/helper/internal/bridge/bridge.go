@@ -19,6 +19,8 @@ import (
 
 var ErrAuth = errors.New("access code refused by the printer")
 
+var errTimeout = errors.New("timed out")
+
 type Options struct {
 	Broker     string // ssl://host:8883
 	Serial     string
@@ -28,6 +30,61 @@ type Options struct {
 	TLS        *tls.Config
 	Emit       func(state.PrinterState)
 	Log        func(level, msg string)
+
+	// Test seams. Zero values mean the real clock, a real cancelable timer and the package defaults.
+	Now            func() time.Time
+	Wait           func(ctx context.Context, d time.Duration) bool // false when ctx ended
+	PushallAfter   time.Duration
+	StaleAfter     time.Duration
+	EmitEvery      time.Duration
+	ConnectTimeout time.Duration
+}
+
+func (o *Options) defaults() {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Wait == nil {
+		o.Wait = realWait
+	}
+	if o.PushallAfter == 0 {
+		o.PushallAfter = PushallAfter
+	}
+	if o.StaleAfter == 0 {
+		o.StaleAfter = StaleAfter
+	}
+	if o.EmitEvery == 0 {
+		o.EmitEvery = EmitEvery
+	}
+	if o.ConnectTimeout == 0 {
+		o.ConnectTimeout = ConnectTimeout
+	}
+}
+
+func realWait(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// WaitToken waits for a paho token without ignoring ctx or the clock: it returns the token's
+// error, ctx's error or a timeout error, whichever comes first.
+func WaitToken(ctx context.Context, tok paho.Token, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-tok.Done():
+		return tok.Error()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return errTimeout
+	}
 }
 
 type session struct {
@@ -39,6 +96,11 @@ type session struct {
 	retry    *state.Retry
 	dirty    bool
 	lastPush time.Time
+
+	// Owned by the Run goroutine (serve runs on it too).
+	attempt      int
+	firstFailure time.Time
+	everReported bool // a report has been merged in this process: the credentials are known good
 }
 
 func (s *session) snapshot() state.PrinterState {
@@ -66,29 +128,30 @@ func isAuthRefusal(err error) bool {
 	return errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) || errors.Is(err, packets.ErrorRefusedNotAuthorised)
 }
 
-// Run blocks until ctx ends (nil) or the printer refuses the access code (ErrAuth).
+// Run blocks until ctx ends (nil) or the printer refuses the access code before any session ever
+// worked (ErrAuth). After a past success a refusal shows auth_failed and is retried every minute.
 func Run(ctx context.Context, o Options) error {
+	o.defaults()
 	s := &session{o: o, raw: map[string]any{}, conn: "connecting"}
 	s.setConn("connecting", nil)
 	report := "device/" + o.Serial + "/report"
 	request := "device/" + o.Serial + "/request"
 
-	var firstFailure time.Time
-	attempt := 0
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 		lost := make(chan struct{}, 1)
-		opts := paho.NewClientOptions().
+		copts := paho.NewClientOptions().
 			AddBroker(o.Broker).
 			SetClientID("bambu-helper-" + o.ID).
 			SetUsername("bblp").
 			SetPassword(o.AccessCode).
 			SetTLSConfig(o.TLS).
+			SetProtocolVersion(4). // MQTT 3.1.1 only: no 3.1 fallback, so a refused CONNECT costs one attempt
 			SetAutoReconnect(false).
 			SetConnectRetry(false).
-			SetConnectTimeout(ConnectTimeout).
+			SetConnectTimeout(o.ConnectTimeout).
 			SetKeepAlive(30 * time.Second).
 			SetConnectionLostHandler(func(paho.Client, error) {
 				select {
@@ -96,40 +159,58 @@ func Run(ctx context.Context, o Options) error {
 				default:
 				}
 			})
-		c := paho.NewClient(opts)
-		tok := c.Connect()
-		ok := tok.WaitTimeout(ConnectTimeout + time.Second)
-		err := tok.Error()
-		if ok && err == nil {
-			attempt, firstFailure = 0, time.Time{}
+		c := paho.NewClient(copts)
+		err := WaitToken(ctx, c.Connect(), o.ConnectTimeout+time.Second)
+		switch {
+		case err == nil:
 			s.serve(ctx, c, report, request, lost)
 			c.Disconnect(250)
 			if ctx.Err() != nil {
 				return nil
 			}
-		} else if isAuthRefusal(err) {
-			s.setConn("auth_failed", nil)
-			return ErrAuth
-		} else if err != nil {
+		case ctx.Err() != nil:
+			c.Disconnect(0)
+			return nil
+		case isAuthRefusal(err):
+			c.Disconnect(0)
+			if !s.everReported {
+				s.setConn("auth_failed", nil)
+				return ErrAuth
+			}
+			s.setConn("auth_failed", &state.Retry{Attempt: s.attempt, NextRetryAt: o.Now().Add(OfflineRetry).UnixMilli()})
+			if !o.Wait(ctx, OfflineRetry) {
+				return nil
+			}
+			continue
+		default:
+			// Timeout or network error: close the client so a connect that completes late
+			// can never become a ghost session.
+			c.Disconnect(0)
 			o.Log("warn", "connection failed: "+err.Error())
 		}
 
-		attempt++
-		if firstFailure.IsZero() {
-			firstFailure = time.Now()
+		s.attempt++
+		if s.firstFailure.IsZero() {
+			s.firstFailure = o.Now()
 		}
-		phase, wait := RetryPhase(firstFailure, time.Now(), attempt)
-		s.setConn(phase, &state.Retry{Attempt: attempt, NextRetryAt: time.Now().Add(wait).UnixMilli()})
-		select {
-		case <-ctx.Done():
+		phase, wait := RetryPhase(s.firstFailure, o.Now(), s.attempt)
+		s.setConn(phase, &state.Retry{Attempt: s.attempt, NextRetryAt: o.Now().Add(wait).UnixMilli()})
+		if !o.Wait(ctx, wait) {
 			return nil
-		case <-time.After(wait):
 		}
 	}
 }
 
+func (s *session) pushall(ctx context.Context, c paho.Client, request string) {
+	if err := WaitToken(ctx, c.Publish(request, 0, false, pushall()), s.o.ConnectTimeout); err != nil && ctx.Err() == nil {
+		s.o.Log("warn", "pushall publish failed: "+err.Error())
+	}
+}
+
 // serve runs while the connection holds: subscribe, pushall, merge reports, emit, keep the printer
-// talking. It returns when the context ends, the connection is lost or the subscription fails.
+// talking. It returns when the context ends, the connection is lost, the subscription fails or the
+// printer stays mute for twice the pushall delay. The state only turns online on the first report
+// of this session, and the backoff counters only reset then.
 func (s *session) serve(ctx context.Context, c paho.Client, report, request string, lost <-chan struct{}) {
 	msgs := make(chan []byte, 64)
 	sub := c.Subscribe(report, 0, func(_ paho.Client, m paho.Message) {
@@ -138,16 +219,29 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 		default: // drop under pressure: the next full report catches up
 		}
 	})
-	if !sub.WaitTimeout(ConnectTimeout) || sub.Error() != nil {
-		return // treated as a lost connection by the caller
+	if err := WaitToken(ctx, sub, s.o.ConnectTimeout); err != nil {
+		if ctx.Err() == nil {
+			s.o.Log("warn", "subscribe failed: "+err.Error())
+		}
+		return
 	}
-	s.setConn("online", nil)
-	c.Publish(request, 0, false, pushall())
+	if st, ok := sub.(*paho.SubscribeToken); ok && st.Result()[report] > 2 { // 0x80: refused by the broker
+		s.o.Log("warn", "subscription to the report topic refused")
+		return
+	}
+	connectedAt := s.o.Now()
 	s.mu.Lock()
-	s.lastPush = time.Now()
+	conn := "connecting"
+	if s.last != nil {
+		conn = "stale"
+	}
+	s.lastPush = connectedAt
 	s.mu.Unlock()
+	s.setConn(conn, nil)
+	s.pushall(ctx, c, request)
 
-	tick := time.NewTicker(EmitEvery)
+	reported := false
+	tick := time.NewTicker(s.o.EmitEvery)
 	defer tick.Stop()
 	for {
 		select {
@@ -164,7 +258,11 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 			if !ok {
 				continue
 			}
-			now := time.Now()
+			now := s.o.Now()
+			if !reported {
+				reported, s.everReported = true, true
+				s.attempt, s.firstFailure = 0, time.Time{}
+			}
 			s.mu.Lock()
 			state.Merge(s.raw, p)
 			s.last = &now
@@ -172,27 +270,38 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 			s.retry = nil
 			s.dirty = true
 			s.mu.Unlock()
-		case now := <-tick.C:
-			s.mu.Lock()
-			silent := s.last == nil || now.Sub(*s.last) >= PushallAfter
-			if silent && now.Sub(s.lastPush) >= PushallAfter {
-				s.lastPush = now
-				s.mu.Unlock()
-				c.Publish(request, 0, false, pushall())
-				s.mu.Lock()
+		case <-tick.C:
+			now := s.o.Now()
+			if !reported && now.Sub(connectedAt) >= 2*s.o.PushallAfter {
+				s.o.Log("warn", "no report from the printer, dropping the session")
+				return
 			}
-			if s.last != nil && now.Sub(*s.last) >= StaleAfter && s.conn == "online" {
+			s.mu.Lock()
+			ref := connectedAt
+			if reported && s.last != nil {
+				ref = *s.last
+			}
+			needPush := now.Sub(ref) >= s.o.PushallAfter && now.Sub(s.lastPush) >= s.o.PushallAfter
+			if needPush {
+				s.lastPush = now
+			}
+			if reported && s.last != nil && now.Sub(*s.last) >= s.o.StaleAfter && s.conn == "online" {
 				s.conn = "stale"
 				s.dirty = true
 			}
-			if s.dirty {
-				snap := s.snapshot()
+			emit := s.dirty
+			var snap state.PrinterState
+			if emit {
+				snap = s.snapshot()
 				s.dirty = false
-				s.mu.Unlock()
-				s.o.Emit(snap)
-				continue
 			}
 			s.mu.Unlock()
+			if needPush {
+				s.pushall(ctx, c, request)
+			}
+			if emit {
+				s.o.Emit(snap)
+			}
 		}
 	}
 }
