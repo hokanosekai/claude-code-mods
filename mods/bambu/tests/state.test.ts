@@ -40,7 +40,7 @@ test('setHelper patches the helper status', async () => {
   const h = await read($, helperAtom)
   expect(h.phase).toBe('running')
   expect(h.version).toBe('0.1.0')
-  expect(h.crashes).toEqual([])
+  expect('crashes' in h).toBe(false)
 })
 
 test('markStale refreshes the status line', async () => {

@@ -59,7 +59,6 @@ export type HelperStatus = {
   phase: HelperPhase
   detail: string | null // one line, masked
   version: string | null
-  crashes: number[] // exit times (ms) within the last 5 minutes
 }
 
 declare module 'claude-code' {

@@ -4,7 +4,7 @@ import { answer, notReady } from '../hooks/command'
 import type { HelperStatus } from '../types'
 import { NOW, printing } from './fixtures'
 
-const idle: HelperStatus = { phase: 'unconfigured', detail: null, version: null, crashes: [] }
+const idle: HelperStatus = { phase: 'unconfigured', detail: null, version: null }
 
 describe('/bambu', () => {
   test('status and ams answer the reports', () => {

@@ -161,6 +161,12 @@ describe('parseLine', () => {
     const s = printing()
     expect(parseLine(JSON.stringify({ t: 'state', id: 'main', state: s }))).toEqual({ t: 'state', id: 'main', state: s })
   })
+  test('log is cut by code point, never inside a surrogate pair', () => {
+    const ev = parseLine(JSON.stringify({ t: 'log', level: 'warn', msg: '😀'.repeat(600) }))
+    const msg = ev && ev.t === 'log' ? ev.msg : ''
+    expect(Array.from(msg).length).toBe(500)
+    expect(msg).toBe('😀'.repeat(500))
+  })
   test('log is cut at 500 characters', () => {
     const ev = parseLine(JSON.stringify({ t: 'log', level: 'warn', msg: 'x'.repeat(600) }))
     expect(ev?.t).toBe('log')

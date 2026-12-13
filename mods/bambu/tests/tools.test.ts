@@ -4,7 +4,7 @@ import { EXPOSED, SPECS, runTool, toolCheck } from '../hooks/tools'
 import type { HelperStatus } from '../types'
 import { NOW, printing } from './fixtures'
 
-const idle: HelperStatus = { phase: 'running', detail: null, version: '0.1.0', crashes: [] }
+const idle: HelperStatus = { phase: 'running', detail: null, version: '0.1.0' }
 
 describe('tools', () => {
   test('two read-only tools', () => {

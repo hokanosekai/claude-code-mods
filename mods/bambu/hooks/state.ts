@@ -10,8 +10,8 @@ import { statusLine } from './render'
 export const printersAtom = atom({ plugin: 'bambu', key: 'printers' } as const, {} as Record<string, PrinterState>, { shape: 'p1' })
 export const helperAtom = atom(
   { plugin: 'bambu', key: 'helper' } as const,
-  { phase: 'unconfigured', detail: null, version: null, crashes: [] } as HelperStatus,
-  { shape: 'h1' },
+  { phase: 'unconfigured', detail: null, version: null } as HelperStatus,
+  { shape: 'h2' },
 )
 export const tickAtom = atom({ plugin: 'bambu', key: 'tick' } as const, 0, { shape: 't1' })
 export const genAtom = atom({ plugin: 'bambu', key: 'gen' } as const, 0, { shape: 'g1' })

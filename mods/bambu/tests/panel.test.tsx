@@ -12,14 +12,14 @@ const PANE = {
   props: { title: 'Bambu', isFocused: false, bodyColumns: 46, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
 } as const
 
-const running: HelperStatus = { phase: 'running', detail: null, version: '0.1.0', crashes: [] }
+const running: HelperStatus = { phase: 'running', detail: null, version: '0.1.0' }
 
 // A test's `$` has no state port: the engine's state events are answered from an in-memory one, which the
 // mod's own draw reads through `$.state.get`.
 function seed(on: any, values: { printers?: Record<string, PrinterState>; helper?: HelperStatus; tick?: number }) {
   on('clock.now', () => ({ value: NOW }))
   const st = memoryState()
-  const keys: Record<string, [string, unknown]> = { printers: ['p1', values.printers], helper: ['h1', values.helper], tick: ['t1', values.tick] }
+  const keys: Record<string, [string, unknown]> = { printers: ['p1', values.printers], helper: ['h2', values.helper], tick: ['t1', values.tick] }
   on('state.get', async (_$: any, e: any) => {
     const k = e.plugin === 'bambu' ? keys[e.key] : undefined
     if (k && k[1] !== undefined) return { value: { value: { shape: k[0], value: k[1] }, version: 1 } }

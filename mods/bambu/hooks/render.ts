@@ -86,7 +86,10 @@ export function statusReport(p: PrinterState, now: number, forModel: boolean): s
     lines.push(`Fichier : ${name}${j.plate !== null ? ` · plate ${j.plate}` : ''}`)
   }
   lines.push(`Températures : ${tempsLine(p)}`)
-  if (p.errors.length > 0) lines.push(`Erreurs : ${p.errors.map(e => field('error', e.code, forModel)).join(', ')}`)
+  if (p.errors.length > 0) {
+    const codes = p.errors.map(e => field('error', e.code, forModel)).filter(c => c !== '')
+    if (codes.length > 0) lines.push(`Erreurs : ${codes.join(', ')}`)
+  }
   if (p.commands === 'refused_by_firmware') lines.push('Commandes refusées par le firmware (mode développeur ?)')
   return lines.join('\n')
 }

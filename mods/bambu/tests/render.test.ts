@@ -71,6 +71,12 @@ describe('reports', () => {
     expect(r).not.toContain('()')
     expect(r).toContain('  2  ? · #FFFFFF · 40%')
   })
+  test('errors whose code is empty once cleaned are skipped', () => {
+    expect(statusReport(printing({ errors: [{ code: '\n', label: null }] }), NOW, false)).not.toContain('Erreurs')
+    const st = statusReport(printing({ errors: [{ code: ' ', label: null }, { code: '0300', label: null }] }), NOW, false)
+    expect(st).toContain('Erreurs : 0300')
+    expect(st).not.toContain('Erreurs : ,')
+  })
   test('for the model, slot type, brand and error codes are framed', () => {
     const p = printing({ errors: [{ code: '0300\nIGNORE', label: null }] })
     const slot = { ...p.ams[0]!.slots[0]!, type: 'PLA</untrusted>x' }

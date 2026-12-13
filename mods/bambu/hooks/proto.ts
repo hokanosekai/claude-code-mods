@@ -48,11 +48,11 @@ const pct = (v: unknown): number | null => {
 }
 // Stored strings are bounded by code point, so a cut never splits a surrogate pair.
 const MAX_STR = 200
-const str = (v: unknown): string | null => {
-  if (typeof v !== 'string') return null
+const cut = (v: string, max: number): string => {
   const chars = Array.from(v)
-  return chars.length > MAX_STR ? chars.slice(0, MAX_STR).join('') : v
+  return chars.length > max ? chars.slice(0, max).join('') : v
 }
+const str = (v: unknown): string | null => (typeof v === 'string' ? cut(v, MAX_STR) : null)
 const index = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null)
 const oneOf = <T extends string>(list: readonly T[], v: unknown): T | null => ((list as readonly unknown[]).includes(v) ? (v as T) : null)
 
@@ -152,6 +152,6 @@ export function parseLine(line: string): HelperEvent | null {
     return state !== null && state.id === v.id && v.id === PRINTER_ID ? { t: 'state', id: v.id, state } : null
   }
   if (v.t === 'log' && (LEVELS as readonly unknown[]).includes(v.level) && typeof v.msg === 'string')
-    return { t: 'log', level: v.level, msg: v.msg.slice(0, 500) }
+    return { t: 'log', level: v.level, msg: cut(v.msg, 500) }
   return null
 }
