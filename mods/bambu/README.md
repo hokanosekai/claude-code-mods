@@ -7,8 +7,8 @@ v0.1 is read-only. The mod never sends a command to the printer: no start, pause
 ## Requirements
 
 - A printer reachable on your LAN (P1S, P1P, X1C, X1, A1, A1 mini).
-- LAN mode on, and the LAN access code from the printer screen.
-- Developer mode may be required on recent firmware for the local MQTT feed. Not confirmed yet: it needs a check on a real printer.
+- The LAN access code from the printer screen. LAN-only mode is not required for reading: the local MQTT feed worked on a P1S that was in cloud mode.
+- Whether developer mode is needed only matters for future commands (not in v0.1), and is not confirmed yet.
 - `curl` and `sha256sum` (Linux), `shasum` (macOS) or `certutil` (Windows), unless you set `helper_path`.
 - Printer IP, serial number and access code.
 
@@ -80,7 +80,8 @@ Two things for debugging and development, both run on the helper directly:
 
 - Read-only. Actions (pause, stop, light, speed) are not in v0.1.
 - One printer.
-- Untested on real hardware so far: developer mode need and per-model field differences are to be confirmed.
+- Checked on one real P1S only (read side). Other models, AMS lite and AMS HT ids, and the developer mode need for commands are unconfirmed.
+- The chamber temperature is shown for X1 and X1C only: the P1S reports a bogus value.
 - No helper release is pinned yet, so the automatic download does not work. Until the first release is pinned, build the helper with `make dist` and set `helper_path`.
 - Once a release is pinned, binaries cover linux and darwin (amd64, arm64) and windows (amd64). Anything else needs `helper_path`.
 
