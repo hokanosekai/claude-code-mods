@@ -1,21 +1,26 @@
 // /bambu: status and AMS in text, or the panel.
 import type { HelperStatus, PrinterState } from '../types'
 import { amsReport, statusReport } from './render'
+import { clean, untrusted } from './sanitize'
 
 export const USAGE = 'usage : /bambu [status|ams|panel]'
 
-export function notReady(h: HelperStatus): string {
+// The helper's detail comes from its stderr or its hello: cleaned for the user, framed as data for the model.
+const detailOf = (h: HelperStatus, forModel: boolean, fallback: string): string =>
+  h.detail === null || clean(h.detail) === '' ? fallback : forModel ? untrusted('helper', h.detail) : clean(h.detail)
+
+export function notReady(h: HelperStatus, forModel = false): string {
   switch (h.phase) {
     case 'unconfigured':
       return 'Imprimante non configurée : /plugin configure bambu (IP, numéro de série, code d’accès LAN).'
     case 'installing':
       return 'Installation du helper en cours…'
     case 'starting':
-      return 'Connexion à l’imprimante en cours…'
+      return h.detail === null ? 'Connexion à l’imprimante en cours…' : `Connexion à l’imprimante en cours (${detailOf(h, forModel, '')})…`
     case 'failed':
-      return `Helper en échec : ${h.detail ?? 'raison inconnue'}`
+      return `Helper en échec : ${detailOf(h, forModel, 'raison inconnue')}`
     case 'incompatible':
-      return `Helper incompatible (${h.detail ?? '?'}) : mets à jour le mod.`
+      return `Helper incompatible (${detailOf(h, forModel, '?')}) : mets à jour le mod.`
     case 'running':
       return 'Helper démarré, en attente du premier état de l’imprimante.'
   }

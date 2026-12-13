@@ -28,7 +28,7 @@ export type ToolName = (typeof SPECS)[number]['name']
 export const EXPOSED: ReadonlySet<string> = new Set(SPECS.map(s => PREFIX + s.name))
 
 export function runTool(name: ToolName, p: PrinterState | null, h: HelperStatus, now: number): { result: string } {
-  if (!p) return { result: `bambu: ${notReady(h)}` }
+  if (!p) return { result: `bambu: ${notReady(h, true)}` }
   return { result: name === 'bambu_status' ? statusReport(p, now, true) : amsReport(p, true) }
 }
 
