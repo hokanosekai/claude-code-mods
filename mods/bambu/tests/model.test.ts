@@ -1,0 +1,26 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { PRINTER_ID, STALE_MS, emptyPrinter, shownConnection } from '../hooks/model'
+import { NOW, printing } from './fixtures'
+
+describe('model', () => {
+  test('emptyPrinter is connecting, unknown job, no secrets', () => {
+    const p = emptyPrinter('A1')
+    expect(p.id).toBe(PRINTER_ID)
+    expect(p.model).toBe('A1')
+    expect(p.connection).toBe('connecting')
+    expect(p.job.state).toBe('UNKNOWN')
+    expect(p.serial4).toBe('')
+  })
+  test('online with a recent message stays online', () => {
+    expect(shownConnection(printing(), NOW)).toBe('online')
+  })
+  test('online without a message for STALE_MS is shown stale', () => {
+    expect(shownConnection(printing({ lastMessageAt: NOW - STALE_MS - 1 }), NOW)).toBe('stale')
+    expect(shownConnection(printing({ lastMessageAt: null }), NOW)).toBe('stale')
+  })
+  test('other connections are shown as they are', () => {
+    expect(shownConnection(printing({ connection: 'offline', lastMessageAt: null }), NOW)).toBe('offline')
+    expect(shownConnection(printing({ connection: 'auth_failed' }), NOW)).toBe('auth_failed')
+  })
+})
