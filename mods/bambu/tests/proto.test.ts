@@ -56,6 +56,39 @@ describe('parseLine state validation', () => {
   test('rejects a state whose id differs from the envelope id', () => {
     expect(parseLine(line(() => {}, 'other'))).toBe(null)
   })
+  test('accepts only the main printer id', () => {
+    expect(parseLine(line(s => (s.id = 'other'), 'other'))).toBe(null)
+    expect(parseLine(line(() => {}))).not.toBe(null)
+  })
+  test('stored strings are bounded to 200 code points', () => {
+    const long = 'é'.repeat(500)
+    const s = stateOf(line(s => {
+      s.job.file = long
+      s.ams[0].slots[0].brand = long
+      s.ams[0].slots[0].type = long
+      s.ams[0].slots[0].color = long
+      s.ams[0].slots[0].presetId = long
+      s.errors = [{ code: long, label: long }]
+    }))
+    expect(Array.from(s.job.file).length).toBe(200)
+    expect(Array.from(s.ams[0].slots[0].brand).length).toBe(200)
+    expect(Array.from(s.ams[0].slots[0].type).length).toBe(200)
+    expect(Array.from(s.ams[0].slots[0].color).length).toBe(200)
+    expect(Array.from(s.ams[0].slots[0].presetId).length).toBe(200)
+    expect(Array.from(s.errors[0].code).length).toBe(200)
+    expect(Array.from(s.errors[0].label).length).toBe(200)
+    // a cut never splits a surrogate pair
+    const emoji = stateOf(line(s => (s.job.file = '😀'.repeat(300))))
+    expect(Array.from(emoji.job.file).length).toBe(200)
+  })
+  test('ams id and slot indexes must be non-negative integers', () => {
+    const s = stateOf(line(s => {
+      s.ams.push({ id: -1, slots: [] }, { id: 1.5, slots: [] })
+      s.ams[0].slots.push({ global: -2, local: 0 }, { global: 4, local: 1.5 }, { global: 5, local: -1 })
+    }))
+    expect(s.ams.length).toBe(1)
+    expect(s.ams[0].slots.length).toBe(4)
+  })
   test('numbers that are not finite numbers become null', () => {
     const s = stateOf(line(s => {
       s.job.layer = '87'

@@ -1,6 +1,6 @@
 // The helper's stdout protocol: JSON lines, one event each.
 import type { ActiveSlot, Ams, Connection, JobState, PrinterState, Slot, Temp } from '../types'
-import { asModel } from './model'
+import { PRINTER_ID, asModel } from './model'
 
 export const PROTOCOL = 1
 
@@ -45,15 +45,22 @@ const pct = (v: unknown): number | null => {
   const n = num(v)
   return n === null ? null : Math.min(100, Math.max(0, n))
 }
-const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+// Stored strings are bounded by code point, so a cut never splits a surrogate pair.
+const MAX_STR = 200
+const str = (v: unknown): string | null => {
+  if (typeof v !== 'string') return null
+  const chars = Array.from(v)
+  return chars.length > MAX_STR ? chars.slice(0, MAX_STR).join('') : v
+}
+const index = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null)
 const oneOf = <T extends string>(list: readonly T[], v: unknown): T | null => ((list as readonly unknown[]).includes(v) ? (v as T) : null)
 
 const toTemp = (v: unknown): Temp => (isObj(v) ? { current: num(v.current), target: num(v.target) } : { current: null, target: null })
 
 function toSlot(v: unknown): Slot | null {
   if (!isObj(v)) return null
-  const global = num(v.global)
-  const local = num(v.local)
+  const global = index(v.global)
+  const local = index(v.local)
   if (global === null || local === null) return null
   return {
     global,
@@ -69,7 +76,7 @@ function toSlot(v: unknown): Slot | null {
 
 function toAms(v: unknown): Ams | null {
   if (!isObj(v)) return null
-  const id = num(v.id)
+  const id = index(v.id)
   if (id === null) return null
   const slots = Array.isArray(v.slots) ? v.slots.map(toSlot).filter((s): s is Slot => s !== null) : []
   return { id, humidityLevel: num(v.humidityLevel), humidityPct: pct(v.humidityPct), temp: num(v.temp), slots }
@@ -78,7 +85,7 @@ function toAms(v: unknown): Ams | null {
 function toActive(v: unknown): ActiveSlot {
   if (isObj(v)) {
     if (v.kind === 'external') return { kind: 'external' }
-    const g = num(v.global)
+    const g = index(v.global)
     if (v.kind === 'ams' && g !== null) return { kind: 'ams', global: g }
   }
   return { kind: 'none' }
@@ -121,7 +128,7 @@ export function toState(raw: unknown): PrinterState | null {
     external: toSlot(raw.external),
     activeSlot: toActive(raw.activeSlot),
     errors: Array.isArray(raw.errors)
-      ? raw.errors.flatMap(e => (isObj(e) && typeof e.code === 'string' ? [{ code: e.code, label: str(e.label) }] : []))
+      ? raw.errors.flatMap(e => (isObj(e) && str(e.code) !== null ? [{ code: str(e.code) as string, label: str(e.label) }] : []))
       : [],
     task: kind !== null && isObj(raw.task) ? { kind, progress: num(raw.task.progress) } : null,
   }
@@ -141,7 +148,7 @@ export function parseLine(line: string): HelperEvent | null {
     return { t: 'hello', version: v.version, protocol: v.protocol }
   if (v.t === 'state' && typeof v.id === 'string') {
     const state = toState(v.state)
-    return state !== null && state.id === v.id ? { t: 'state', id: v.id, state } : null
+    return state !== null && state.id === v.id && v.id === PRINTER_ID ? { t: 'state', id: v.id, state } : null
   }
   if (v.t === 'log' && (LEVELS as readonly unknown[]).includes(v.level) && typeof v.msg === 'string')
     return { t: 'log', level: v.level, msg: v.msg.slice(0, 500) }
