@@ -3,7 +3,7 @@ import type { HelperStatus, PrinterState } from '../types'
 import { amsReport, statusReport } from './render'
 import { clean, untrusted } from './sanitize'
 
-export const USAGE = 'usage : /bambu [status|ams|panel]'
+export const USAGE = 'usage : /bambu [status|ams|panel|restart]'
 
 // The helper's detail comes from its stderr or its hello: cleaned for the user, framed as data for the model.
 const detailOf = (h: HelperStatus, forModel: boolean, fallback: string): string =>

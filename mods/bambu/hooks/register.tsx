@@ -4,6 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import { ensureHelper, verifier } from './bootstrap'
 import { answer } from './command'
 import { type Launch, supervise } from './helper'
+import { attach, detach, liveToken } from './link'
 import { PRINTER_ID, asModel } from './model'
 import { PANE_ID, onPaneRender } from './panel'
 import { HELPER } from './pinned'
@@ -31,8 +32,20 @@ export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: read
   else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${clean(mask(ev.msg, secrets), 300)}`, { to: 'debug' })
 }
 
+// Ends the live helper child, if any: closing its stdin makes it exit, the signal is the backstop. A reload
+// that leaves this module untouched does not run session.start again, so a stale child is stopped here, by
+// the next boot or by /bambu restart, never by the engine.
+export async function stopHelper($: EngineInterface): Promise<void> {
+  const token = liveToken()
+  if (token === null) return
+  detach()
+  try { await $.process.end({ token }) } catch {}
+  try { await $.process.signal({ token, signal: 'SIGTERM' }) } catch {}
+}
+
 export async function boot($: EngineInterface, cfg: Config): Promise<void> {
   const isCurrent = await newGeneration($)
+  await stopHelper($) // a child an older boot left running is not ours: never two helpers on one printer
   if (!cfg.host || !cfg.serial || !cfg.accessCode) {
     await setHelper($, { phase: 'unconfigured', detail: null })
     return
@@ -62,7 +75,7 @@ export async function boot($: EngineInterface, cfg: Config): Promise<void> {
       await setHelper($, phase === 'running' ? { phase, version: detail, detail: null } : { phase, detail })
     },
     onEvent: ev => onEvent($, ev, secrets),
-  })
+  }, { onOpen: attach, onClose: detach })
 }
 
 export async function runToolHook($: EngineInterface, e: { tool: string }, next: (e: any) => unknown): Promise<unknown> {
@@ -75,9 +88,14 @@ export async function runToolHook($: EngineInterface, e: { tool: string }, next:
   }
 }
 
-export async function onCommand($: EngineInterface, e: { args?: string }): Promise<{ text: string }> {
+export async function onCommand($: EngineInterface, e: { args?: string }, cfg?: Config): Promise<{ text: string }> {
   try {
     const sub = (e.args ?? '').trim().toLowerCase().split(/\s+/)[0] || 'panel'
+    if (sub === 'restart') {
+      if (!cfg) return { text: 'bambu : redémarrage indisponible' }
+      void boot($, cfg).catch(() => {})
+      return { text: 'Helper en cours de redémarrage.' }
+    }
     const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
     if (sub === 'panel') {
       try {
@@ -99,7 +117,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     try { await registerTools($) } catch {}
     try {
-      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, panneau', argumentHint: '[status|ams|panel]' })
+      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, panneau', argumentHint: '[status|ams|panel|restart]' })
     } catch {}
     try { await markStale($) } catch {}
     try { await refreshStatus($) } catch {}
@@ -108,7 +126,7 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  on('command.run', { command: 'bambu' }, ($, e) => onCommand($, e))
+  on('command.run', { command: 'bambu' }, ($, e) => onCommand($, e, cfg))
 
   on('tool.run', { tool: 'mcp__bambu__bambu_status' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_ams' }, ($, e, next) => runToolHook($, e, next) as any)

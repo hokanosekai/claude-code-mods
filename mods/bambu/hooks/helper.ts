@@ -14,6 +14,9 @@ export type SupervisorHooks = {
   onEvent: (ev: HelperEvent) => Promise<void>
 }
 
+// The live child's token, for the code that talks to it or stops it. onClose runs before the child is released.
+export type ChildLink = { onOpen?: (token: string) => void; onClose?: (token: string) => void }
+
 type RunResult = { exit: { code: number | null; signal: string | null }; lastStderr: string; stopped: string | null }
 
 const WINDOW_MS = 300_000
@@ -26,8 +29,10 @@ export async function runOnce(
   launch: Launch,
   onEvent: (ev: HelperEvent) => Promise<void | { stop: string }>,
   secrets: readonly string[],
+  link: ChildLink = {},
 ): Promise<RunResult> {
   const { token } = await $.process.open({ argv: launch.argv, env: launch.env })
+  link.onOpen?.(token)
   const push = lineBuffer()
   const pushErr = lineBuffer()
   let lastStderr = ''
@@ -63,11 +68,12 @@ export async function runOnce(
   } catch (err) {
     return { exit: { code: null, signal: null }, lastStderr: lastStderr || clean(mask(String(err), secrets), 200), stopped: null }
   } finally {
+    link.onClose?.(token)
     await $.process.close({ token }).catch(() => {})
   }
 }
 
-export async function supervise($: EngineInterface, launch: Launch, secrets: readonly string[], h: SupervisorHooks): Promise<void> {
+export async function supervise($: EngineInterface, launch: Launch, secrets: readonly string[], h: SupervisorHooks, link: ChildLink = {}): Promise<void> {
   let crashes: number[] = []
   for (;;) {
     if (!(await h.isCurrent())) return
@@ -91,7 +97,7 @@ export async function supervise($: EngineInterface, launch: Launch, secrets: rea
           await h.onPhase('running', ev.version)
         }
         await h.onEvent(ev)
-      }, secrets)
+      }, secrets, link)
     } catch (err) {
       res = { exit: { code: null, signal: null }, lastStderr: clean(mask(String(err), secrets), 200), stopped: null }
     }

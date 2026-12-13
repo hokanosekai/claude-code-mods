@@ -40,7 +40,7 @@ test('/bambu status with no printer answers the not-ready text, whatever the cas
   const h = await read($, helperAtom)
   expect(((await onCommand($, E('status'))) as any).text).toBe(notReady(h))
   expect(((await onCommand($, E('  STATUS '))) as any).text).toBe(notReady(h))
-  expect(((await onCommand($, E('foo'))) as any).text).toBe('usage : /bambu [status|ams|panel]')
+  expect(((await onCommand($, E('foo'))) as any).text).toBe('usage : /bambu [status|ams|panel|restart]')
 })
 
 test('/bambu panel opens the pane', async () => {
