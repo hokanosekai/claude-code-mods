@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['mods/bambu/**', '.github/workflows/bambu-helper.yml']
   push:
-    tags: ['bambu-helper-v*']
+    tags: ['bambu-helper-v[0-9]*.[0-9]*.[0-9]*']
 
 permissions:
   contents: read
@@ -35,6 +35,7 @@ jobs:
       - name: Build twice and compare
         run: |
           V="${GITHUB_REF_NAME#bambu-helper-v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $V"; exit 1; }
           make dist VERSION="$V" && cp dist/checksums.txt /tmp/first.txt
           make dist VERSION="$V" && diff /tmp/first.txt dist/checksums.txt
       - name: Publish
