@@ -408,3 +408,13 @@ func TestAuthRefusedAfterSuccessKeepsRetrying(t *testing.T) {
 		t.Fatalf("auth retry must show attempt >= 1, got %+v", l.Retry)
 	}
 }
+
+// paho 1.5.2 reads ConnectTimeout 0 as "no timeout": a hung broker would then block a connect forever.
+// The bridge must never hand it a zero.
+func TestConnectTimeoutDefaultIsNeverZero(t *testing.T) {
+	o := Options{}
+	o.defaults()
+	if o.ConnectTimeout <= 0 || o.ConnectTimeout != ConnectTimeout {
+		t.Fatalf("ConnectTimeout %v", o.ConnectTimeout)
+	}
+}
