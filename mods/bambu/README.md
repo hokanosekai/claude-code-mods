@@ -28,7 +28,7 @@ Options:
 | `serial` | Serial number (sensitive) |
 | `access_code` | LAN access code (sensitive) |
 | `model` | `P1S`, `P1P`, `X1C`, `X1`, `A1`, `A1M` |
-| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release |
+| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release, which does not exist yet (see Limits) |
 
 ## Usage
 
@@ -50,7 +50,7 @@ A small Go helper (`bambu-helper`) runs as a child of the mod. It connects to th
 - TLS checks the certificate chain against the Bambu CA, then checks that the certificate CN equals the printer serial. The CA is embedded in the helper, taken from Bambu Studio's `resources/cert/printer.cer`. The hostname is not checked, since you connect by IP.
 - The downloaded helper is pinned by sha256. The mod downloads over HTTPS with `curl` into a temp file, checks the hash, then marks it executable and moves it into place. A file that fails the check is deleted and never run. The hash is checked again before every start.
 - `helper_path` is your own binary and is not hashed. You trust it by choosing it.
-- On a wrong access code the helper stops at once and shows `auth_failed` instead of hammering the printer with retries.
+- A refused access code stops the helper at once and shows `auth_failed`, as long as no session has worked in this process. After a session that worked, it shows `auth_failed` and retries about once a minute.
 
 ## Build the helper yourself
 
@@ -66,7 +66,8 @@ Binaries and `checksums.txt` land in `dist/`. Builds are reproducible: same sour
 - Read-only. Actions (pause, stop, light, speed) are not in v0.1.
 - One printer.
 - Untested on real hardware so far: developer mode need and per-model field differences are to be confirmed.
-- Pre-built binaries exist for linux and darwin (amd64, arm64) and windows (amd64). Anything else needs `helper_path`.
+- No helper release is pinned yet, so the automatic download does not work. Until the first release is pinned, build the helper with `make dist` and set `helper_path`.
+- Once a release is pinned, binaries cover linux and darwin (amd64, arm64) and windows (amd64). Anything else needs `helper_path`.
 
 ## License
 

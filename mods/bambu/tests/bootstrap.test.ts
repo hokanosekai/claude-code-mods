@@ -54,6 +54,7 @@ describe('ensureHelper', () => {
     const r = await ensureHelper(port(w), '', PIN)
     expect(r.ok).toBe(true)
     const curl = w.calls.find(c => c.startsWith('curl'))!
+    expect(curl).toContain('-fsSL')
     expect(curl).toContain('--proto =https')
     expect(curl).toContain('https://example.test/dl/bambu-helper-v0.1.0/bambu-helper_linux_amd64')
     expect(w.calls.some(c => c.startsWith('chmod +x'))).toBe(true)
