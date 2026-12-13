@@ -7,7 +7,7 @@ import { notReady } from './command'
 import { PRINTER_ID, shownConnection } from './model'
 import { ago, connLabel, duration, hexColor, humidityText, jobLabel, remainText, tempsLine } from './render'
 import { clean } from './sanitize'
-import { snapshot } from './state'
+import { STALE_TICK_MS, snapshot } from './state'
 
 export const PANE_ID = 'bambu'
 
@@ -115,7 +115,8 @@ export async function onPaneRender($: EngineInterface, e: any, next: (e: any) =>
   if (e.requestId !== PANE_ID) return (await next(e)) as RenderElement
   try {
     const { printers: all, helper: hs, tick } = await snapshot($)
-    const now = tick || (await $.clock.now())
+    const real = await $.clock.now()
+    const now = tick > 0 && real - tick <= STALE_TICK_MS ? tick : real
     return renderPanel($, e, all[PRINTER_ID] ?? null, hs, now)
   } catch (err) {
     const { Text } = $.ui.resolve(e)

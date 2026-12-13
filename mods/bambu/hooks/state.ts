@@ -69,3 +69,19 @@ export async function newGeneration($: EngineInterface): Promise<() => Promise<b
   await update($, genAtom, () => token)
   return async () => (await read($, genAtom)) === token
 }
+
+export const TICK_MS = 5_000
+// A tick older than this is frozen (a stopped ticker): the clock is read instead, so "online" never outlives it.
+export const STALE_TICK_MS = 3 * TICK_MS
+
+// One interval per module: a second session.start in the same module (a /clear) replaces it, never stacks it.
+let ticker: { cancel: () => void } | null = null
+export function armTicker($: EngineInterface): void {
+  ticker?.cancel()
+  ticker = $.clock.every(TICK_MS, () => {
+    void (async () => {
+      await setTick($, await $.clock.now())
+      await refreshStatus($)
+    })().catch(() => {})
+  })
+}

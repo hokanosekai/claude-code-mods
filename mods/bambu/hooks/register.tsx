@@ -6,11 +6,9 @@ import { type Launch, supervise } from './helper'
 import { PRINTER_ID, asModel } from './model'
 import { PANE_ID, onPaneRender } from './panel'
 import type { HelperEvent } from './proto'
-import { markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper, setTick } from './state'
+import { armTicker, markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper } from './state'
 import { EXPOSED, PREFIX, registerTools, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
-
-const TICK_MS = 5_000
 
 type Config = { host: string; serial: string; accessCode: string; model: string; helperPath: string }
 
@@ -84,14 +82,7 @@ export const register: Register = (on, options) => {
     } catch {}
     try { await markStale($) } catch {}
     try { await refreshStatus($) } catch {}
-    try {
-      $.clock.every(TICK_MS, () => {
-        void (async () => {
-          await setTick($, await $.clock.now())
-          await refreshStatus($)
-        })().catch(() => {})
-      })
-    } catch {}
+    try { armTicker($) } catch {}
     void boot($, cfg).catch(async () => setHelper($, { phase: 'failed', detail: 'erreur interne au démarrage' }).catch(() => {}))
     return result
   })

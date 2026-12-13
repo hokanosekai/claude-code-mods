@@ -17,6 +17,7 @@ const running: HelperStatus = { phase: 'running', detail: null, version: '0.1.0'
 // A test's `$` has no state port: the engine's state events are answered from an in-memory one, which the
 // mod's own draw reads through `$.state.get`.
 function seed(on: any, values: { printers?: Record<string, PrinterState>; helper?: HelperStatus; tick?: number }) {
+  on('clock.now', () => ({ value: NOW }))
   const st = memoryState()
   const keys: Record<string, [string, unknown]> = { printers: ['p1', values.printers], helper: ['h1', values.helper], tick: ['t1', values.tick] }
   on('state.get', async (_$: any, e: any) => {
@@ -61,5 +62,12 @@ test('another pane is left to the engine', async ($, on) => {
   })
   const ui = await $.ui.mount({ ...PANE, requestId: 'other', surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+test('a frozen tick never shows a stale freshness: the clock is used instead', async ($, on) => {
+  seed(on, { printers: { main: printing() }, helper: running, tick: NOW - 60_000 })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /il y a 2s/ })).toBeTruthy()
   await ui.unmount()
 })

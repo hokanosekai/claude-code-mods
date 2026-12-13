@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { read } from 'claude-code'
-import { helperAtom, markStale, newGeneration, printer, putPrinter, setHelper, setTick, snapshot } from '../hooks/state'
+import { armTicker, helperAtom, markStale, newGeneration, printer, putPrinter, setHelper, setTick, snapshot } from '../hooks/state'
 import { NOW, printing } from './fixtures'
 import { memoryState } from './memstate'
 
@@ -74,4 +74,21 @@ test('two overlapping boots: exactly one is current, even at the same clock time
   expect(await a()).toBe(false)
   expect(await b()).toBe(false)
   expect(await c()).toBe(true)
+})
+
+test('armTicker cancels the previous interval before arming another', async () => {
+  const timers: Array<{ fn: () => void; cancelled: boolean }> = []
+  const { $, seen } = bare()
+  $.clock.every = (_ms: number, fn: () => void) => {
+    const t = { fn, cancelled: false }
+    timers.push(t)
+    return { cancel: () => void (t.cancelled = true) }
+  }
+  armTicker($)
+  armTicker($)
+  expect(timers.map(t => t.cancelled)).toEqual([true, false])
+  timers[1]!.fn()
+  for (let i = 0; i < 50; i++) await Promise.resolve() // let the tick's async body settle
+  expect((await snapshot($)).tick).toBe(NOW)
+  expect(seen.status).toBe('🖨 non configuré')
 })
