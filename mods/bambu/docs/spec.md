@@ -79,10 +79,10 @@ mods/bambu/
 │   ├── hooks.json
 │   ├── register.tsx      (wiring : session.start, commandes, outils, rendu)
 │   ├── bootstrap.ts      (téléchargement, hash, chmod, choix du binaire)
+│   ├── pinned.ts         (version et sha256 épinglés, générés par scripts/pin-bambu-helper.sh)
 │   ├── helper.ts         (spawn, protocole, relance)
-│   ├── state.ts          (atomes, fraîcheur, connexion)
+│   ├── state.ts          (atomes, fraîcheur, connexion, status line)
 │   ├── panel.tsx         (panneau)
-│   ├── status.ts         (status line)
 │   ├── command.ts        (/bambu)
 │   ├── tools.ts          (outils Claude)
 │   ├── confirm.ts        (récap + $.ui.ask, vérifications avant envoi)
@@ -96,10 +96,11 @@ mods/bambu/
 │   └── samples/          (rapports MQTT réels, secrets masqués)
 └── helper/               (module Go)
     ├── cmd/bambu-helper/
-    ├── internal/{rpc,tlsbambu,mqtt,state,ftps,threemf,mesh,presets,slicer,jobs,commands,redact}
-    ├── hashes.json       (sha256 par OS/arch, généré par la CI, recopié dans le mod)
-    └── .goreleaser.yaml
+    ├── internal/{rpc,tlsbambu,bridge,state,ftps,threemf,mesh,presets,slicer,jobs,commands,redact}
+    └── Makefile          (build croisé reproductible, checksums.txt)
 ```
+
+Hors du module : `.github/workflows/bambu-helper.yml` (tests, release sur tag, vérif de l'épinglage) et `scripts/pin-bambu-helper.sh` (écrit `hooks/pinned.ts` depuis `checksums.txt`).
 
 ### Helper Go, un package par responsabilité
 
@@ -107,7 +108,7 @@ mods/bambu/
 |---|---|
 | `rpc` | JSON-lines sur stdin/stdout, `hello {version, protocol}`, timeouts |
 | `tlsbambu` | config TLS partagée MQTT/FTPS : vérification de chaîne contre la CA Bambu embarquée et du CN faite à la main (§7) |
-| `mqtt` | connexion, `pushall`, deep merge des rapports partiels (tableaux `ams.ams[]`, `tray[]` fusionnés par `id`), backoff, `sequence_id` |
+| `bridge` | connexion, `pushall`, deep merge des rapports partiels (tableaux `ams.ams[]`, `tray[]` fusionnés par `id`), backoff, `sequence_id` |
 | `state` | rapport brut → état normalisé |
 | `ftps` | client FTPS implicite 990 avec réutilisation de la session TLS sur le canal de données (client maison ou fork, `jlaffaye/ftp` ne le gère pas bien), progression |
 | `threemf` | plates, objets, filaments requis (`slice_info.config`, `project_settings.config`), extraction bornée |
@@ -118,7 +119,7 @@ mods/bambu/
 | `commands` | pause, resume, stop, `project_file`, gcode températures, réglage slot AMS |
 | `redact` | masque `accessCode` et `serial` sur toute sortie (stdout, stderr, captures) |
 
-Sous-commande `bambu-helper capture` : écrit un rapport brut masqué dans `docs/samples/<model>-<firmware>.json`.
+Sous-commande `bambu-helper capture <out.json>` : écrit un rapport brut masqué dans le fichier donné (mode 0600), à relire avant partage. Les échantillons retenus vont dans `docs/samples/<model>-<firmware>.json`.
 
 ## 4. État normalisé
 
@@ -131,7 +132,7 @@ type PrinterState = {
   model: 'P1S' | 'P1P' | 'X1C' | 'X1' | 'A1' | 'A1M'
   connection: 'connecting' | 'online' | 'reconnecting' | 'offline' | 'auth_failed' | 'stale'
   commands: 'ok' | 'refused_by_firmware' | 'unknown'
-  retry?: { attempt: number; nextRetryAt: number }
+  retry: { attempt: number; nextRetryAt: number } | null
   lastMessageAt: number | null
   job: {
     state: 'IDLE' | 'PREPARE' | 'RUNNING' | 'PAUSE' | 'FINISH' | 'FAILED' | 'UNKNOWN'
@@ -176,27 +177,28 @@ Les noms de champs MQTT viennent de la doc communautaire. Le schéma est figé s
 
 1. Binaire : `helperPath` si défini, sinon le cache dans le dossier de données du plugin (`CLAUDE_PLUGIN_DATA`, via `$.process.hookEnv()`).
 2. Absent ou périmé : téléchargement par `$.process.run` dans un fichier neuf `bambu-helper.<rand>.tmp` :
-   - Unix : `curl -fL --proto =https -o <tmp> <url>`, puis `chmod +x <tmp>` (pas de chmod dans `$.fs`).
+   - Unix : `curl -fsSL --proto =https --max-filesize 64M --create-dirs -o <tmp> <url>`, puis `chmod +x <tmp>` (pas de chmod dans `$.fs`).
    - Windows : `curl.exe` (livré avec Windows 10+), même arguments.
    - L'URL pointe sur un tag précis (`bambu-helper-vX.Y.Z`), jamais `latest`.
 3. Hash : `sha256sum` / `shasum -a 256` / `certutil -hashfile` via `$.process.run`, comparé à la table épinglée. Écart : fichier supprimé, refus, message clair, rien n'est exécuté. OK : rename atomique vers le nom final.
 4. Hash revérifié juste avant chaque `$.process.open`. Limite assumée : ça réduit la fenêtre, ça ne protège pas d'un attaquant qui peut écrire arbitrairement dans le dossier de l'utilisateur.
-5. `$.process.open` du helper avec un `env` explicite : `BAMBU_HOST`, `BAMBU_SERIAL`, `BAMBU_ACCESS_CODE`, `PATH`, `HOME`. Jamais en argv. Limite assumée : les hooks `process.spawn` d'autres plugins voient l'`env` de la requête.
+5. `$.process.open` du helper avec les variables `BAMBU_*` (`BAMBU_HOST`, `BAMBU_SERIAL`, `BAMBU_ACCESS_CODE`, `BAMBU_MODEL`, `BAMBU_ID`) posées par-dessus l'environnement hérité du moteur (`PATH`, `HOME` et le reste restent hérités). Jamais en argv. Limite assumée : les hooks `process.spawn` d'autres plugins voient l'`env` de la requête.
 6. `hello {version, protocol}`. Protocole incompatible : le mod refuse et demande une mise à jour.
 7. Connexion MQTT, `pushall`, état complet. Ensuite un événement `state` après chaque merge, throttlé à 2/s.
 
 ### Hashes épinglés sans circularité
 
 Le hash n'existe qu'après le build, donc deux versions séparées :
-- Le helper a son propre cycle : build reproductible (`-trimpath`, `mod_timestamp` fixe, pas de date embarquée, version par ldflags fixes), tag `bambu-helper-vX.Y.Z`, la CI publie les binaires et `hashes.json`.
-- Le mod embarque ensuite `{ version, hashes: { 'linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64', 'windows-amd64' } }` dans un commit du mod. Mettre à jour le helper = nouveau commit du mod.
-- Une CI vérifie que la table du mod correspond aux assets de la release qu'elle référence.
+- Le helper a son propre cycle : build Go matriciel en CI (linux/darwin amd64 et arm64, windows amd64) avec `-trimpath`, `-buildvcs=false`, `-buildid=` et la version par ldflags, toolchain Go épinglée dans `go.mod`. La CI construit deux fois et compare les `checksums.txt`, puis publie les binaires et `checksums.txt` sur le tag `bambu-helper-vX.Y.Z`. GoReleaser n'est pas utilisé (tags préfixés en monorepo réservés à la version Pro).
+- `scripts/pin-bambu-helper.sh X.Y.Z` écrit `hooks/pinned.ts` (`{ version, tag, base, assets: { plateforme: { file, sha256 } } }`) depuis `checksums.txt`. Mettre à jour le helper = nouveau commit du mod.
+- Une CI vérifie que `pinned.ts` correspond aux assets de la release qu'elle référence (`--check`).
+- Les releases ne sont pas signées : l'intégrité repose sur les hashes épinglés dans le dépôt.
 
 ### Connexion
 
 - `connecting` → `online` → perte → `reconnecting {attempt, nextRetryAt}` → `online`.
 - Backoff 1 s → 30 s. Après 5 min sans succès : `offline`, nouvel essai toutes les 60 s.
-- Échec d'authentification : `auth_failed`, plus de retry, message « vérifie le code d'accès (`/plugin configure bambu`) ».
+- Échec d'authentification : `auth_failed`, message « vérifie le code d'accès (`/plugin configure bambu`) ». Si aucune session n'a jamais fonctionné dans ce processus, le helper s'arrête, plus de retry. Après une session réussie, `auth_failed` reste affiché et le helper réessaie environ toutes les minutes (le code a pu être changé sur l'imprimante).
 - Une imprimante idle parle peu : `pushall` après 60 s sans message (rythme à valider en M1, certains firmwares ignorent des `pushall` trop fréquents). Sans réponse : `stale`.
 - Commande refusée par le firmware (code d'erreur dans la réponse) : `commands = 'refused_by_firmware'` et message sur le mode développeur (§1).
 
@@ -468,11 +470,11 @@ M5 peut avancer en parallèle de M3/M4 une fois les noms de clés confirmés.
 
 | Point | Jalon |
 |---|---|
-| Mode développeur requis ou non pour les commandes sur P1S | M1 |
-| CN et SAN du certificat, chaîne CA sur P1 vs X1 | M1 |
-| Format de `pushall`, rythme toléré, réponses partielles sur P1 | M1 |
-| `tray_now` 254/255, ids AMS lite et AMS HT, humidité indice vs pourcentage | M1 |
-| Mode des fichiers créés par `curl` dans le dossier de données, chmod OK sur macOS | M2 |
+| Mode développeur requis ou non pour les commandes sur P1S (encore ouvert) | M1 |
+| CN et SAN du certificat, chaîne CA sur P1 vs X1. Répondu : la CA vient de `resources/cert/printer.cer` de Bambu Studio (5 certificats, embarquée). Encore ouvert : CN égal au serial à confirmer sur une vraie imprimante | M1 |
+| Format de `pushall`, rythme toléré, réponses partielles sur P1 (encore ouvert : le rythme) | M1 |
+| `tray_now` 254/255, ids AMS lite et AMS HT, humidité indice vs pourcentage (encore ouvert) | M1 |
+| Mode des fichiers créés par `curl` dans le dossier de données, chmod OK sur macOS (encore ouvert) | M2 |
 | `--load-settings` avec presets aplatis, noms exacts des clés de la liste blanche | M3 |
 | Display requis par le CLI (xvfb), accès Flatpak au dossier de données, 3MF exporté imprimable | M5 |
 | Format de `project_file`, `ams_mapping`, `ams_filament_setting` | M6 |
