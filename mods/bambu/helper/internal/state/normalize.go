@@ -81,13 +81,6 @@ func index(v any) (int, bool) {
 	return int(*f), true
 }
 
-func intOf(v any, def int) int {
-	if f := num(v); f != nil {
-		return int(*f)
-	}
-	return def
-}
-
 func slot(t map[string]any, global, local int) Slot {
 	s := Slot{Global: global, Local: local}
 	s.Type = str(t["tray_type"])
