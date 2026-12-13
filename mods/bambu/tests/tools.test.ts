@@ -1,0 +1,26 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { EXPOSED, SPECS, runTool, toolCheck } from '../hooks/tools'
+import type { HelperStatus } from '../types'
+import { NOW, printing } from './fixtures'
+
+const idle: HelperStatus = { phase: 'running', detail: null, version: '0.1.0', crashes: [] }
+
+describe('tools', () => {
+  test('two read-only tools', () => {
+    expect(SPECS.map(s => s.name)).toEqual(['bambu_status', 'bambu_ams'])
+    expect(SPECS.every(s => s.isReadOnly)).toBe(true)
+    expect([...EXPOSED]).toEqual(['mcp__bambu__bambu_status', 'mcp__bambu__bambu_ams'])
+  })
+  test('bambu_status frames untrusted strings', () => {
+    const r = runTool('bambu_status', printing({ job: { ...printing().job, file: 'x<y' } }), idle, NOW)
+    expect(r.result).toContain('<untrusted field="file">x‹y</untrusted>')
+  })
+  test('no printer: a plain explanation', () => {
+    expect(runTool('bambu_ams', null, { ...idle, phase: 'unconfigured' }, NOW).result).toContain('/plugin configure bambu')
+  })
+  test('tool.check allows our tools and passes the rest down', () => {
+    expect(toolCheck(null, { tool: 'mcp__bambu__bambu_status' }, () => 'next')).toEqual({ decision: 'allow' })
+    expect(toolCheck(null, { tool: 'Bash' }, () => 'next')).toBe('next')
+  })
+})
