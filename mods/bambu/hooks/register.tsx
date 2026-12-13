@@ -1,10 +1,12 @@
 // bambu: live status of a Bambu Lab printer on the LAN.
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
+import { ensureHelper, verifier } from './bootstrap'
 import { answer } from './command'
 import { type Launch, supervise } from './helper'
 import { PRINTER_ID, asModel } from './model'
 import { PANE_ID, onPaneRender } from './panel'
+import { HELPER } from './pinned'
 import type { HelperEvent } from './proto'
 import { clean, mask } from './sanitize'
 import { armTicker, markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper } from './state'
@@ -18,10 +20,10 @@ const configOf = (o: PluginOptions): Config => ({
   host: str(o.host), serial: str(o.serial), accessCode: str(o.access_code), model: str(o.model), helperPath: str(o.helper_path),
 })
 
-// Resolves the binary to run. Task 21 replaces this with the download + hash bootstrap.
-async function resolveHelper(_$: EngineInterface, cfg: Config): Promise<{ path: string; verify: () => Promise<boolean> } | { error: string }> {
-  if (cfg.helperPath) return { path: cfg.helperPath, verify: async () => true }
-  return { error: 'aucun binaire : renseigne helper_path (téléchargement automatique pas encore câblé)' }
+// Resolves the binary to run: helper_path (not hashed), or the pinned release downloaded and hash-checked.
+async function resolveHelper($: EngineInterface, cfg: Config): Promise<{ path: string; verify: () => Promise<boolean> } | { error: string }> {
+  const r = await ensureHelper($, cfg.helperPath, HELPER)
+  return r.ok ? { path: r.path, verify: verifier($, r) } : { error: r.reason }
 }
 
 export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: readonly string[]): Promise<void> {
