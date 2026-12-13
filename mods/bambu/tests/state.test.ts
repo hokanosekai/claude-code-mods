@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { read } from 'claude-code'
-import { helperAtom, markStale, printer, putPrinter, setHelper } from '../hooks/state'
+import { helperAtom, markStale, newGeneration, printer, putPrinter, setHelper, setTick, snapshot } from '../hooks/state'
 import { NOW, printing } from './fixtures'
 import { memoryState } from './memstate'
 
@@ -49,4 +49,19 @@ test('markStale refreshes the status line', async () => {
   expect(seen.status).toBe('🖨 idle')
   await markStale($)
   expect(seen.status).toBe('🖨 sans nouvelles')
+})
+
+test('snapshot reads the three atoms, newGeneration invalidates the older check', async () => {
+  const { $ } = bare()
+  await putPrinter($, printing())
+  await setTick($, NOW)
+  const s = await snapshot($)
+  expect(s.printers['main']?.serial4).toBe('AB12')
+  expect(s.tick).toBe(NOW)
+  expect(s.helper.phase).toBe('unconfigured')
+  const first = await newGeneration($)
+  expect(await first()).toBe(true)
+  const second = await newGeneration($)
+  expect(await first()).toBe(false)
+  expect(await second()).toBe(true)
 })

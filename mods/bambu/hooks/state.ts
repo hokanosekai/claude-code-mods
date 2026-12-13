@@ -45,3 +45,20 @@ export async function markStale($: EngineInterface): Promise<void> {
 export async function setHelper($: EngineInterface, patch: Partial<HelperStatus>): Promise<void> {
   await update($, helperAtom, h => ({ ...h, ...patch }))
 }
+
+// The module scan resolves an atom only in the file that declares it: other modules go through these.
+export const readHelper = ($: EngineInterface): Promise<HelperStatus> => read($, helperAtom)
+
+export async function snapshot($: EngineInterface): Promise<{ printers: Record<string, PrinterState>; helper: HelperStatus; tick: number }> {
+  const [printers, helper, tick] = await Promise.all([read($, printersAtom), read($, helperAtom), read($, tickAtom)])
+  return { printers, helper, tick }
+}
+
+export const setTick = ($: EngineInterface, t: number): Promise<unknown> => update($, tickAtom, () => t)
+
+// A new supervisor generation: the returned check is false once a newer one started.
+export async function newGeneration($: EngineInterface): Promise<() => Promise<boolean>> {
+  await update($, genAtom, n => n + 1)
+  const gen = await read($, genAtom)
+  return async () => (await read($, genAtom)) === gen
+}

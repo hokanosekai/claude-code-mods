@@ -1,0 +1,124 @@
+// The side panel: a printer card, the AMS cards, a footer. Reads atoms only; never writes while drawing.
+// NOTE: the JSX factory is `h`: never name a variable `h` in this file.
+import type { EngineInterface, RenderElement } from 'claude-code'
+
+import type { Ams, HelperStatus, PrinterState, Slot } from '../types'
+import { notReady } from './command'
+import { PRINTER_ID, shownConnection } from './model'
+import { ago, connLabel, duration, hexColor, humidityText, jobLabel, remainText, tempsLine } from './render'
+import { clean } from './sanitize'
+import { snapshot } from './state'
+
+export const PANE_ID = 'bambu'
+
+// Theme keys, so the cards follow the person's theme.
+const C = { run: 'suggestion', pause: 'warning', error: 'error', done: 'success', idle: 'subtle' } as const
+
+function jobColor(p: PrinterState): string {
+  if (p.errors.length > 0 || p.job.state === 'FAILED') return C.error
+  if (p.job.state === 'PAUSE') return C.pause
+  if (p.job.state === 'FINISH') return C.done
+  if (p.job.state === 'RUNNING' || p.job.state === 'PREPARE') return C.run
+  return C.idle
+}
+
+const hhmm = (ms: number) => {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, helper: HelperStatus, now: number): RenderElement {
+  const els: any = $.ui.resolve(e)
+  const { Box, Text } = els
+  const width = Math.max(20, (e.props?.bodyColumns ?? 46) - 4)
+
+  if (!p) {
+    return (
+      <Box flexDirection="column">
+        <Box justifyContent="center"><Text bold>BAMBU</Text></Box>
+        <Text color={helper.phase === 'failed' || helper.phase === 'incompatible' ? 'error' : undefined} wrap="wrap">{notReady(helper)}</Text>
+      </Box>
+    ) as unknown as RenderElement
+  }
+
+  const conn = shownConnection(p, now)
+  const dim = conn !== 'online'
+  const j = p.job
+  const color = dim ? C.idle : jobColor(p)
+  const active = j.state === 'RUNNING' && !dim
+  const hasRail = 'Client' in els
+
+  const slotRow = (s: Slot, label: string, isActive: boolean) => (
+    <Box key={`slot-${s.global}`} flexDirection="row" gap={1}>
+      <Text>{isActive ? '▶' : ' '}</Text>
+      <Text dimColor>{label.padStart(3)}</Text>
+      <Text color={s.empty ? undefined : (hexColor(s.color) ?? undefined)}>{s.empty ? ' ' : '■'}</Text>
+      <Box flexGrow={1} flexShrink={1}>
+        <Text wrap="truncate" dimColor={s.empty}>{s.empty ? 'vide' : [clean(s.brand ?? s.type, 40), clean(s.type, 10)].filter(Boolean).join(' · ')}</Text>
+      </Box>
+      <Text>{remainText(s)}</Text>
+    </Box>
+  )
+
+  const amsCard = (a: Ams) => (
+    <Box key={`ams-${a.id}`} flexDirection="column" borderStyle="round" borderColor={dim ? C.idle : C.run} paddingX={1}>
+      <Box justifyContent="space-between">
+        <Text bold color={dim ? undefined : C.run}>{`AMS ${a.id + 1} · ${a.slots.length} slots`}</Text>
+        <Text dimColor>{[humidityText(a), a.temp !== null ? `${Math.round(a.temp)}°` : ''].filter(Boolean).join(' · ')}</Text>
+      </Box>
+      {a.slots.map(s => slotRow(s, String(s.local + 1), p.activeSlot.kind === 'ams' && p.activeSlot.global === s.global))}
+      {p.external && a === p.ams[p.ams.length - 1] ? slotRow(p.external, 'ext', p.activeSlot.kind === 'external') : null}
+    </Box>
+  )
+
+  const fileLine = [clean(j.file, 60), j.plate !== null ? `plate ${j.plate}` : '', j.layer !== null && j.totalLayers ? `c${j.layer}/${j.totalLayers}` : '']
+    .filter(Boolean)
+    .join(' · ')
+
+  const footer =
+    conn === 'offline' || conn === 'stale' || conn === 'reconnecting'
+      ? <Text color="warning" wrap="truncate">{`${connLabel(conn)}${p.lastMessageAt !== null ? ` depuis ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
+      : conn === 'auth_failed'
+        ? <Text color="error" wrap="truncate">code d’accès refusé : /plugin configure bambu</Text>
+        : <Text dimColor wrap="truncate">{`✓ màj ${hhmm(now)}${p.lastMessageAt !== null ? ` · il y a ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
+
+  return (
+    <Box flexDirection="column">
+      <Box justifyContent="center">
+        <Text bold wrap="truncate">{`BAMBU · ${p.model} · ${connLabel(conn)}`}</Text>
+      </Box>
+      <Box flexDirection="column" borderStyle="round" borderColor={color} paddingX={1}>
+        <Box justifyContent="space-between">
+          <Text bold color={dim ? undefined : color} wrap="truncate">{`${jobLabel(j.state).toUpperCase()}${j.percent !== null && j.state !== 'IDLE' ? ` · ${j.percent}%` : ''}`}</Text>
+          <Text dimColor={dim}>{j.remainingMin ? `${duration(j.remainingMin)} rest.` : ''}</Text>
+        </Box>
+        {fileLine ? <Text dimColor wrap="truncate">{fileLine}</Text> : null}
+        {hasRail
+          ? <els.Client key="rail" module="./rail.tsx" width={width} height={1} props={{ active, width, color, dim: C.idle, marks: [], isMerge: false, mono: true }} />
+          : <Text dimColor>{'─'.repeat(width)}</Text>}
+        <Text dimColor={dim} wrap="truncate">{tempsLine(p)}</Text>
+        {p.errors.length > 0 ? <Text color="error" wrap="truncate">{`erreurs : ${p.errors.map(x => clean(x.code, 20)).join(', ')}`}</Text> : null}
+        {p.commands === 'refused_by_firmware' ? <Text color="warning" wrap="truncate">commandes refusées, mode développeur ?</Text> : null}
+      </Box>
+      {p.ams.map(amsCard)}
+      {p.ams.length === 0 && p.external ? (
+        <Box flexDirection="column" borderStyle="round" borderColor={dim ? C.idle : C.run} paddingX={1}>
+          {slotRow(p.external, 'ext', p.activeSlot.kind === 'external')}
+        </Box>
+      ) : null}
+      {footer}
+    </Box>
+  ) as unknown as RenderElement
+}
+
+export async function onPaneRender($: EngineInterface, e: any, next: (e: any) => Promise<unknown>): Promise<RenderElement> {
+  if (e.requestId !== PANE_ID) return (await next(e)) as RenderElement
+  try {
+    const { printers: all, helper: hs, tick } = await snapshot($)
+    const now = tick || (await $.clock.now())
+    return renderPanel($, e, all[PRINTER_ID] ?? null, hs, now)
+  } catch (err) {
+    const { Text } = $.ui.resolve(e)
+    return (<Text color="error">bambu : le panneau n’a pas pu être dessiné</Text>) as unknown as RenderElement
+  }
+}
