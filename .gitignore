@@ -5,3 +5,4 @@ mods/*/.claude-plugin/types/
 *.log
 .superpowers/
 .worktrees/
+mods/bambu/helper/dist/
