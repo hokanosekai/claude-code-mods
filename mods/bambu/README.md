@@ -49,6 +49,7 @@ A small Go helper (`bambu-helper`) runs as a child of the mod. It connects to th
 - Serial and access code live in the secure storage and reach the helper through its environment. They are not put in argv, logs or the plugin state.
 - TLS checks the certificate chain against the Bambu CA, then checks that the certificate CN equals the printer serial. The CA is embedded in the helper, taken from Bambu Studio's `resources/cert/printer.cer`. The hostname is not checked, since you connect by IP.
 - The downloaded helper is pinned by sha256. The mod downloads over HTTPS with `curl` into a temp file, checks the hash, then marks it executable and moves it into place. A file that fails the check is deleted and never run. The hash is checked again before every start.
+- Releases carry no signature. Integrity rests on the sha256 hashes pinned in this repository (`hooks/pinned.ts`), not on the release page.
 - `helper_path` is your own binary and is not hashed. You trust it by choosing it.
 - A refused access code stops the helper at once and shows `auth_failed`, as long as no session has worked in this process. After a session that worked, it shows `auth_failed` and retries about once a minute.
 
