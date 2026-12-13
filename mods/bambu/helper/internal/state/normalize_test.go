@@ -29,7 +29,7 @@ func TestNormalizeP1S(t *testing.T) {
 	if j.State != "RUNNING" || *j.Percent != 62 || *j.RemainingMin != 74 || *j.Layer != 87 || *j.TotalLayers != 140 || *j.File != "benchy_PLA" {
 		t.Fatalf("job %+v", j)
 	}
-	if *s.Temps.Nozzle.Current != 219.6 || *s.Temps.Nozzle.Target != 220 || *s.Temps.Chamber != 31 {
+	if *s.Temps.Nozzle.Current != 219.6 || *s.Temps.Nozzle.Target != 220 || s.Temps.Chamber != nil {
 		t.Fatalf("temps %+v", s.Temps)
 	}
 	if len(s.AMS) != 1 || *s.AMS[0].HumidityLevel != 2 || s.AMS[0].HumidityPct != nil || *s.AMS[0].Temp != 28.1 {
@@ -181,6 +181,20 @@ func TestNormalizeSerial4OnlyAlphanumeric(t *testing.T) {
 	for serial, want := range map[string]string{"01P00A12AB12": "AB12", "01P00A12A-12": "", "01P00A12Aé12": "", "AB1": "", "": ""} {
 		if got := Normalize(fixture(t), Meta{ID: "main", Serial: serial, Model: "P1S"}).Serial4; got != want {
 			t.Fatalf("serial %q: got %q want %q", serial, got, want)
+		}
+	}
+}
+
+func TestNormalizeChamberOnlyForX1(t *testing.T) {
+	for _, model := range []string{"X1", "X1C"} {
+		s := Normalize(fixture(t), Meta{ID: "main", Model: model})
+		if s.Temps.Chamber == nil || *s.Temps.Chamber != 31 {
+			t.Errorf("%s chamber %v", model, s.Temps.Chamber)
+		}
+	}
+	for _, model := range []string{"P1S", "P1P", "A1", "A1M"} {
+		if s := Normalize(fixture(t), Meta{ID: "main", Model: model}); s.Temps.Chamber != nil {
+			t.Errorf("%s chamber must be null, got %v", model, *s.Temps.Chamber)
 		}
 	}
 }

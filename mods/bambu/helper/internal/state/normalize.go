@@ -131,7 +131,7 @@ func Normalize(p map[string]any, m Meta) PrinterState {
 		Nozzle: Temp{Current: num(p["nozzle_temper"]), Target: num(p["nozzle_target_temper"])},
 		Bed:    Temp{Current: num(p["bed_temper"]), Target: num(p["bed_target_temper"])},
 	}
-	if m.Model != "A1" && m.Model != "A1M" {
+	if m.Model == "X1" || m.Model == "X1C" { // only models with a real chamber sensor
 		s.Temps.Chamber = num(p["chamber_temper"])
 	}
 
