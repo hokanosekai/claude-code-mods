@@ -66,7 +66,7 @@ func main() {
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: bambu-helper capture <out.json>")
 			code = 2
-		} else if err := capture(ctx, c, mask, os.Args[2]); err != nil {
+		} else if err := capture(ctx, c, os.Args[2]); err != nil {
 			stderrf(mask, "%s", err.Error())
 			code = 1
 		}
@@ -115,8 +115,18 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 	return 0
 }
 
+// maskReport masks the secrets of a raw report like the event stream does (string values and keys,
+// numbers untouched, escaped forms) and returns it pretty-printed with a trailing newline.
+func maskReport(raw []byte, c config) ([]byte, error) {
+	out, err := rpc.MaskJSON(raw, redact.New(c.serial, c.code), true, c.serial, c.code)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
 // capture waits for one full push_status report and writes it, masked, to out (mode 0600). Run it by hand only.
-func capture(ctx context.Context, c config, mask func(string) string, out string) error {
+func capture(ctx context.Context, c config, out string) error {
 	if c.host == "" || c.serial == "" || c.code == "" {
 		return errors.New("BAMBU_HOST, BAMBU_SERIAL and BAMBU_ACCESS_CODE are required")
 	}
@@ -130,12 +140,13 @@ func capture(ctx context.Context, c config, mask func(string) string, out string
 	}
 	got := make(chan []byte, 1)
 	opts := paho.NewClientOptions().AddBroker("ssl://" + c.host + ":8883").SetClientID("bambu-helper-capture").
-		SetUsername("bblp").SetPassword(c.code).SetTLSConfig(cfg).SetAutoReconnect(false)
+		SetUsername("bblp").SetPassword(c.code).SetTLSConfig(cfg).SetProtocolVersion(4).
+		SetAutoReconnect(false).SetConnectRetry(false).SetConnectTimeout(bridge.ConnectTimeout)
 	cl := paho.NewClient(opts)
-	if t := cl.Connect(); !t.WaitTimeout(15*time.Second) || t.Error() != nil {
-		return fmt.Errorf("connect: %v", t.Error())
-	}
 	defer cl.Disconnect(250)
+	if err := bridge.WaitToken(ctx, cl.Connect(), bridge.ConnectTimeout+time.Second); err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
 	st := cl.Subscribe("device/"+c.serial+"/report", 0, func(_ paho.Client, m paho.Message) {
 		var v map[string]any
 		if json.Unmarshal(m.Payload(), &v) != nil {
@@ -148,22 +159,23 @@ func capture(ctx context.Context, c config, mask func(string) string, out string
 			}
 		}
 	})
-	if !st.WaitTimeout(10*time.Second) || st.Error() != nil {
-		return fmt.Errorf("subscribe: %v", st.Error())
+	if err := bridge.WaitToken(ctx, st, bridge.ConnectTimeout); err != nil {
+		return fmt.Errorf("subscribe: %w", err)
 	}
-	cl.Publish("device/"+c.serial+"/request", 0, false, []byte(`{"pushing":{"sequence_id":"0","command":"pushall","version":1,"push_target":1}}`))
+	pub := cl.Publish("device/"+c.serial+"/request", 0, false, []byte(`{"pushing":{"sequence_id":"0","command":"pushall","version":1,"push_target":1}}`))
+	if err := bridge.WaitToken(ctx, pub, bridge.ConnectTimeout); err != nil {
+		return fmt.Errorf("pushall: %w", err)
+	}
+	t := time.NewTimer(30 * time.Second)
+	defer t.Stop()
 	select {
 	case b := <-got:
-		var pretty map[string]any
-		if err := json.Unmarshal(b, &pretty); err != nil {
-			return err
-		}
-		ind, err := json.MarshalIndent(pretty, "", "  ")
+		masked, err := maskReport(b, c)
 		if err != nil {
 			return err
 		}
-		return writePrivate(out, []byte(mask(string(ind))+"\n"))
-	case <-time.After(30 * time.Second):
+		return writePrivate(out, masked)
+	case <-t.C:
 		return errors.New("no full report within 30 s")
 	case <-ctx.Done():
 		return ctx.Err()
