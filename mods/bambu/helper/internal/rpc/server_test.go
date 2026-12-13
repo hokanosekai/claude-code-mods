@@ -80,7 +80,7 @@ func TestServerAnswersResultsAndErrors(t *testing.T) {
 	if e := m["2"]["error"].(map[string]any); e["code"] != "bad_params" || e["message"] != "no newline" {
 		t.Fatalf("refuse: %v", m["2"])
 	}
-	if e := m["3"]["error"].(map[string]any); e["code"] != "internal" || e["message"] != "disk on fire" {
+	if e := m["3"]["error"].(map[string]any); e["code"] != "internal" || e["message"] != "erreur interne" {
 		t.Fatalf("boom: %v", m["3"])
 	}
 	if e := m["4"]["error"].(map[string]any); e["code"] != "unknown_method" {
@@ -179,5 +179,57 @@ func TestEmitterJobEvent(t *testing.T) {
 	}
 	if strings.TrimSpace(b.String()) != `{"job":{"jobId":"j1","message":"***"},"t":"job"}` {
 		t.Fatal(b.String())
+	}
+}
+
+func TestServeCancelsHandlersAtEOF(t *testing.T) {
+	var out syncBuf
+	s := NewServer(New(&out, redact.New("SECRET99")))
+	s.Handle("wait", func(ctx context.Context, _ json.RawMessage) (any, error) { <-ctx.Done(); return nil, ctx.Err() })
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(context.Background(), strings.NewReader(`{"id":"1","method":"wait"}`+"\n")) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve hangs on a handler that waits for its context")
+	}
+}
+
+func TestInternalErrorsAreLoggedNotEchoed(t *testing.T) {
+	var logged []string
+	var out syncBuf
+	s := NewServer(New(&out, redact.New("SECRET99")))
+	s.Log = func(m string) { logged = append(logged, m) }
+	s.Handle("boom", func(context.Context, json.RawMessage) (any, error) {
+		return nil, errors.New("open /home/x/secret: disk on fire")
+	})
+	if err := s.Serve(context.Background(), strings.NewReader(`{"id":"3","method":"boom"}`+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	e := byID(out.lines())["3"]["error"].(map[string]any)
+	if e["code"] != "internal" || e["message"] != "erreur interne" || strings.Contains(e["message"].(string), "disk") {
+		t.Fatalf("reply: %v", e)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "disk on fire") {
+		t.Fatalf("log: %v", logged)
+	}
+}
+
+func TestBadIDsAreRefused(t *testing.T) {
+	ls := serve(t, strings.Join([]string{
+		`{"id":"` + strings.Repeat("a", 65) + `","method":"echo"}`,
+		`{"id":"a\u0001b","method":"echo"}`,
+		`{"id":"ok","method":"echo"}`,
+	}, "\n")+"\n", func(s *Server) {
+		s.Handle("echo", func(context.Context, json.RawMessage) (any, error) { return 1, nil })
+	})
+	bad := 0
+	for _, l := range ls {
+		if e, ok := l["error"].(map[string]any); ok && e["code"] == "bad_request" {
+			bad++
+		}
+	}
+	if bad != 2 || byID(ls)["ok"]["result"] != float64(1) {
+		t.Fatalf("got %v", ls)
 	}
 }

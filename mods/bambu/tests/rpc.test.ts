@@ -62,3 +62,17 @@ describe('rpc', () => {
     expect(await rpcCall($, 'm', {})).toMatchObject({ ok: false, error: { code: 'helper_gone' } })
   })
 })
+
+describe('rpc hostile answers', () => {
+  test('a res with neither result nor error is bad_response', async () => {
+    rpcAttach('t1')
+    const { $ } = fake(r => rpcOnResult({ id: r.id }))
+    expect(await rpcCall($, 'm', {})).toMatchObject({ ok: false, error: { code: 'bad_response' } })
+  })
+  test('error code and message are control-cleaned', async () => {
+    rpcAttach('t1')
+    const { $ } = fake(r => rpcOnResult({ id: r.id, error: { code: 'bu‮sy', message: 'a\nb​c' } }))
+    const o = await rpcCall($, 'm', {})
+    expect(o).toMatchObject({ ok: false, error: { code: 'bu sy', message: 'a b c' } })
+  })
+})

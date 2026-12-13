@@ -3,7 +3,8 @@
 import type { Child, EngineInterface } from 'claude-code'
 
 import { attach, detach, liveToken } from './link'
-import { isObj, str } from './shape'
+import { clean } from './sanitize'
+import { isObj } from './shape'
 
 export type RpcError = { code: string; message: string }
 export type RpcOutcome = { ok: true; result: unknown } | { ok: false; error: RpcError }
@@ -37,7 +38,8 @@ export function rpcOnResult(ev: { id: string; result?: unknown; error?: unknown 
   const w = waiters.get(ev.id)
   if (!w) return
   waiters.delete(ev.id)
-  if (isObj(ev.error)) w({ ok: false, error: { code: str(ev.error.code, 40) ?? 'internal', message: str(ev.error.message, 300) ?? '' } })
+  if (isObj(ev.error)) w({ ok: false, error: { code: clean(ev.error.code, 40) || 'internal', message: clean(ev.error.message, 300) } })
+  else if (ev.result === undefined) w({ ok: false, error: { code: 'bad_response', message: 'réponse du helper sans résultat' } })
   else w({ ok: true, result: ev.result })
 }
 

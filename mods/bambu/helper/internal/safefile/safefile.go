@@ -21,6 +21,9 @@ var (
 	ErrTooLarge = errors.New("file too large")
 )
 
+// afterLstat is a test hook that runs between the inspection and the open.
+var afterLstat func()
+
 // OpenRegular opens path for reading. The last path element must be a regular file, not a link,
 // no bigger than max; the opened file must be the one that was inspected (a swap in between is refused).
 // Links in parent directories are not rejected: the path is the user's own.
@@ -38,16 +41,22 @@ func OpenRegular(path string, max int64) (*os.File, int64, error) {
 	if li.Size() > max {
 		return nil, 0, fmt.Errorf("%w: %d bytes, limit %d", ErrTooLarge, li.Size(), max)
 	}
-	f, err := os.Open(path)
+	if afterLstat != nil {
+		afterLstat()
+	}
+	f, err := openNoFollow(path)
 	if err != nil {
 		return nil, 0, err
 	}
 	fi, err := f.Stat()
-	if err != nil || !os.SameFile(li, fi) || fi.Size() > max {
+	if err == nil && (!fi.Mode().IsRegular() || !os.SameFile(li, fi)) {
+		err = ErrNotFile
+	}
+	if err == nil && fi.Size() > max {
+		err = fmt.Errorf("%w: %d bytes, limit %d", ErrTooLarge, fi.Size(), max)
+	}
+	if err != nil {
 		f.Close()
-		if err == nil {
-			err = ErrNotFile
-		}
 		return nil, 0, err
 	}
 	return f, fi.Size(), nil

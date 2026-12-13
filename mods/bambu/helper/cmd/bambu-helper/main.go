@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -78,6 +79,12 @@ func main() {
 	os.Exit(code)
 }
 
+// serveStdin serves requests until r ends, then calls cancel: the helper stops with its parent, auth_failed mode included.
+func serveStdin(ctx context.Context, r io.Reader, srv *rpc.Server, cancel func()) {
+	defer cancel()
+	_ = srv.Serve(ctx, r)
+}
+
 func run(ctx context.Context, c config, mask func(string) string) int {
 	e := rpc.New(os.Stdout, mask, c.serial, c.code)
 	_ = e.Hello(version)
@@ -104,12 +111,10 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 	}
 	// Requests arrive on stdin. When the parent closes it (or dies), Serve returns and the helper stops: no orphan.
 	srv := rpc.NewServer(e)
+	srv.Log = func(msg string) { stderrf(mask, "%s", msg) }
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() {
-		defer cancel()
-		_ = srv.Serve(ctx, os.Stdin)
-	}()
+	go serveStdin(ctx, os.Stdin, srv, cancel)
 	err = bridge.Run(ctx, bridge.Options{
 		Broker: "ssl://" + c.host + ":8883", Serial: c.serial, AccessCode: c.code, ID: c.id, Model: c.model,
 		TLS:  cfg,

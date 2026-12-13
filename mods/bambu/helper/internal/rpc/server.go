@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"unicode"
 
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/untrusted"
 )
@@ -46,8 +47,10 @@ const (
 
 // Server reads requests {"id","method","params"} line by line and answers each with one "res" event.
 type Server struct {
-	e *Emitter
-	h map[string]Handler
+	// Log receives the detail of internal errors, which never reach the caller. Nil drops it.
+	Log func(msg string)
+	e   *Emitter
+	h   map[string]Handler
 }
 
 func NewServer(e *Emitter) *Server { return &Server{e: e, h: map[string]Handler{}} }
@@ -67,6 +70,9 @@ func (s *Server) Serve(ctx context.Context, r io.Reader) error {
 	sem := make(chan struct{}, MaxPending)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// Runs before wg.Wait: handlers blocked on ctx must be released when the input ends.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	for {
 		line, tooLong, err := readLine(br)
 		if len(line) > 0 || tooLong {
@@ -87,7 +93,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte, tooLong bool, sem ch
 		return
 	}
 	var req request
-	if json.Unmarshal(line, &req) != nil || req.ID == "" || req.Method == "" {
+	if json.Unmarshal(line, &req) != nil || req.ID == "" || req.Method == "" || len(req.ID) > 64 || hasControl(req.ID) {
 		_ = s.e.Fail("", Errf("bad_request", "a request is {id, method, params}"))
 		return
 	}
@@ -116,7 +122,10 @@ func (s *Server) dispatch(ctx context.Context, line []byte, tooLong bool, sem ch
 			if re, ok := err.(*Error); ok {
 				_ = s.e.Fail(req.ID, re)
 			} else {
-				_ = s.e.Fail(req.ID, Errf("internal", "%v", err))
+				if s.Log != nil {
+					s.Log("request " + req.Method + " failed: " + err.Error())
+				}
+				_ = s.e.Fail(req.ID, Errf("internal", "erreur interne"))
 			}
 			return
 		}
@@ -144,4 +153,13 @@ func readLine(br *bufio.Reader) (line []byte, tooLong bool, err error) {
 			return line, tooLong, nil
 		}
 	}
+}
+
+func hasControl(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
 }

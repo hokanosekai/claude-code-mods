@@ -84,3 +84,14 @@ func TestReasonNamesNoPath(t *testing.T) {
 		}
 	}
 }
+
+func TestGrowthAfterLstatIsTooLarge(t *testing.T) {
+	d := t.TempDir()
+	p := filepath.Join(d, "a.stl")
+	write(t, p, "abc")
+	afterLstat = func() { write(t, p, "abcdefghij") }
+	defer func() { afterLstat = nil }()
+	if _, _, err := OpenRegular(p, 5); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("got %v", err)
+	}
+}
