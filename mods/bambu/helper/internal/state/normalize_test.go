@@ -140,3 +140,47 @@ func TestNormalizeBoundsStrings(t *testing.T) {
 		t.Fatalf("file length %d", n)
 	}
 }
+
+func hmsCodes(s PrinterState) []string {
+	var out []string
+	for _, e := range s.Errors {
+		out = append(out, e.Code)
+	}
+	return out
+}
+
+func TestNormalizeSkipsInvalidHMSEntries(t *testing.T) {
+	p := fixture(t)
+	p["hms"] = []any{
+		map[string]any{"attr": float64(-1), "code": float64(1)},
+		map[string]any{"attr": float64(1e12), "code": float64(1)},
+		"not an object",
+		map[string]any{"attr": float64(1)},
+		map[string]any{"code": float64(1)},
+		map[string]any{"attr": 1.5, "code": float64(1)},
+		map[string]any{"attr": float64(50331904), "code": float64(65543)},
+	}
+	got := hmsCodes(Normalize(p, Meta{ID: "main", Model: "P1S"}))
+	if len(got) != 1 || got[0] != "0300_0100_0001_0007" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestNormalizeIgnoresInvalidPrintError(t *testing.T) {
+	for _, v := range []any{float64(-1), float64(1e12), 1.5, "x", nil, float64(0)} {
+		p := fixture(t)
+		p["hms"] = []any{}
+		p["print_error"] = v
+		if got := hmsCodes(Normalize(p, Meta{ID: "main", Model: "P1S"})); len(got) != 0 {
+			t.Fatalf("print_error %v gave %v", v, got)
+		}
+	}
+}
+
+func TestNormalizeSerial4OnlyAlphanumeric(t *testing.T) {
+	for serial, want := range map[string]string{"01P00A12AB12": "AB12", "01P00A12A-12": "", "01P00A12Aé12": "", "AB1": "", "": ""} {
+		if got := Normalize(fixture(t), Meta{ID: "main", Serial: serial, Model: "P1S"}).Serial4; got != want {
+			t.Fatalf("serial %q: got %q want %q", serial, got, want)
+		}
+	}
+}

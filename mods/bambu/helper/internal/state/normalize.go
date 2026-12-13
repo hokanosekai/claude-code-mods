@@ -113,7 +113,7 @@ func Normalize(p map[string]any, m Meta) PrinterState {
 	if s.Commands == "" {
 		s.Commands = "unknown"
 	}
-	if len(m.Serial) >= 4 {
+	if len(m.Serial) >= 4 && isAlnum(m.Serial[len(m.Serial)-4:]) {
 		s.Serial4 = m.Serial[len(m.Serial)-4:]
 	}
 	if m.LastMessage != nil {
@@ -192,12 +192,15 @@ func Normalize(p map[string]any, m Meta) PrinterState {
 	if hms, ok := p["hms"].([]any); ok {
 		for _, h := range hms {
 			hm := asMap(h)
-			attr, code := uint32(intOf(hm["attr"], 0)), uint32(intOf(hm["code"], 0))
+			attr, ok1 := u32(hm["attr"])
+			code, ok2 := u32(hm["code"])
+			if hm == nil || !ok1 || !ok2 {
+				continue
+			}
 			s.Errors = append(s.Errors, Error{Code: fmt.Sprintf("%04X_%04X_%04X_%04X", attr>>16, attr&0xFFFF, code>>16, code&0xFFFF)})
 		}
 	}
-	if pe := intOf(p["print_error"], 0); pe != 0 {
-		u := uint32(pe)
+	if u, ok := u32(p["print_error"]); ok && u != 0 {
 		s.Errors = append(s.Errors, Error{Code: fmt.Sprintf("%04X_%04X", u>>16, u&0xFFFF)})
 	}
 	return s
@@ -206,3 +209,22 @@ func Normalize(p map[string]any, m Meta) PrinterState {
 // GlobalIndex is the slot index ams_mapping and tray_now use: unit * 4 + tray.
 // AMS lite and AMS HT ids are to be checked on real samples (spec §4) before trusting this for them.
 func GlobalIndex(unit, local int) int { return unit*4 + local }
+
+// u32 reads a finite integer in 0..MaxUint32 (HMS attr and code, print_error).
+func u32(v any) (uint32, bool) {
+	f := num(v)
+	if f == nil || *f < 0 || *f != math.Trunc(*f) || *f > math.MaxUint32 {
+		return 0, false
+	}
+	return uint32(*f), true
+}
+
+func isAlnum(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+			return false
+		}
+	}
+	return true
+}
