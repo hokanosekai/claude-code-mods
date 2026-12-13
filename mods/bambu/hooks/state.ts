@@ -39,6 +39,7 @@ export async function markStale($: EngineInterface): Promise<void> {
     for (const [k, p] of Object.entries(all)) out[k] = p.connection === 'online' ? { ...p, connection: 'stale' } : p
     return out
   })
+  await refreshStatus($)
 }
 
 export async function setHelper($: EngineInterface, patch: Partial<HelperStatus>): Promise<void> {

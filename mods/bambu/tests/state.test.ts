@@ -42,3 +42,11 @@ test('setHelper patches the helper status', async () => {
   expect(h.version).toBe('0.1.0')
   expect(h.crashes).toEqual([])
 })
+
+test('markStale refreshes the status line', async () => {
+  const { $, seen } = bare()
+  await putPrinter($, printing({ job: { ...printing().job, state: 'IDLE' } }))
+  expect(seen.status).toBe('🖨 idle')
+  await markStale($)
+  expect(seen.status).toBe('🖨 sans nouvelles')
+})
