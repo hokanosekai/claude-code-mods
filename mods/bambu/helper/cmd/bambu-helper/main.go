@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -79,13 +78,6 @@ func main() {
 	os.Exit(code)
 }
 
-// cancelOnEOF waits until r ends (the parent closed its pipe, or died) and then calls cancel: no helper
-// outlives its session. Anything the parent writes meanwhile is read and dropped.
-func cancelOnEOF(r io.Reader, cancel func()) {
-	_, _ = io.Copy(io.Discard, r)
-	cancel()
-}
-
 func run(ctx context.Context, c config, mask func(string) string) int {
 	e := rpc.New(os.Stdout, mask, c.serial, c.code)
 	_ = e.Hello(version)
@@ -110,9 +102,14 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 		stderrf(mask, "%s", err.Error())
 		return 2
 	}
+	// Requests arrive on stdin. When the parent closes it (or dies), Serve returns and the helper stops: no orphan.
+	srv := rpc.NewServer(e)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go cancelOnEOF(os.Stdin, cancel)
+	go func() {
+		defer cancel()
+		_ = srv.Serve(ctx, os.Stdin)
+	}()
 	err = bridge.Run(ctx, bridge.Options{
 		Broker: "ssl://" + c.host + ":8883", Serial: c.serial, AccessCode: c.code, ID: c.id, Model: c.model,
 		TLS:  cfg,

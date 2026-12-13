@@ -1,4 +1,4 @@
-// Package rpc writes the helper's events to stdout as JSON lines (protocol 1).
+// Package rpc writes the helper's events to stdout as JSON lines (protocol 2).
 package rpc
 
 import (
@@ -10,7 +10,7 @@ import (
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/redact"
 )
 
-const Protocol = 1
+const Protocol = 2
 
 type Emitter struct {
 	mu      sync.Mutex

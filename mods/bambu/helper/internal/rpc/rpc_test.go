@@ -23,7 +23,7 @@ func TestEmitsRedactedJSONLines(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
 	want := []string{
-		`{"protocol":1,"t":"hello","version":"0.1.0"}`,
+		`{"protocol":2,"t":"hello","version":"0.1.0"}`,
 		`{"level":"warn","msg":"bad ***","t":"log"}`,
 		`{"id":"main","state":{"id":"main"},"t":"state"}`,
 	}
