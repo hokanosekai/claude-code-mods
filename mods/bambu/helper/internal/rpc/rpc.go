@@ -30,19 +30,19 @@ func New(w io.Writer, redactFn func(string) string, secrets ...string) *Emitter 
 }
 
 // scrub masks every string value and key of a decoded JSON value.
-func (e *Emitter) scrub(v any) any {
+func scrub(v any, redactFn func(string) string) any {
 	switch x := v.(type) {
 	case string:
-		return e.redact(x)
+		return redactFn(x)
 	case []any:
 		for i := range x {
-			x[i] = e.scrub(x[i])
+			x[i] = scrub(x[i], redactFn)
 		}
 		return x
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, val := range x {
-			out[e.redact(k)] = e.scrub(val)
+			out[redactFn(k)] = scrub(val, redactFn)
 		}
 		return out
 	default:
@@ -50,22 +50,49 @@ func (e *Emitter) scrub(v any) any {
 	}
 }
 
+// maskJSON decodes raw (numbers kept byte for byte), masks string values and keys, re-marshals
+// (keys sorted, optionally indented), then masks the escaped form of the secrets on the text.
+func maskJSON(raw []byte, redactFn, escaped func(string) string, indent bool) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tree any
+	if err := dec.Decode(&tree); err != nil {
+		return nil, err
+	}
+	tree = scrub(tree, redactFn)
+	var b []byte
+	var err error
+	if indent {
+		b, err = json.MarshalIndent(tree, "", "  ")
+	} else {
+		b, err = json.Marshal(tree)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []byte(escaped(string(b))), nil
+}
+
+// MaskJSON masks the secrets in a JSON document the way Emit does: string values and keys go
+// through redactFn (nil means identity), numbers are never touched, and the JSON-escaped form of
+// each secret is masked on the marshaled text. Used for files written outside the event stream.
+func MaskJSON(raw []byte, redactFn func(string) string, indent bool, secrets ...string) ([]byte, error) {
+	if redactFn == nil {
+		redactFn = func(s string) string { return s }
+	}
+	return maskJSON(raw, redactFn, redact.Escaped(secrets...), indent)
+}
+
 func (e *Emitter) Emit(v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber() // numbers stay byte for byte
-	var tree any
-	if err := dec.Decode(&tree); err != nil {
-		return err
-	}
-	b, err := json.Marshal(e.scrub(tree))
+	b, err := maskJSON(raw, e.redact, e.escaped, false)
 	if err != nil {
 		return err
 	}
-	line := e.escaped(string(b)) + "\n"
+	line := string(b) + "\n"
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	_, err = io.WriteString(e.w, line)

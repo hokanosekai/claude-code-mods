@@ -78,3 +78,24 @@ func TestNilRedactIsIdentity(t *testing.T) {
 		t.Fatalf("got %s", b.String())
 	}
 }
+
+func TestMaskJSONKeepsNumbersAndMasksStringsAndKeys(t *testing.T) {
+	secret := "12345678"
+	raw := []byte(`{"id":12345678,"big":1234567812345678,"note":"code 12345678","k12345678":["x12345678"]}`)
+	out, err := MaskJSON(raw, redact.New(secret), true, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{`"id": 12345678`, `"big": 1234567812345678`, `"note": "code ***"`, `"k***"`, `"x***"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in %s", want, s)
+		}
+	}
+	if strings.Contains(s, "code 12345678") || strings.Contains(s, "k12345678") {
+		t.Fatalf("secret leaked: %s", s)
+	}
+	if _, err := MaskJSON([]byte(`{`), nil, true); err == nil {
+		t.Fatal("invalid JSON must fail")
+	}
+}
