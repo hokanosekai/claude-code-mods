@@ -40,7 +40,7 @@ func TestNormalizeRealSamples(t *testing.T) {
 }
 
 func TestNormalizeP1SCapture(t *testing.T) {
-	s := Normalize(loadSamplePrint(t, "../../../docs/samples/P1S-capture.json"), Meta{ID: "main", Model: "P1S", Connection: "online"})
+	s := Normalize(loadSamplePrint(t, "../../../docs/samples/P1S-01.10.00.00.json"), Meta{ID: "main", Model: "P1S", Connection: "online"})
 	if s.Job.State != "RUNNING" {
 		t.Errorf("state %q", s.Job.State)
 	}

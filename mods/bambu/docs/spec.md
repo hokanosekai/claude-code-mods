@@ -470,13 +470,13 @@ M5 peut avancer en parallèle de M3/M4 une fois les noms de clés confirmés.
 
 | Point | Jalon |
 |---|---|
-| Mode développeur requis ou non pour les commandes sur P1S (encore ouvert, ne compte que pour les commandes, Plan C) | M1 |
+| Mode développeur pour les commandes sur P1S (encore ouvert, Plan C). La capture a été faite avec le mode développeur ACTIF : la lecture est vérifiée avec, pas vérifiée sans | M1 |
 | CN et SAN du certificat, chaîne CA. Vérifié sur une vraie P1S (2026-12-13) : le CN du certificat imprimante égale le serial, pas de SAN, la chaîne se vérifie contre la CA BBL (racine 2022) de `resources/cert/printer.cer` de Bambu Studio | M1 |
 | Format de `pushall`, rythme toléré, réponses partielles sur P1 (encore ouvert : le rythme) | M1 |
 | Humidité, `tray_now`, ids AMS. Vérifié sur une vraie P1S (2026-12-13) : l'humidité envoie l'indice (`humidity`) et le pourcentage (`humidity_raw`) ; `tray_now` est l'index global (unité*4+local) pour un AMS standard ; une bobine externe vide a `tray_type` "". Encore ouvert : ids AMS lite et AMS HT | M1 |
 | Température de chambre. Vérifié sur une vraie P1S (2026-12-13) : `chamber_temper` vaut 5 en impression (pas de capteur), donc la chambre n'est affichée que pour X1/X1C, `null` ailleurs | M1 |
 | Lecture MQTT locale en mode cloud. Vérifié sur une vraie P1S (2026-12-13) : la lecture marche alors que l'imprimante est en mode cloud (`print_type` "cloud"), le mode LAN seul n'est pas requis pour lire | M1 |
-| Version du firmware (encore ouvert : `upgrade_state.module` est vide dans le rapport réel) | M1 |
+| Version du firmware. La P1S vérifiée tourne en 01.10.00.00 (lu sur l'écran de l'imprimante, absent du rapport MQTT : `upgrade_state.module` est vide) | M1 |
 | Mode des fichiers créés par `curl` dans le dossier de données, chmod OK sur macOS (encore ouvert) | M2 |
 | `--load-settings` avec presets aplatis, noms exacts des clés de la liste blanche | M3 |
 | Display requis par le CLI (xvfb), accès Flatpak au dossier de données, 3MF exporté imprimable | M5 |

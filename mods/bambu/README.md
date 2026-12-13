@@ -80,7 +80,7 @@ Two things for debugging and development, both run on the helper directly:
 
 - Read-only. Actions (pause, stop, light, speed) are not in v0.1.
 - One printer.
-- Checked on one real P1S only (read side). Other models, AMS lite and AMS HT ids, and the developer mode need for commands are unconfirmed.
+- Checked on one real P1S (firmware 01.10.00.00, developer mode on), read side only. Other models and firmwares, reading with developer mode off, AMS lite and AMS HT ids, and the developer mode need for commands are unconfirmed.
 - The chamber temperature is shown for X1 and X1C only: the P1S reports a bogus value.
 - No helper release is pinned yet, so the automatic download does not work. Until the first release is pinned, build the helper with `make dist` and set `helper_path`.
 - Once a release is pinned, binaries cover linux and darwin (amd64, arm64) and windows (amd64). Anything else needs `helper_path`.
