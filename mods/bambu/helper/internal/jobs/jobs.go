@@ -91,9 +91,11 @@ type Status struct {
 }
 
 // Slice is a registry entry: what bambu_print will later be allowed to send.
+// External: a 3MF the user named, copied here but never sliced by this helper (its G-code is not verified).
 type Slice struct {
 	ID, JobID, Path, SHA256 string
 	Summary                 Summary
+	External                bool
 }
 
 type Manager struct {
