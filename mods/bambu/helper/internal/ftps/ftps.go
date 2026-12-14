@@ -1,6 +1,9 @@
 // Package ftps is a minimal implicit-FTPS client for the printer's storage: port 990, user bblp, the access code as
 // password, TLS from the first byte, and the control channel's TLS session reused on every data channel (the printer
 // refuses a data connection that does not resume it). It only stores files: no listing, no reading, no deleting.
+//
+// A failed or partial upload leaves its bambu-<hex>.3mf on the printer's storage: the client never deletes, by design
+// (it holds no delete command at all). The user removes such a file from the printer's screen.
 package ftps
 
 import (
@@ -35,6 +38,7 @@ type Client struct {
 	conn net.Conn
 	tp   *textproto.Conn
 	cfg  *tls.Config
+	stop func() bool // detaches the context watcher of the control connection
 }
 
 // ErrFTPS prefixes every error of this package. No error text carries the password.
@@ -64,6 +68,8 @@ func Dial(ctx context.Context, o Options) (*Client, error) {
 		return nil, fmt.Errorf("%w: tls: %w", ErrFTPS, err)
 	}
 	c := &Client{o: o, conn: tc, tp: textproto.NewConn(tc), cfg: cfg}
+	// A cancelled context closes the connection at once, even in the middle of a blocking read or write.
+	c.stop = context.AfterFunc(ctx, func() { _ = tc.Close() })
 	if _, _, err := c.tp.ReadResponse(220); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("%w: greeting: %v", ErrFTPS, err)
@@ -113,8 +119,8 @@ func dataPort(msg string) (int, error) {
 	}
 	hi, _ := strconv.Atoi(m[5])
 	lo, _ := strconv.Atoi(m[6])
-	if hi > 255 || lo > 255 {
-		return 0, errors.New("ftps: bad PASV port")
+	if hi > 255 || lo > 255 || hi*256+lo < 1024 {
+		return 0, errors.New("ftps: bad PASV port") // a privileged port is never a data port
 	}
 	return hi*256 + lo, nil
 }
@@ -143,6 +149,8 @@ func (c *Client) Store(ctx context.Context, name string, r io.Reader, size int64
 	}
 	dc := tls.Client(raw, c.cfg) // same config, same session cache, same server name: the session is resumed
 	defer dc.Close()
+	stopData := context.AfterFunc(ctx, func() { _ = dc.Close() })
+	defer stopData()
 	// STOR first: some servers only start the data handshake once the command is in.
 	_ = c.conn.SetDeadline(time.Now().Add(c.o.timeout()))
 	if err := c.tp.PrintfLine("STOR %s", name); err != nil {
@@ -192,6 +200,11 @@ func (c *Client) Store(ctx context.Context, name string, r io.Reader, size int64
 	if _, _, err := c.tp.ReadResponse(226); err != nil {
 		return fmt.Errorf("%w: transfer not confirmed: %v", ErrFTPS, err)
 	}
+	// The printer's own idea of the stored size must match what was sent. A printer that does not answer SIZE
+	// (n < 0) is not a failure: the transfer was confirmed.
+	if n, err := c.Size(name); err == nil && n >= 0 && n != sent {
+		return fmt.Errorf("ftps: the printer stored %d bytes, %d were sent", n, sent)
+	}
 	return nil
 }
 
@@ -212,6 +225,9 @@ func (c *Client) Size(name string) (int64, error) {
 }
 
 func (c *Client) Close() error {
+	if c.stop != nil {
+		c.stop()
+	}
 	_ = c.conn.SetDeadline(time.Now().Add(2 * time.Second))
 	_ = c.tp.PrintfLine("QUIT")
 	return c.tp.Close()

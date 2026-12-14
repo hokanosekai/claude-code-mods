@@ -28,6 +28,8 @@ type server struct {
 	logins     []string
 	advertise  string // host written in the 227 answer ("" = the real one)
 	noTickets  bool
+	stall      time.Duration // wait this long before the 226
+	sizeSkew   int64         // added to the size SIZE reports
 	maxVersion uint16
 }
 
@@ -127,13 +129,14 @@ func (s *server) control(c net.Conn, cfg *tls.Config) {
 			s.mu.Lock()
 			s.stored[arg] = b
 			s.mu.Unlock()
+			time.Sleep(s.stall)
 			say("226 done")
 		case "SIZE":
 			s.mu.Lock()
 			b, ok := s.stored[arg]
 			s.mu.Unlock()
 			if ok {
-				say("213 %d", len(b))
+				say("213 %d", int64(len(b))+s.sizeSkew)
 			} else {
 				say("550 none")
 			}
@@ -268,9 +271,46 @@ func TestDataPort(t *testing.T) {
 	if p, err := dataPort("Entering Passive Mode (1,2,3,4,19,136)"); err != nil || p != 5000 {
 		t.Fatal(p, err)
 	}
-	for _, bad := range []string{"", "no numbers", "(1,2,3,4,300,1)"} {
+	for _, bad := range []string{"", "no numbers", "(1,2,3,4,300,1)", "(1,2,3,4,3,232)"} {
 		if _, err := dataPort(bad); err == nil {
 			t.Errorf("%q must fail", bad)
 		}
+	}
+}
+
+func TestStoreFailsWhenThePrinterStoredAnotherSize(t *testing.T) {
+	ca := newCA(t)
+	s := start(t, ca, serial, func(s *server) { s.sizeSkew = -1 })
+	c, err := Dial(context.Background(), opts(t, ca, s.addr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	err = c.Store(context.Background(), "bambu-1.3mf", bytes.NewReader([]byte("abcdef")), 6, nil)
+	if err == nil || !strings.Contains(err.Error(), "stored") {
+		t.Fatalf("a size mismatch must fail: %v", err)
+	}
+}
+
+func TestCancelledContextEndsAnUploadAtOnce(t *testing.T) {
+	ca := newCA(t)
+	s := start(t, ca, serial, func(s *server) { s.stall = 2 * time.Second }) // the 226 comes late
+	ctx, cancel := context.WithCancel(context.Background())
+	c, err := Dial(ctx, opts(t, ca, s.addr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	done := make(chan error, 1)
+	go func() { done <- c.Store(ctx, "bambu-1.3mf", bytes.NewReader([]byte("abcdef")), 6, nil) }()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a cancelled upload must fail")
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("the upload did not stop on cancel")
 	}
 }

@@ -10,10 +10,41 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/commands"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/state"
 )
 
 // ErrOffline: there is no live MQTT session to publish on.
 var ErrOffline = errors.New("no live session with the printer")
+
+// ErrBusy: the printer is printing, paused or preparing, so a new job must not start.
+var ErrBusy = errors.New("the printer is not idle")
+
+// ErrPrinterError: the printer reports an error (HMS or print error) that blocks a new job.
+var ErrPrinterError = errors.New("the printer reports an error")
+
+// ReadyToPrint says whether a new print may start now, from the state the session holds: online, idle (IDLE, FINISH
+// or FAILED) and without a reported error. It mirrors the mod's preflight for a print (spec 6).
+func (g *Gateway) ReadyToPrint() error {
+	if g == nil {
+		return ErrOffline
+	}
+	g.mu.Lock()
+	c, snap := g.client, g.snap
+	g.mu.Unlock()
+	if c == nil || snap == nil || !c.IsConnectionOpen() {
+		return ErrOffline
+	}
+	st := snap()
+	switch {
+	case st.Connection != "online":
+		return ErrOffline
+	case st.Job.State != "IDLE" && st.Job.State != "FINISH" && st.Job.State != "FAILED":
+		return ErrBusy
+	case len(st.Errors) > 0:
+		return ErrPrinterError
+	}
+	return nil
+}
 
 // AckTimeout is how long Send waits for the printer's answer to a command.
 const AckTimeout = 5 * time.Second
@@ -26,9 +57,11 @@ type Outcome struct {
 	Reason          string // the printer's reason, untrusted: the caller cleans it
 }
 
-// Gateway is the only way the helper publishes a command. It takes a commands.Command, which only the builders of
+// Gateway is the only path for commands inside internal/. It takes a commands.Command, which only the builders of
 // package commands can make, and it is only ever called by the confirmed action path (package actions). The bridge
-// itself never calls Send: its one publish of its own is pushall.
+// itself never calls Send: its one publish of its own is pushall. Outside internal/ the binary has two more
+// publishers: the pushall of `capture` (main.go) and the hand-run `probe` tool (probe.go: pushall, and `probe send`
+// behind a typed SEND on the controlling terminal). Neither is reachable from the mod.
 type Gateway struct {
 	// Timeout is the wait for an answer; zero means AckTimeout.
 	Timeout time.Duration
@@ -36,6 +69,7 @@ type Gateway struct {
 	mu      sync.Mutex
 	client  paho.Client
 	topic   string
+	snap    func() state.PrinterState // the live session's state, nil when detached
 	seq     int
 	waiters map[string]chan commands.Ack
 }
@@ -50,12 +84,12 @@ func (g *Gateway) NextSeq() string {
 	return strconv.Itoa(g.seq)
 }
 
-func (g *Gateway) attach(c paho.Client, topic string) {
+func (g *Gateway) attach(c paho.Client, topic string, snap func() state.PrinterState) {
 	if g == nil {
 		return
 	}
 	g.mu.Lock()
-	g.client, g.topic = c, topic
+	g.client, g.topic, g.snap = c, topic, snap
 	g.mu.Unlock()
 }
 
@@ -64,7 +98,7 @@ func (g *Gateway) detach() {
 		return
 	}
 	g.mu.Lock()
-	g.client, g.topic = nil, ""
+	g.client, g.topic, g.snap = nil, "", nil
 	g.mu.Unlock()
 }
 

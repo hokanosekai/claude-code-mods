@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -28,10 +30,33 @@ func TestProbeBuildUsesTheHelpersOwnBuilders(t *testing.T) {
 	}
 }
 
-// Under test stdin is not a terminal: probe send must refuse before it even connects.
+// Without a usable /dev/tty (a missing one, or a file that is not a terminal) send and put refuse before they
+// connect, whatever stdin is.
 func TestProbeSendNeedsATerminal(t *testing.T) {
-	err := probeSend(context.Background(), config{host: "127.0.0.1", serial: "01P00A123456", code: "12345678"}, t.TempDir()+"/o.jsonl", []string{"stop"})
-	if err == nil || !strings.Contains(err.Error(), "terminal") {
-		t.Fatalf("%v", err)
+	dir := t.TempDir()
+	regular := filepath.Join(dir, "fake-tty")
+	if err := os.WriteFile(regular, []byte("SEND\n"), 0o600); err != nil { // would answer SEND if it were trusted
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "absent"), regular} {
+		old := ttyPath
+		ttyPath = path
+		err := probeSend(context.Background(), config{host: "127.0.0.1", serial: "01P00A123456", code: "12345678"}, filepath.Join(dir, "o.jsonl"), []string{"stop"})
+		if err == nil || !strings.Contains(err.Error(), "terminal") {
+			t.Fatalf("%s: %v", path, err)
+		}
+		err = probePut(context.Background(), config{host: "127.0.0.1", serial: "01P00A123456", code: "12345678"}, regular, "a.3mf")
+		if err == nil || !strings.Contains(err.Error(), "terminal") {
+			t.Fatalf("put %s: %v", path, err)
+		}
+		ttyPath = old
+	}
+}
+
+func TestProbeBuildRefusesWordsThatAreNotNumbers(t *testing.T) {
+	for _, bad := range []string{"temp bed sixty", "slot x GFA00 PLA 0A2989 190 240", "print a.3mf one 0", "print a.3mf 1 zero"} {
+		if _, err := probeBuild(strings.Fields(bad)); err == nil || !strings.Contains(err.Error(), "not a number") {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }

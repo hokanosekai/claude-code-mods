@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,16 @@ type sender struct {
 	out  bridge.Outcome
 	err  error
 	n    int
+	// ready is what ReadyToPrint says; readyFn, when set, takes precedence (a state that changes over time).
+	ready   error
+	readyFn func() error
+}
+
+func (s *sender) ReadyToPrint() error {
+	if s.readyFn != nil {
+		return s.readyFn()
+	}
+	return s.ready
 }
 
 func (s *sender) NextSeq() string { s.n++; return string(rune('0'+s.n%10)) + "001" }
@@ -379,5 +390,92 @@ func TestUploadFailureNeverPublishes(t *testing.T) {
 	}
 	if strings.Contains(last.Error.Message, "tls") {
 		t.Fatal("the transport's text stays in the log, not in the event")
+	}
+}
+
+func TestPrintChecksThePrinterBeforeTheUploadAndBeforeProjectFile(t *testing.T) {
+	reg, _ := registered(t)
+	prepared := `{"sliceId":"s_0123456789ab","plate":1,"amsMapping":[0,1]}`
+	last := func(r *rig) PrintEvent { return r.events[len(r.events)-1] }
+
+	// Checkpoint 1: not ready at the start, nothing is uploaded or sent.
+	for _, c := range []struct {
+		err  error
+		code string
+	}{{bridge.ErrBusy, "printer_busy"}, {bridge.ErrOffline, "offline"}, {bridge.ErrPrinterError, "printer_error"}} {
+		r := newRig(t, reg, nil)
+		r.s.ready = c.err
+		p := prep(t, r, "print", prepared)
+		if _, err := r.m.Commit(context.Background(), p.Token); err != nil {
+			t.Fatal(err)
+		}
+		r.m.Wait(5 * time.Second)
+		if e := last(r); e.Phase != "failed" || e.Error.Code != c.code || r.s.count() != 0 || len(r.up) != 0 {
+			t.Fatalf("%v: %+v sent=%d uploads=%d", c.err, e, r.s.count(), len(r.up))
+		}
+	}
+
+	// Checkpoint 2: the printer is ready at the start and busy once the upload is over: the file went, project_file does not.
+	r := newRig(t, reg, nil)
+	var uploaded atomic.Bool
+	r.s.readyFn = func() error {
+		if uploaded.Load() {
+			return bridge.ErrBusy
+		}
+		return nil
+	}
+	r.m.cfg.Upload = func(_ context.Context, name string, rd io.Reader, _ int64, progress func(int64)) error {
+		n, err := io.Copy(io.Discard, rd)
+		progress(n)
+		r.mu.Lock()
+		r.up = append(r.up, name)
+		r.mu.Unlock()
+		uploaded.Store(true) // the state flips while the file is on its way
+		return err
+	}
+	p := prep(t, r, "print", prepared)
+	if _, err := r.m.Commit(context.Background(), p.Token); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Wait(5 * time.Second)
+	if e := last(r); e.Phase != "failed" || e.Error.Code != "printer_busy" || r.s.count() != 0 || len(r.up) != 1 {
+		t.Fatalf("%+v sent=%d uploads=%d", e, r.s.count(), len(r.up))
+	}
+}
+
+func TestPrepareRefusesAPrintWhileOneIsBeingSent(t *testing.T) {
+	reg, _ := registered(t)
+	release := make(chan struct{})
+	r := newRig(t, reg, func(_ context.Context, _ string, rd io.Reader, _ int64, progress func(int64)) error {
+		<-release
+		n, err := io.Copy(io.Discard, rd)
+		progress(n)
+		return err
+	})
+	prepared := `{"sliceId":"s_0123456789ab","plate":1,"amsMapping":[0,1]}`
+	p := prep(t, r, "print", prepared)
+	if _, err := r.m.Commit(context.Background(), p.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Prepare("print", json.RawMessage(prepared)); code(err) != "print_busy" {
+		t.Fatalf("a second print must be refused at prepare: %v", err)
+	}
+	if _, err := r.m.Prepare("pause", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("other actions are not blocked: %v", err)
+	}
+	close(release)
+	r.m.Wait(5 * time.Second)
+}
+
+func TestPrepareRefusesAFileOverTheStagedLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.3mf")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, jobs.MaxStaged+1); err != nil { // sparse: no disk is used
+		t.Fatal(err)
+	}
+	if _, err := hashStaged(path); err == nil {
+		t.Fatal("a file over MaxStaged must be refused at prepare, like runPrint does")
 	}
 }

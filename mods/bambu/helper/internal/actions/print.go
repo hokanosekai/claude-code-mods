@@ -63,7 +63,7 @@ func (m *Manager) preparePrint(params json.RawMessage) (*pending, map[string]any
 	if _, err := commands.StartPrint("1", commands.PrintParams{Plate: in.Plate, FileName: "a.3mf", SubtaskName: subtaskName(in.Name), UseAMS: in.UseAMS, AMSMapping: in.AMSMapping}); err != nil {
 		return nil, nil, bad("%v", err)
 	}
-	now, err := safefile.SHA256File(s.Path)
+	now, err := hashStaged(s.Path)
 	if err != nil {
 		return nil, nil, rpc.Errf("source_refused", "%s", safefile.Reason(err, s.Path))
 	}
@@ -75,6 +75,21 @@ func (m *Manager) preparePrint(params json.RawMessage) (*pending, map[string]any
 		"sliceId": s.ID, "sha256": s.SHA256, "plate": in.Plate, "external": s.External, "useAms": in.UseAMS, "amsMapping": in.AMSMapping,
 		"subtask": job.name,
 	}, nil
+}
+
+// hashStaged hashes a registered file with the same size limit runPrint applies: a file too big to be sent is refused
+// at prepare, before the user is asked.
+func hashStaged(path string) (string, error) {
+	f, _, err := safefile.OpenRegular(path, jobs.MaxStaged)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // startPrint runs the upload and the project_file in the background and returns the print id at once.
@@ -98,7 +113,8 @@ func (m *Manager) startPrint(j *printJob) (string, error) {
 		defer func() {
 			if r := recover(); r != nil {
 				m.cfg.Log("print job panicked")
-				m.cfg.Emit(PrintEvent{PrintID: id, Phase: "failed", Error: &Err{"internal", "internal error"}})
+				// It may have panicked after project_file went out: the state is unknown, not "nothing started".
+				m.cfg.Emit(PrintEvent{PrintID: id, Phase: "failed", Error: &Err{"state_unknown", "internal error: project_file may have been sent, check the printer"}})
 			}
 		}()
 		m.runPrint(id, j)
@@ -110,9 +126,28 @@ func (m *Manager) fail(id, code, msg string) {
 	m.cfg.Emit(PrintEvent{PrintID: id, Phase: "failed", Error: &Err{code, msg}})
 }
 
+// notReady turns the gateway's verdict on the printer state into a print failure. It reports whether it failed.
+func (m *Manager) notReady(id, when string) bool {
+	err := m.cfg.Sender.ReadyToPrint()
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, bridge.ErrBusy):
+		m.fail(id, "printer_busy", "the printer is not idle ("+when+"): nothing was started")
+	case errors.Is(err, bridge.ErrPrinterError):
+		m.fail(id, "printer_error", "the printer reports an error ("+when+"): nothing was started")
+	default:
+		m.fail(id, "offline", "the printer is not connected ("+when+"): nothing was started")
+	}
+	return true
+}
+
 // runPrint: hash the file, upload it, hash again what was sent, and only then publish project_file. Any mismatch
 // or failure ends here with nothing published: the printer never learns of a job that did not match what was confirmed.
 func (m *Manager) runPrint(id string, j *printJob) {
+	if m.notReady(id, "before the upload") {
+		return
+	}
 	f, size, err := safefile.OpenRegular(j.slice.Path, jobs.MaxStaged)
 	if err != nil {
 		m.fail(id, "source_refused", safefile.Reason(err, j.slice.Path))
@@ -157,6 +192,10 @@ func (m *Manager) runPrint(id string, j *printJob) {
 	}
 	if hex.EncodeToString(sent.Sum(nil)) != j.slice.SHA256 {
 		m.fail(id, "file_changed", "the file changed while it was sent: nothing was started")
+		return
+	}
+	// The upload takes a while: the printer may have started something else, gone offline or raised an error since.
+	if m.notReady(id, "after the upload") {
 		return
 	}
 	m.cfg.Emit(PrintEvent{PrintID: id, Phase: "sending", Percent: 100})

@@ -23,21 +23,28 @@ func decode(p json.RawMessage, v any) error {
 	return nil
 }
 
-// filamentByID finds the filament preset whose filament_id (the tray_info_idx of a slot) is id: user presets first.
-func filamentByID(lib *presets.Library, id string) *presets.Flat {
-	if id == "" {
-		return nil
+// filamentIndex maps every filament_id (the tray_info_idx of a slot) to its preset, user presets first, in one pass.
+// It is built once per library: a temp prepare then costs a lookup, not a flatten of every preset.
+func (m *Manager) filamentIndex(lib *presets.Library) map[string]*presets.Flat {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.idx != nil && m.idxLib == lib {
+		return m.idx
 	}
+	idx := map[string]*presets.Flat{}
 	for _, it := range lib.List(presets.Query{Kind: presets.Filament}) {
 		f, err := lib.Flatten(presets.Filament, it.Name)
 		if err != nil {
 			continue
 		}
-		if s, ok := f.Strings("filament_id"); ok && len(s) > 0 && s[0] == id {
-			return f
+		if s, ok := f.Strings("filament_id"); ok && len(s) > 0 && s[0] != "" {
+			if _, seen := idx[s[0]]; !seen {
+				idx[s[0]] = f
+			}
 		}
 	}
-	return nil
+	m.idxLib, m.idx = lib, idx
+	return idx
 }
 
 func intRange(f *presets.Flat) (lo, hi int, ok bool) {
@@ -66,7 +73,7 @@ func (m *Manager) prepareTemp(params json.RawMessage) (*pending, map[string]any,
 	var rng *commands.Range
 	if in.Target == "nozzle" && in.FilamentID != "" && m.cfg.Library != nil {
 		if lib, err := m.cfg.Library(); err == nil {
-			if f := filamentByID(lib, in.FilamentID); f != nil {
+			if f := m.filamentIndex(lib)[in.FilamentID]; f != nil {
 				if lo, hi, ok := intRange(f); ok {
 					rng = &commands.Range{Lo: lo, Hi: hi}
 				}

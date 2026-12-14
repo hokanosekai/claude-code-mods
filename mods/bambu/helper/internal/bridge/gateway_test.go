@@ -139,3 +139,44 @@ func TestBridgePublishesOnlyPushallByItself(t *testing.T) {
 		}
 	}
 }
+
+func TestReadyToPrintFollowsTheSessionState(t *testing.T) {
+	var nilG *Gateway
+	if err := nilG.ReadyToPrint(); !errors.Is(err, ErrOffline) {
+		t.Fatalf("nil gateway: %v", err)
+	}
+	if err := NewGateway().ReadyToPrint(); !errors.Is(err, ErrOffline) {
+		t.Fatalf("detached gateway: %v", err)
+	}
+	ca := newCA(t)
+	b := startBroker(t, ca, false)
+	r := &rec{}
+	g := NewGateway()
+	g.Timeout = 3 * time.Second
+	b.respond = func(req string) string {
+		switch {
+		case strings.Contains(req, `pushall`):
+			return `{"print":{"gcode_state":"IDLE"}}`
+		case strings.Contains(req, `"command":"pause"`):
+			return `{"print":{"gcode_state":"RUNNING"}}`
+		case strings.Contains(req, `"command":"stop"`):
+			return `{"print":{"gcode_state":"IDLE","print_error":50348044}}`
+		}
+		return ""
+	}
+	stop := online(t, g, r, opts(t, ca, b.addr, r))
+	defer stop()
+	if err := g.ReadyToPrint(); err != nil {
+		t.Fatalf("an idle online printer is ready: %v", err)
+	}
+	send := func(k commands.Kind) {
+		cmd, _ := commands.Control(k, g.NextSeq())
+		if _, err := g.Send(context.Background(), cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(commands.Pause)
+	waitFor(t, "busy", 3*time.Second, func() bool { return errors.Is(g.ReadyToPrint(), ErrBusy) })
+	send(commands.Stop)
+	waitFor(t, "error", 3*time.Second, func() bool { return errors.Is(g.ReadyToPrint(), ErrPrinterError) })
+}

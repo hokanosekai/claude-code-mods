@@ -17,18 +17,51 @@ import (
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/commands"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/redact"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/rpc"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/safefile"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/tlsbambu"
 )
 
 // probe is the hand-run tool for the capture session on a real printer (Task C7). It is not part of what the mod
 // runs. `listen` only reads. `send` publishes one command built by the same builders the helper uses, and only after
-// the person typed SEND on a real terminal. Both write masked JSON lines to a file of mode 0600.
+// the person typed SEND on the controlling terminal (/dev/tty). `put` asks the same way. Both write masked JSON lines to a file of mode 0600.
 
-const probeMaxBytes = 20 << 20
+const (
+	probeMaxBytes = 20 << 20
+	probeMaxPut   = 200 << 20 // the same limit as a staged 3MF
+)
 
-func isTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+// ttyPath is the controlling terminal. A variable only so a test can point it elsewhere.
+var ttyPath = "/dev/tty"
+
+// askOnTTY shows what is about to happen on the controlling terminal and returns true only when the person types
+// SEND there. It reads /dev/tty, never stdin: a pipe, a redirect or a script cannot answer for the person. When the
+// terminal cannot be opened (no controlling terminal) or is not a character device, it refuses without asking.
+func askOnTTY(what string) (bool, error) {
+	tty, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
+	if err != nil {
+		return false, errors.New("probe needs a terminal: it asks you to type SEND on /dev/tty")
+	}
+	defer tty.Close()
+	fi, err := tty.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false, errors.New("probe needs a terminal: it asks you to type SEND on /dev/tty")
+	}
+	fmt.Fprintf(tty, "%s\nType SEND to go on, anything else to stop: ", what)
+	line, _ := bufio.NewReader(tty).ReadString('\n')
+	return strings.TrimSpace(line) == "SEND", nil
+}
+
+// needTTY checks, before any connection, that a terminal is there to ask on.
+func needTTY() error {
+	tty, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
+	if err != nil {
+		return errors.New("probe needs a terminal: it asks you to type SEND on /dev/tty")
+	}
+	defer tty.Close()
+	if fi, err := tty.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return errors.New("probe needs a terminal: it asks you to type SEND on /dev/tty")
+	}
+	return nil
 }
 
 type probeConn struct {
@@ -125,7 +158,22 @@ func probeBuild(args []string) (commands.Command, error) {
 		}
 		return nil
 	}
-	atoi := func(s string) int { n, _ := strconv.Atoi(s); return n }
+	var perr error
+	atoi := func(s string) int {
+		n, err := strconv.Atoi(s)
+		if err != nil && perr == nil {
+			perr = fmt.Errorf("%q is not a number", s)
+		}
+		return n
+	}
+	cmd, err := probeKind(args, seq, need, atoi)
+	if perr != nil { // a word that is not a number: nothing is built
+		return commands.Command{}, perr
+	}
+	return cmd, err
+}
+
+func probeKind(args []string, seq string, need func(int) error, atoi func(string) int) (commands.Command, error) {
 	switch args[0] {
 	case "pause", "resume", "stop":
 		return commands.Control(commands.Kind(args[0]), seq)
@@ -151,8 +199,8 @@ func probeBuild(args []string) (commands.Command, error) {
 
 // probeSend publishes one command after a typed confirmation, then records the printer's answers for 15 s.
 func probeSend(ctx context.Context, c config, out string, args []string) error {
-	if !isTerminal(os.Stdin) || !isTerminal(os.Stderr) {
-		return errors.New("probe send needs a terminal: it asks you to type SEND")
+	if err := needTTY(); err != nil {
+		return err
 	}
 	cmd, err := probeBuild(args)
 	if err != nil {
@@ -166,9 +214,11 @@ func probeSend(ctx context.Context, c config, out string, args []string) error {
 	if err := p.subscribe(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "About to publish on the printer:\n%s\nType SEND to publish, anything else to stop: ", p.mask(string(cmd.Payload())))
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	if strings.TrimSpace(line) != "SEND" {
+	yes, err := askOnTTY("About to publish on the printer:\n" + p.mask(string(cmd.Payload())))
+	if err != nil {
+		return err
+	}
+	if !yes {
 		return errors.New("not sent")
 	}
 	p.record("sent", cmd.Payload())
@@ -182,21 +232,28 @@ func probeSend(ctx context.Context, c config, out string, args []string) error {
 	return nil
 }
 
-// probePut stores a local file on the printer through the helper's own FTPS client and reports what it did.
+// probePut stores a local file on the printer through the helper's own FTPS client and reports what it did, after
+// a typed SEND on the terminal. The file must be a regular file (no link, no device), at most probeMaxPut bytes.
 func probePut(ctx context.Context, c config, local, name string) error {
 	if c.host == "" || c.serial == "" || c.code == "" {
 		return errors.New("BAMBU_HOST, BAMBU_SERIAL and BAMBU_ACCESS_CODE are required")
 	}
-	f, err := os.Open(local)
-	if err != nil {
+	if err := needTTY(); err != nil {
 		return err
+	}
+	f, size, err := safefile.OpenRegular(local, probeMaxPut)
+	if err != nil {
+		return errors.New(safefile.Reason(err, local))
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	yes, err := askOnTTY(fmt.Sprintf("About to upload %d bytes to the printer's storage as %s", size, name))
 	if err != nil {
 		return err
 	}
-	err = ftpsUploader(c)(ctx, name, f, fi.Size(), func(n int64) { fmt.Fprintf(os.Stderr, "\r%d / %d bytes", n, fi.Size()) })
+	if !yes {
+		return errors.New("not sent")
+	}
+	err = ftpsUploader(c)(ctx, name, f, size, func(n int64) { fmt.Fprintf(os.Stderr, "\r%d / %d bytes", n, size) })
 	fmt.Fprintln(os.Stderr)
 	return err
 }

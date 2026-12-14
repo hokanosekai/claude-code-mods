@@ -251,7 +251,11 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 		s.o.Log("warn", "subscription to the report topic refused")
 		return
 	}
-	s.o.Gateway.attach(c, request)
+	s.o.Gateway.attach(c, request, func() state.PrinterState {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.snapshot()
+	})
 	defer s.o.Gateway.detach()
 	connectedAt := s.o.Now()
 	s.mu.Lock()

@@ -7,6 +7,7 @@ package actions
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,9 @@ import (
 type Sender interface {
 	NextSeq() string
 	Send(ctx context.Context, c commands.Command) (bridge.Outcome, error)
+	// ReadyToPrint is nil when the printer is online, idle and reports no error: the state a print may start from.
+	// Otherwise bridge.ErrOffline, ErrBusy or ErrPrinterError.
+	ReadyToPrint() error
 }
 
 // Slices is the registry of what may be printed.
@@ -73,6 +77,9 @@ type Manager struct {
 	cfg Config
 	mu  sync.Mutex
 	cur *pending
+	// idx caches the filament index of the library it was built from.
+	idxLib *presets.Library
+	idx    map[string]*presets.Flat
 	// printing is set while a print job (upload then project_file) runs: one at a time.
 	printing bool
 	wg       sync.WaitGroup
@@ -134,7 +141,11 @@ func (m *Manager) Prepare(kind string, params json.RawMessage) (Prepared, error)
 		return Prepared{}, rpc.Errf("action_busy", "another action is waiting for its confirmation")
 	}
 	m.cur = nil
+	busy := m.printing
 	m.mu.Unlock()
+	if busy && commands.Kind(kind) == commands.Print {
+		return Prepared{}, rpc.Errf("print_busy", "a print is already being sent")
+	}
 
 	var p *pending
 	var summary map[string]any
@@ -170,7 +181,7 @@ func (m *Manager) take(token string) (*pending, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.cur
-	if p == nil || p.token != token || token == "" {
+	if p == nil || token == "" || subtle.ConstantTimeCompare([]byte(p.token), []byte(token)) != 1 {
 		return nil, rpc.Errf("no_pending", "no such action is waiting for confirmation")
 	}
 	m.cur = nil // single use, even when what follows fails
