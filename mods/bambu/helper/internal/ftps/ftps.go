@@ -193,9 +193,9 @@ func (c *Client) Store(ctx context.Context, name string, r io.Reader, size int64
 	if sent != size {
 		return fmt.Errorf("ftps: sent %d bytes, expected %d", sent, size)
 	}
-	if err := dc.CloseWrite(); err != nil {
-		_ = dc.Close()
-	}
+	// The printer sends 226 only once the data connection is fully closed (TCP FIN), not on a TLS close_notify alone
+	// (CloseWrite): measured on a P1S, the 226 never came and the read timed out. Close it completely first.
+	_ = dc.Close()
 	_ = c.conn.SetDeadline(time.Now().Add(c.o.timeout()))
 	if _, _, err := c.tp.ReadResponse(226); err != nil {
 		return fmt.Errorf("%w: transfer not confirmed: %v", ErrFTPS, err)

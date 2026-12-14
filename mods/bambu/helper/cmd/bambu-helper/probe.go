@@ -103,7 +103,7 @@ func probeOpen(ctx context.Context, c config, outPath string) (*probeConn, error
 
 func (p *probeConn) close() { p.cl.Disconnect(250); _ = p.out.Flush(); _ = p.f.Close() }
 
-// record writes one masked line: {"at":ms,"topic":"report"|"request"|"sent","msg":...}.
+// record writes one masked line: {"at":ms,"topic":"report"|"sent" (request lines never appear: the printer refuses that subscription),"msg":...}.
 func (p *probeConn) record(topic string, raw []byte) {
 	if p.size > probeMaxBytes {
 		return
@@ -117,13 +117,12 @@ func (p *probeConn) record(topic string, raw []byte) {
 	_, _ = p.out.Write(append(line, '\n'))
 }
 
+// subscribe listens on the report topic only: the printer drops a client that subscribes to the request topic. The
+// answer to a command (print.command, result, sequence_id) comes back on report.
 func (p *probeConn) subscribe(ctx context.Context) error {
-	for _, t := range []string{"report", "request"} {
-		topic := t
-		tok := p.cl.Subscribe("device/"+p.c.serial+"/"+topic, 0, func(_ paho.Client, m paho.Message) { p.record(topic, m.Payload()) })
-		if err := bridge.WaitToken(ctx, tok, bridge.ConnectTimeout); err != nil {
-			return fmt.Errorf("subscribe %s: %w", topic, err)
-		}
+	tok := p.cl.Subscribe("device/"+p.c.serial+"/report", 0, func(_ paho.Client, m paho.Message) { p.record("report", m.Payload()) })
+	if err := bridge.WaitToken(ctx, tok, bridge.ConnectTimeout); err != nil {
+		return fmt.Errorf("subscribe report: %w", err)
 	}
 	return nil
 }

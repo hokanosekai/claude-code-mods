@@ -125,6 +125,14 @@ func (s *server) control(c net.Conn, cfg *tls.Config) {
 			}
 			say("150 go")
 			b, _ := io.ReadAll(tc)
+			// Like the real printer: no 226 until the TCP connection itself is closed by the client (a TLS
+			// close_notify alone is not enough).
+			_ = dc.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, err := io.Copy(io.Discard, dc); err != nil {
+				say("426 data connection not closed")
+				tc.Close()
+				continue
+			}
 			tc.Close()
 			s.mu.Lock()
 			s.stored[arg] = b
