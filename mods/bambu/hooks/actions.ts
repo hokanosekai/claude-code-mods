@@ -109,24 +109,25 @@ export async function runAction($: EngineInterface, spec: ActionSpec, source: So
   if (!prepared) return refuse('réponse du helper illisible')
   const { token } = prepared
 
-  const verdict = await confirm($, question(recapOf(prepared.summary, p, plan, await slices($))), LABEL[spec.kind], spec.kind === 'print' ? 'Imprimer' : 'Bambu')
-  if (!verdict.ok) {
-    await cancel($, token)
-    return refuse(verdict.reason)
-  }
-  // The answer can take minutes: what was true at the recap must still be true now.
-  const now2 = await $.clock.now()
-  const p2 = await printer($)
-  const again = preflight(spec.kind, p2, now2, slot)
-  let changed = again.join(' ; ')
-  if (!changed && spec.kind === 'print' && p2) {
-    const re = await planPrint($, spec.sliceId, spec.plate, p2)
-    if (typeof re === 'string') changed = re.replace(/^bambu: /, '')
-    else if (JSON.stringify(re.match.amsMapping) !== JSON.stringify(plan?.match.amsMapping)) changed = 'l’AMS a changé depuis le récapitulatif'
-  }
-  if (changed) {
-    await cancel($, token)
-    return refuse(`l’état a changé depuis le récapitulatif (${changed}), rien n’a été envoyé`)
+  // The helper holds one prepared action at a time: every path that does not reach commit tells it to forget the token.
+  let committed = false
+  try {
+    const verdict = await confirm($, question(recapOf(prepared.summary, p, plan, await slices($))), LABEL[spec.kind], spec.kind === 'print' ? 'Imprimer' : 'Bambu')
+    if (!verdict.ok) return refuse(verdict.reason)
+    // The answer can take minutes: what was true at the recap must still be true now.
+    const now2 = await $.clock.now()
+    const p2 = await printer($)
+    const again = preflight(spec.kind, p2, now2, slot)
+    let changed = again.join(' ; ')
+    if (!changed && spec.kind === 'print' && p2) {
+      const re = await planPrint($, spec.sliceId, spec.plate, p2)
+      if (typeof re === 'string') changed = re.replace(/^bambu: /, '')
+      else if (JSON.stringify(re.match.amsMapping) !== JSON.stringify(plan?.match.amsMapping)) changed = 'l’AMS a changé depuis le récapitulatif'
+    }
+    if (changed) return refuse(`l’état a changé depuis le récapitulatif (${changed}), rien n’a été envoyé`)
+    committed = true
+  } finally {
+    if (!committed) await cancel($, token)
   }
 
   const res = await rpcCall($, 'action.commit', { token }, 20_000)

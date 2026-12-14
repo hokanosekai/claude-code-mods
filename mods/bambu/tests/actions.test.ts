@@ -70,6 +70,7 @@ describe('runAction: the gate in front of every write', () => {
       const r = await runAction(w.$, { kind: 'stop' }, 'tool')
       expect(r.result).toContain('rien n’a été envoyé')
       expect(methods(w.asked)).toEqual(['action.prepare', 'action.cancel'])
+      expect(w.asked[1]!.params).toEqual({ token: TOKEN })
     }
   })
 
@@ -79,6 +80,7 @@ describe('runAction: the gate in front of every write', () => {
     const r = await runAction(w.$, { kind: 'stop' }, 'tool')
     expect(r.result).toContain('rien n’a été envoyé')
     expect(methods(w.asked)).toEqual(['action.prepare', 'action.cancel'])
+    expect(w.asked[1]!.params).toEqual({ token: TOKEN })
   })
 
   test('every write asks, whatever its source: pause and resume like stop', async () => {
@@ -90,6 +92,7 @@ describe('runAction: the gate in front of every write', () => {
         await runAction(w.$, { kind }, source)
         expect(w.questions.length).toBe(1)
         expect(methods(w.asked)).toEqual(['action.prepare', 'action.cancel'])
+        expect(w.asked[1]!.params).toEqual({ token: TOKEN })
       }
     }
     for (const spec of [{ kind: 'temp', target: 'bed', celsius: 60 }] as const) {
@@ -123,6 +126,7 @@ describe('runAction: the gate in front of every write', () => {
     const r = await runAction(w.$, { kind: 'stop' }, 'tool')
     expect(r.result).toContain('l’état a changé')
     expect(methods(w.asked)).toEqual(['action.prepare', 'action.cancel'])
+    expect(w.asked[1]!.params).toEqual({ token: TOKEN })
   })
 
   test('preflight refuses before anything is prepared', async () => {
@@ -161,6 +165,21 @@ describe('runAction: the gate in front of every write', () => {
     await bed.ready()
     await runAction(bed.$, { kind: 'temp', target: 'bed', celsius: 60 }, 'tool')
     expect(bed.asked[0]!.params.params.filamentId).toBe('')
+  })
+
+  test('a failure of the recheck after the answer still cancels, once, and never commits', async () => {
+    const w = world(idle(), helper(), async () => 'Imprimer')
+    await w.ready()
+    let previews = 0
+    const base = (w.$ as any).process.send
+    ;(w.$ as any).process.send = async (a: any) => {
+      const r = JSON.parse(a.text.trim())
+      if (r.method === 'print.preview' && ++previews === 2) throw new Error('boom')
+      return base(a)
+    }
+    await runAction(w.$, { kind: 'print', sliceId: SLICE, plate: 1 }, 'tool').catch(() => undefined)
+    expect(w.asked.filter(a => a.method === 'action.commit').length).toBe(0)
+    expect(w.asked.filter(a => a.method === 'action.cancel')).toEqual([{ method: 'action.cancel', params: { token: TOKEN } }])
   })
 
   test('a helper refusal at prepare reaches the person with a plain reason and asks nothing', async () => {
@@ -230,6 +249,7 @@ describe('bambu_print', () => {
     const r = await runAction(w.$, spec, 'tool')
     expect(r.result).toMatch(/l’état a changé/)
     expect(methods(w.asked)).not.toContain('action.commit')
+    expect(w.asked.filter(a => a.method === 'action.cancel')).toEqual([{ method: 'action.cancel', params: { token: TOKEN } }])
   })
 
   test('a file name written to look like a second question stays on one line, after the real action', async () => {
