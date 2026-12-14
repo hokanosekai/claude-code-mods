@@ -12,7 +12,7 @@ const MAX_FILES = 6
 const MAX_INTRO = 300
 const FILE = /^hms_en_[A-Za-z0-9]{1,8}\.json$/
 // The table of a model when the file names make it obvious; every other file is merged after it (first wins).
-const MODEL_FILE: Partial<Record<Model, string>> = { P1S: '01S', P1P: '01P' }
+const MODEL_FILE: Partial<Record<Model, string>> = { P1S: '01P', P1P: '01S' }
 
 let configured = ''
 let table: Map<string, string> | null = null

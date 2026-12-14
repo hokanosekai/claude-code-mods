@@ -85,7 +85,7 @@ describe('hms', () => {
     })
     setStudioDir('/custom')
     await loadHms(f.$, 'P1S')
-    expect(meaningOf('0300010000010007')).toBe('from S')
+    expect(meaningOf('0300010000010007')).toBe('from P')
   })
 
   t('read once per session', async () => {
