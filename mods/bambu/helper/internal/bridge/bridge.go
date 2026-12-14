@@ -14,6 +14,7 @@ import (
 	paho "github.com/eclipse/paho.mqtt.golang"
 	"github.com/eclipse/paho.mqtt.golang/packets"
 
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/commands"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/state"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/tlsbambu"
 )
@@ -34,6 +35,8 @@ type Options struct {
 	TLS        *tls.Config
 	Emit       func(state.PrinterState)
 	Log        func(level, msg string)
+	// Gateway, when set, publishes the confirmed commands on this session and reads their answers. Nil: pushall only.
+	Gateway *Gateway
 
 	// Test seams. Zero values mean the real clock, a real cancelable timer and the package defaults.
 	Now            func() time.Time
@@ -99,6 +102,7 @@ type session struct {
 	conn     string
 	retry    *state.Retry
 	dirty    bool
+	commands string // unknown, ok, refused_by_firmware: what the last command answer said
 	lastPush time.Time
 
 	// Owned by the Run goroutine (serve runs on it too).
@@ -109,7 +113,7 @@ type session struct {
 
 func (s *session) snapshot() state.PrinterState {
 	return state.Normalize(s.raw, state.Meta{
-		ID: s.o.ID, Serial: s.o.Serial, Model: s.o.Model, Connection: s.conn, Retry: s.retry, LastMessage: s.last,
+		ID: s.o.ID, Serial: s.o.Serial, Model: s.o.Model, Connection: s.conn, Retry: s.retry, LastMessage: s.last, Commands: s.commands,
 	})
 }
 
@@ -247,6 +251,8 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 		s.o.Log("warn", "subscription to the report topic refused")
 		return
 	}
+	s.o.Gateway.attach(c, request)
+	defer s.o.Gateway.detach()
 	connectedAt := s.o.Now()
 	s.mu.Lock()
 	conn, retry := s.conn, s.retry
@@ -283,8 +289,15 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 				reported, s.everReported = true, true
 				s.attempt, s.firstFailure = 0, time.Time{}
 			}
+			ack, isAck := commands.ParseAck(p)
+			if isAck {
+				s.o.Gateway.deliver(ack)
+			}
 			s.mu.Lock()
 			state.Merge(s.raw, p)
+			if isAck {
+				s.noteAck(ack)
+			}
 			s.last = &now
 			s.conn = "online"
 			s.retry = nil
@@ -323,5 +336,16 @@ func (s *session) serve(ctx context.Context, c paho.Client, report, request stri
 				s.o.Emit(snap)
 			}
 		}
+	}
+}
+
+// noteAck records what a command answer says about the firmware: a refusal for lack of developer mode shows in the
+// state. The caller holds s.mu.
+func (s *session) noteAck(a commands.Ack) {
+	switch {
+	case a.OK():
+		s.commands = "ok"
+	case a.FirmwareRefusal():
+		s.commands = "refused_by_firmware"
 	}
 }
