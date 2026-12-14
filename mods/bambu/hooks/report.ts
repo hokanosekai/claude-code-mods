@@ -34,6 +34,20 @@ const ERRORS: Record<string, string> = {
   unknown_job: 'découpe inconnue du helper (perdue à son redémarrage)',
   reply_too_large: 'réponse du helper trop volumineuse',
   internal: 'erreur interne du helper',
+  no_pending: 'aucune action n’attend de confirmation (périmée ou déjà traitée)',
+  expired: 'la confirmation a pris trop de temps : redemande',
+  action_busy: 'une autre action attend déjà sa confirmation',
+  print_busy: 'une impression est déjà en cours d’envoi',
+  out_of_bounds: 'valeur hors des bornes autorisées',
+  file_changed: 'le fichier a changé depuis la confirmation : rien n’a été envoyé',
+  plate_unsliced: 'cette plaque n’existe pas ou n’est pas slicée',
+  unknown_slice: 'découpe inconnue du helper (perdue à son redémarrage) : redécoupe',
+  external_refused: 'fichier non slicé ici : seul l’utilisateur peut l’imprimer avec /bambu print',
+  offline: 'l’imprimante n’est pas connectée',
+  send_failed: 'la commande n’a pas pu être envoyée',
+  printer_refused: 'l’imprimante a refusé la commande',
+  refused_by_firmware: 'commandes refusées : active le mode développeur (LAN) sur l’imprimante',
+  upload_failed: 'le téléversement vers l’imprimante a échoué, rien n’a été lancé',
 }
 
 export function errorReport(e: RpcError, forModel: boolean): string {

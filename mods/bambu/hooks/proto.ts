@@ -7,6 +7,7 @@ import { cut, index, isObj, num, oneOf, pct, str } from './shape'
 export const PROTOCOL = 2
 
 export type HelperEvent =
+  | { t: 'print'; print: unknown } // progress of a print sent to the printer; normalized by repliesActions.ts
   | { t: 'hello'; version: string; protocol: number }
   | { t: 'state'; id: string; state: PrinterState }
   | { t: 'log'; level: 'info' | 'warn' | 'error'; msg: string }
@@ -143,5 +144,6 @@ export function parseLine(line: string): HelperEvent | null {
     return { t: 'log', level: v.level, msg: cut(v.msg, 500) }
   if (v.t === 'res' && typeof v.id === 'string' && v.id.length <= 20) return { t: 'res', id: v.id, result: v.result, error: v.error }
   if (v.t === 'job' && isObj(v.job)) return { t: 'job', job: v.job }
+  if (v.t === 'print' && isObj(v.print)) return { t: 'print', print: v.print }
   return null
 }
