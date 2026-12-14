@@ -429,3 +429,114 @@ func TestSlicerTextNeverNamesAPath(t *testing.T) {
 		t.Fatalf("%+v", st.Error)
 	}
 }
+
+func TestAPanickingJobFailsWithoutCrashingAndFreesTheSlot(t *testing.T) {
+	var logged []string
+	var mu sync.Mutex
+	calls := 0
+	f := setup(t, "ok", func(c *Config) {
+		c.Log = func(s string) { mu.Lock(); logged = append(logged, s); mu.Unlock() }
+		real := slicer.Run
+		c.Run = func(ctx context.Context, b slicer.Binary, p slicer.Plan, parent []string, pr func(int, string)) (*slicer.Result, error) {
+			calls++
+			if calls == 1 {
+				panic("hostile 3MF in " + p.Dir)
+			}
+			return real(ctx, b, p, parent, pr)
+		}
+	})
+	id, err := f.m.Start(f.req())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := wait(t, f.m, id)
+	if st.State != "failed" || st.Error == nil || st.Error.Code != "internal" || st.Error.Message != "internal error" {
+		t.Fatalf("%+v %v", st, st.Error)
+	}
+	mu.Lock()
+	if len(logged) != 1 || !strings.Contains(logged[0], "hostile 3MF") {
+		t.Fatalf("the detail goes to the log: %v", logged)
+	}
+	mu.Unlock()
+	id2, err := f.m.Start(f.req())
+	if err != nil {
+		t.Fatalf("the slot must be free after a panic: %v", err)
+	}
+	if st := wait(t, f.m, id2); st.State != "done" {
+		t.Fatalf("%+v %v", st, st.Error)
+	}
+	g := setup(t, "ok", func(c *Config) { c.Scan = func() (*presets.Library, error) { panic("scan") } })
+	gid, _ := g.m.Start(g.req())
+	if st := wait(t, g.m, gid); st.Error == nil || st.Error.Code != "internal" {
+		t.Fatalf("a panic before the slicer: %+v", st)
+	}
+}
+
+func TestLateProgressDoesNotTouchAFinishedJob(t *testing.T) {
+	var cb func(int, string)
+	var emitted int
+	var mu sync.Mutex
+	f := setup(t, "ok", func(c *Config) {
+		real := slicer.Run
+		c.Run = func(ctx context.Context, b slicer.Binary, p slicer.Plan, parent []string, pr func(int, string)) (*slicer.Result, error) {
+			cb = pr
+			return real(ctx, b, p, parent, pr)
+		}
+		c.Emit = func(Status) { mu.Lock(); emitted++; mu.Unlock() }
+	})
+	id, _ := f.m.Start(f.req())
+	st := wait(t, f.m, id)
+	if st.State != "done" {
+		t.Fatalf("%+v", st)
+	}
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	before := emitted
+	mu.Unlock()
+	cb(7, "late")
+	after, _ := f.m.Status(id)
+	mu.Lock()
+	defer mu.Unlock()
+	if after.Percent != 100 || after.Message != "done" || emitted != before {
+		t.Fatalf("a late callback changed the finished job: %+v (emitted %d -> %d)", after, before, emitted)
+	}
+}
+
+func TestSlicerErrorTextHidesTheBinaryAndHomePaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	f := setup(t, "ok", func(c *Config) {
+		c.Run = func(_ context.Context, b slicer.Binary, _ slicer.Plan, _ []string, _ func(int, string)) (*slicer.Result, error) {
+			return nil, errors.New("fork/exec " + b.Path + ": no such file; also " + home + "/.config/x")
+		}
+	})
+	id, _ := f.m.Start(f.req())
+	st := wait(t, f.m, id)
+	if st.Error == nil || strings.Contains(st.Error.Message, home) || strings.Contains(st.Error.Message, "fake-slicer") {
+		t.Fatalf("%+v", st.Error)
+	}
+}
+
+func TestOldJobFoldersBeyondMaxJobsAreRemovedAtStart(t *testing.T) {
+	f := setup(t, "ok", nil)
+	jobs := filepath.Join(f.data, "jobs")
+	names := []string{"00000000000000a1", "00000000000000a2", "00000000000000a3", "00000000000000a4", "00000000000000a5"}
+	for i, n := range names {
+		os.MkdirAll(filepath.Join(jobs, n, "out"), 0o755)
+		ts := time.Now().Add(-time.Duration(len(names)-i) * time.Hour) // a1 oldest
+		os.Chtimes(filepath.Join(jobs, n), ts, ts)
+	}
+	os.MkdirAll(filepath.Join(jobs, "not-a-job"), 0o755)
+	cfg := f.m.cfg
+	cfg.MaxJobs = 2
+	New(cfg)
+	for i, n := range names {
+		_, err := os.Stat(filepath.Join(jobs, n))
+		if kept := i >= 3; (err == nil) != kept {
+			t.Errorf("%s exists=%v want %v", n, err == nil, kept)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(jobs, "not-a-job")); err != nil {
+		t.Fatal("a folder that is not a job id must stay")
+	}
+}

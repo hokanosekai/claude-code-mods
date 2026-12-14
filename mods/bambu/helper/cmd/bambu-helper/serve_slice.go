@@ -27,6 +27,11 @@ func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*
 	mgr := jobs.New(jobs.Config{
 		Ctx: ctx, DataDir: o.dataDir, Scan: scan, SlicerPath: o.slicerPath, Probe: slicer.DefaultProbe(home),
 		Parent: o.parentEnv, Emit: emit,
+		Log: func(msg string) {
+			if s.Log != nil {
+				s.Log(msg)
+			}
+		},
 	})
 
 	s.Handle("slice.start", func(_ context.Context, p json.RawMessage) (any, error) {

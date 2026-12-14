@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,7 @@ type Config struct {
 	MaxSource  int64
 	Now        func() time.Time
 	Emit       func(Status) // optional: progress and end of a job
+	Log        func(string) // optional: internal detail that must not reach Claude
 	Run        func(ctx context.Context, b slicer.Binary, p slicer.Plan, parent []string, progress func(int, string)) (*slicer.Result, error)
 }
 
@@ -127,6 +129,7 @@ func New(cfg Config) *Manager {
 	m := &Manager{cfg: cfg, jobs: map[string]*Status{}, slices: map[string]*Slice{}}
 	if cfg.DataDir != "" {
 		m.purge(maxAge)
+		m.trim(cfg.MaxJobs)
 	}
 	return m
 }
@@ -207,6 +210,22 @@ func (m *Manager) Start(req Request) (string, error) {
 
 	go func() {
 		defer m.wg.Done()
+		// A panic (a hostile 3MF in a parser, say) fails this job with a fixed message and frees the slot: it never
+		// takes the helper down. The slicer is already dead or is killed when run's context ends on the way out.
+		defer func() {
+			if r := recover(); r != nil {
+				if m.cfg.Log != nil {
+					m.cfg.Log(fmt.Sprintf("slice job %s panicked: %v", id, r))
+				}
+				m.mu.Lock()
+				st := m.jobs[id]
+				finished := st != nil && st.State != "running"
+				m.mu.Unlock()
+				if !finished {
+					m.finish(id, &Status{JobID: id, State: "failed", Error: errf("internal", "internal error")})
+				}
+			}
+		}()
 		m.job(id, bin, req, ext, isProject)
 	}()
 	return id, nil
@@ -310,6 +329,10 @@ func (m *Manager) job(id string, bin slicer.Binary, req Request, ext string, isP
 
 // noPath cleans text that comes from the slicer and hides the job and data folders: an error never names a path.
 func noPath(msg string, paths ...string) string {
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, home)
+	}
+	sort.Slice(paths, func(i, j int) bool { return len(paths[i]) > len(paths[j]) }) // the longest first: a binary under HOME
 	for _, p := range paths {
 		if p != "" {
 			msg = strings.ReplaceAll(msg, p, "<path>")
@@ -329,6 +352,10 @@ func (m *Manager) progress(id string) func(int, string) {
 	return func(pct int, msg string) {
 		m.mu.Lock()
 		st := m.jobs[id]
+		if st == nil || st.State != "running" { // a late callback never touches a finished or forgotten job
+			m.mu.Unlock()
+			return
+		}
 		st.Percent, st.Message = pct, msg
 		due := m.cfg.Now().Sub(m.lastAt) >= time.Second
 		if due {
@@ -399,10 +426,10 @@ func (m *Manager) run(id string, bin slicer.Binary, plan slicer.Plan, machine, p
 		fail("timeout", "the slicer ran over %s and was stopped", m.cfg.Timeout)
 		return
 	case err != nil:
-		fail("slicer_failed", "%s", noPath(err.Error(), plan.Dir, m.cfg.DataDir))
+		fail("slicer_failed", "%s", noPath(err.Error(), plan.Dir, m.cfg.DataDir, bin.Path))
 		return
 	case res.Code != 0:
-		fail("slicer_refused", "%s (code %d)", noPath(res.Message, plan.Dir, m.cfg.DataDir), res.Code)
+		fail("slicer_refused", "%s (code %d)", noPath(res.Message, plan.Dir, m.cfg.DataDir, bin.Path), res.Code)
 		return
 	}
 	out := filepath.Join(plan.OutDir, plan.Export)
@@ -467,6 +494,33 @@ func (m *Manager) Slice(id string) (Slice, bool) {
 }
 
 var jobDir = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// trim keeps the max newest job folders and removes the older ones: folders left by earlier helper runs are not in
+// the registry, so only this bounds the disk when they pile up faster than the age limit.
+func (m *Manager) trim(max int) {
+	root := filepath.Join(m.cfg.DataDir, "jobs")
+	es, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type dir struct {
+		name string
+		at   time.Time
+	}
+	var all []dir
+	for _, e := range es {
+		if !jobDir.MatchString(e.Name()) {
+			continue
+		}
+		if info, err := os.Lstat(filepath.Join(root, e.Name())); err == nil && info.IsDir() {
+			all = append(all, dir{e.Name(), info.ModTime()})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
+	for i := max; i < len(all); i++ {
+		os.RemoveAll(filepath.Join(root, all[i].name))
+	}
+}
 
 // purge removes job folders older than maxAge. Only folders named like a job id are touched, and a link is
 // removed as a link, never followed.
