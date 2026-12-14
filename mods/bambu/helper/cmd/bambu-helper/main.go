@@ -130,8 +130,8 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 		Emit: func(s state.PrinterState) { _ = e.State(c.id, s) },
 		Log:  func(level, msg string) { _ = e.Log(level, msg) },
 	})
-	if errors.Is(err, bridge.ErrAuth) {
-		// Stay alive and quiet: the mod shows auth_failed; a restart would only hammer the printer.
+	if errors.Is(err, bridge.ErrAuth) || errors.Is(err, bridge.ErrSerial) {
+		// Stay alive and quiet: the mod shows auth_failed or bad_serial; a restart would only hammer the printer.
 		<-ctx.Done()
 	}
 	return 0

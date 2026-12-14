@@ -74,6 +74,7 @@ A small Go helper (`bambu-helper`) runs as a child of the mod. It connects to th
 - Releases carry no signature. Integrity rests on the sha256 hashes pinned in this repository (`hooks/pinned.ts`), not on the release page.
 - `helper_path` is your own binary and is not hashed. You trust it by choosing it.
 - A refused access code stops the helper at once and shows `auth_failed`, as long as no session has worked in this process. After a session that worked, it shows `auth_failed` and retries about once a minute.
+- A certificate whose CN is not your configured serial shows `bad_serial` ("numéro de série incorrect"), with the same rules as `auth_failed`: the helper stops when no session has worked in this process, and retries about once a minute after one that did. Fix the serial with `/plugin configure bambu`.
 
 ## Build the helper yourself
 

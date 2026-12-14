@@ -39,7 +39,7 @@ export function lineBuffer(max = MAX_LINE): (text: string) => string[] {
 }
 
 
-const CONNECTIONS: readonly Connection[] = ['connecting', 'online', 'reconnecting', 'offline', 'auth_failed', 'stale']
+const CONNECTIONS: readonly Connection[] = ['connecting', 'online', 'reconnecting', 'offline', 'auth_failed', 'bad_serial', 'stale']
 const JOB_STATES: readonly JobState[] = ['IDLE', 'PREPARE', 'RUNNING', 'PAUSE', 'FINISH', 'FAILED', 'UNKNOWN']
 const COMMANDS = ['ok', 'refused_by_firmware', 'unknown'] as const
 

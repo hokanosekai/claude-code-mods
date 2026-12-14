@@ -105,7 +105,9 @@ export function renderPanel(
       ? <Text color="warning" wrap="truncate">{`${connLabel(conn)}${p.lastMessageAt !== null ? ` depuis ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
       : conn === 'auth_failed'
         ? <Text color="error" wrap="truncate">code d’accès refusé : /plugin configure bambu</Text>
-        : <Text dimColor wrap="truncate">{`✓ màj ${hhmm(now)}${p.lastMessageAt !== null ? ` · il y a ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
+        : conn === 'bad_serial'
+          ? <Text color="error" wrap="truncate">numéro de série incorrect : /plugin configure bambu</Text>
+          : <Text dimColor wrap="truncate">{`✓ màj ${hhmm(now)}${p.lastMessageAt !== null ? ` · il y a ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
 
   return (
     <Box flexDirection="column">

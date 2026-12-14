@@ -130,7 +130,7 @@ type PrinterState = {
   id: string                // id local, jamais le serial
   serial4: string           // 4 derniers caractères, pour l'affichage
   model: 'P1S' | 'P1P' | 'X1C' | 'X1' | 'A1' | 'A1M'
-  connection: 'connecting' | 'online' | 'reconnecting' | 'offline' | 'auth_failed' | 'stale'
+  connection: 'connecting' | 'online' | 'reconnecting' | 'offline' | 'auth_failed' | 'bad_serial' | 'stale'
   commands: 'ok' | 'refused_by_firmware' | 'unknown'
   retry: { attempt: number; nextRetryAt: number } | null
   lastMessageAt: number | null
@@ -199,6 +199,7 @@ Le hash n'existe qu'après le build, donc deux versions séparées :
 - `connecting` → `online` → perte → `reconnecting {attempt, nextRetryAt}` → `online`.
 - Backoff 1 s → 30 s. Après 5 min sans succès : `offline`, nouvel essai toutes les 60 s.
 - Échec d'authentification : `auth_failed`, message « vérifie le code d'accès (`/plugin configure bambu`) ». Si aucune session n'a jamais fonctionné dans ce processus, le helper s'arrête, plus de retry. Après une session réussie, `auth_failed` reste affiché et le helper réessaie environ toutes les minutes (le code a pu être changé sur l'imprimante).
+- Numéro de série incorrect : `bad_serial`, message « numéro de série incorrect : `/plugin configure bambu` ». Le CN du certificat de l'imprimante ne correspond pas au `serial` configuré (erreur `tlsbambu.ErrSerialMismatch`, détectée par `errors.Is` sur l'erreur de connexion). Mêmes règles que `auth_failed` : le helper s'arrête si aucune session n'a fonctionné dans ce processus, sinon il réessaie environ toutes les minutes. Ni le serial ni le CN n'apparaissent dans l'erreur.
 - Une imprimante idle parle peu : `pushall` après 60 s sans message (rythme à valider en M1, certains firmwares ignorent des `pushall` trop fréquents). Sans réponse : `stale`.
 - Commande refusée par le firmware (code d'erreur dans la réponse) : `commands = 'refused_by_firmware'` et message sur le mode développeur (§1).
 

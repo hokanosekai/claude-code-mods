@@ -1,7 +1,7 @@
 // Shared types of the bambu mod and its $.state contract.
 // Self-contained on purpose: `claude plugin validate` reads this file alone.
 
-export type Connection = 'connecting' | 'online' | 'reconnecting' | 'offline' | 'auth_failed' | 'stale'
+export type Connection = 'connecting' | 'online' | 'reconnecting' | 'offline' | 'auth_failed' | 'bad_serial' | 'stale'
 export type JobState = 'IDLE' | 'PREPARE' | 'RUNNING' | 'PAUSE' | 'FINISH' | 'FAILED' | 'UNKNOWN'
 export type Model = 'P1S' | 'P1P' | 'X1C' | 'X1' | 'A1' | 'A1M'
 

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,9 @@ func TestRefusesWrongCN(t *testing.T) {
 	err := dial(serve(t, leaf), mustCfg(t, "01P00A123456", ca))
 	if err == nil {
 		t.Fatal("wrong CN accepted")
+	}
+	if !errors.Is(err, ErrSerialMismatch) {
+		t.Fatalf("want ErrSerialMismatch, got %v", err)
 	}
 	if strings.Contains(err.Error(), "01P00A123456") || strings.Contains(err.Error(), "01P00AOTHER0") {
 		t.Fatalf("CN mismatch error leaks a serial: %v", err)

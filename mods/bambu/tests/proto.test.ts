@@ -53,6 +53,9 @@ describe('parseLine state validation', () => {
     ]
     for (const [name, patch] of bad) expect([name, parseLine(line(patch))]).toEqual([name, null])
   })
+  test('accepts the bad_serial connection', () => {
+    expect(stateOf(line(s => (s.connection = 'bad_serial')))?.connection).toBe('bad_serial')
+  })
   test('rejects a state whose id differs from the envelope id', () => {
     expect(parseLine(line(() => {}, 'other'))).toBe(null)
   })
