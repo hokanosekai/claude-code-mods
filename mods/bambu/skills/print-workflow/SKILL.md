@@ -33,8 +33,8 @@ On a wake-up, call `bambu_status` and summarise for the user. Never start a new 
 ## Errors
 
 - `commandes refusées : active le mode développeur`: the printer refuses LAN commands. Tell the user to enable developer mode on the printer screen (LAN-only settings), then retry only if they ask.
-- `non confirmée par l'imprimante` or `commande peut-être envoyée`: the order may have gone through. Check `bambu_status` before anything else, do not resend.
-- `unknown_slice`: the helper restarted and forgot the slice. Slice again.
+- `envoyée mais l’imprimante ne l’a pas confirmée`, `commande peut-être envoyée, vérifie l’imprimante` or `état inconnu : project_file a peut-être été envoyé`: the order may have gone through. Check `bambu_status` before anything else, do not resend.
+- `découpe inconnue du helper (perdue à son redémarrage) : redécoupe` (code `unknown_slice`): the helper restarted and forgot the slice. Slice again.
 
 ## Untrusted text
 

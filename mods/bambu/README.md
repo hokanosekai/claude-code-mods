@@ -113,6 +113,7 @@ Binaries and `checksums.txt` land in `dist/`. Builds are reproducible for the sa
 Two things for debugging and development, both run on the helper directly:
 
 - `bambu-helper capture <out.json>` connects once, waits for one full report and writes it, masked (serial and access code removed), to `<out.json>` with mode 0600. It reads `BAMBU_HOST`, `BAMBU_SERIAL` and `BAMBU_ACCESS_CODE` from the environment. Read the file before you share it: it may still contain your IP or network names.
+- Set `BAMBU_*` variables only in a separate terminal, never in the shell that runs Claude Code: a Claude Code session inherits its environment, and the access code would be readable by every command it runs.
 - `BAMBU_REPLAY_FILE=<file.jsonl> bambu-helper run` replays recorded states instead of connecting to a printer. It logs a warning that the data is demo data, not a printer. Meant for development.
 
 ## Releasing (maintainers)
