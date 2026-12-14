@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { SPECS, runHelperTool } from '../hooks/tools'
 import { onEvent } from '../hooks/register'
-import { slices } from '../hooks/state'
+import { putSlice, slices } from '../hooks/state'
 import { JOB, wired } from './wired'
 
 describe('helper tools: slicing', () => {
@@ -79,5 +79,24 @@ describe('helper tools: slicing', () => {
   test('the description names every source extension', () => {
     const d = SPECS.find(s => s.name === 'bambu_slice')!.description
     for (const ext of ['.stl', '.obj', '.3mf', '.step', '.stp']) expect(d).toContain(ext)
+  })
+
+  test('a job the helper no longer knows is stored as failed, not running forever', async () => {
+    const run = { jobId: JOB, state: 'running', percent: 10, message: 'x', error: null, result: null }
+    for (const code of ['unknown_job', 'helper_gone']) {
+      const { $ } = wired(() => ({ error: { code, message: 'gone' } }))
+      await putSlice($, run as any)
+      await runHelperTool($, 'bambu_slice_status', { jobId: JOB })
+      expect((await slices($))[JOB]).toMatchObject({ state: 'failed', error: { code: 'helper_gone' } })
+    }
+  })
+  test('the new error codes have a French label', async () => {
+    const { $ } = wired(() => ({ error: { code: 'slicer_timeout', message: 'm' } }))
+    const r = (await runHelperTool($, 'bambu_slice_status', { jobId: JOB })).result
+    expect(r).toContain('délai')
+    for (const c of ['slicer_failed', 'slicer_refused', 'no_export', 'cancelled', 'unknown_job', 'reply_too_large', 'internal']) {
+      const w = wired(() => ({ error: { code: c, message: '' } }))
+      expect((await runHelperTool(w.$, 'bambu_slice_status', { jobId: JOB })).result).not.toContain('erreur ' + c)
+    }
   })
 })

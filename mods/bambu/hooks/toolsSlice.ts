@@ -7,13 +7,20 @@ import { sliceReport } from './reportSlice'
 import { toSliceJob, toStarted } from './repliesSlice'
 import { rpcCall } from './rpc'
 import { isObj } from './shape'
-import { putSlice } from './state'
+import { lostJob, putSlice, slices } from './state'
 
 export async function runSliceTool($: EngineInterface, name: 'bambu_slice' | 'bambu_slice_status', args: Record<string, unknown>): Promise<{ result: string }> {
   if (name === 'bambu_slice_status') {
     if (typeof args.jobId !== 'string' || !/^[0-9a-f]{16}$/.test(args.jobId)) return refuse('jobId invalide')
     const o = await rpcCall($, 'slice.status', { jobId: args.jobId })
-    if (!o.ok) return fail(o.error)
+    if (!o.ok) {
+      // The helper forgot the job (restart) or is gone: it will never finish, so the stored job must not stay running.
+      if (o.error.code === 'unknown_job' || o.error.code === 'helper_gone') {
+        const known = (await slices($))[args.jobId]
+        if (known && known.state === 'running') await putSlice($, lostJob(known))
+      }
+      return fail(o.error)
+    }
     const j = toSliceJob(o.result)
     if (!j) return refuse('réponse du helper illisible')
     await putSlice($, j)

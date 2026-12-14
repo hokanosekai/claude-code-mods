@@ -80,7 +80,7 @@ func TestServerAnswersResultsAndErrors(t *testing.T) {
 	if e := m["2"]["error"].(map[string]any); e["code"] != "bad_params" || e["message"] != "no newline" {
 		t.Fatalf("refuse: %v", m["2"])
 	}
-	if e := m["3"]["error"].(map[string]any); e["code"] != "internal" || e["message"] != "erreur interne" {
+	if e := m["3"]["error"].(map[string]any); e["code"] != "internal" || e["message"] != "internal error" {
 		t.Fatalf("boom: %v", m["3"])
 	}
 	if e := m["4"]["error"].(map[string]any); e["code"] != "unknown_method" {
@@ -207,7 +207,7 @@ func TestInternalErrorsAreLoggedNotEchoed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := byID(out.lines())["3"]["error"].(map[string]any)
-	if e["code"] != "internal" || e["message"] != "erreur interne" || strings.Contains(e["message"].(string), "disk") {
+	if e["code"] != "internal" || e["message"] != "internal error" || strings.Contains(e["message"].(string), "disk") {
 		t.Fatalf("reply: %v", e)
 	}
 	if len(logged) != 1 || !strings.Contains(logged[0], "disk on fire") {

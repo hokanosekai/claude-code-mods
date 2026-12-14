@@ -11,7 +11,7 @@ import { HELPER } from './pinned'
 import type { HelperEvent } from './proto'
 import { clean, mask } from './sanitize'
 import { toSliceJob } from './repliesSlice'
-import { armTicker, markStale, newGeneration, printer, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
+import { armTicker, failRunningSlices, markStale, newGeneration, printer, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
 import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
 
@@ -55,6 +55,7 @@ export async function stopHelper($: EngineInterface): Promise<void> {
 
 export async function boot($: EngineInterface, cfg: Config): Promise<void> {
   const isCurrent = await newGeneration($)
+  try { await failRunningSlices($) } catch {} // the slicer of an earlier helper died with it
   await stopHelper($) // a child an older boot left running is not ours: never two helpers on one printer
   // No printer is not a reason to stay down: presets, 3MF inspection and slicing need none. Without host,
   // serial and access code the helper runs with its MQTT bridge off and the phase says so (no_printer).

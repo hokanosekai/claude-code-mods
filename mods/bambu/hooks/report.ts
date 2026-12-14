@@ -26,6 +26,14 @@ const ERRORS: Record<string, string> = {
   no_slicer: 'Bambu Studio introuvable : renseigne slicer_path',
   no_studio_dir: 'dossier Bambu Studio illisible : renseigne bambu_studio_dir',
   no_data_dir: 'dossier de données du mod inconnu',
+  slicer_timeout: 'le slicer a dépassé son délai et a été arrêté',
+  slicer_failed: 'le slicer a échoué',
+  slicer_refused: 'le slicer a refusé la découpe',
+  no_export: 'le slicer n’a pas produit de 3MF découpé',
+  cancelled: 'découpe annulée (arrêt du helper)',
+  unknown_job: 'découpe inconnue du helper (perdue à son redémarrage)',
+  reply_too_large: 'réponse du helper trop volumineuse',
+  internal: 'erreur interne du helper',
 }
 
 export function errorReport(e: RpcError, forModel: boolean): string {

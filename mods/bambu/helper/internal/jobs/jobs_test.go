@@ -361,7 +361,7 @@ func TestOneJobAtATimeAndTimeout(t *testing.T) {
 		t.Fatalf("second start: %v", err)
 	}
 	st := wait(t, f.m, id)
-	if st.State != "failed" || st.Error.Code != "timeout" {
+	if st.State != "failed" || st.Error.Code != "slicer_timeout" {
 		t.Fatalf("%+v %v", st, st.Error)
 	}
 	id2, err := f.m.Start(f.req())

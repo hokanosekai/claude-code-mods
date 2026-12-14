@@ -132,7 +132,7 @@ func (s *Server) dispatch(ctx context.Context, line []byte, tooLong bool, sem ch
 				if s.Log != nil {
 					s.Log("request " + req.Method + " failed: " + err.Error())
 				}
-				_ = s.e.Fail(req.ID, Errf("internal", "erreur interne"))
+				_ = s.e.Fail(req.ID, Errf("internal", "internal error"))
 			}
 			return
 		}

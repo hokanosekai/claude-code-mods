@@ -68,6 +68,17 @@ export async function putSlice($: EngineInterface, job: SliceJob): Promise<void>
   })
 }
 
+const LOST = { code: 'helper_gone', message: 'le helper a redémarré, la découpe est perdue' }
+
+// A job that was running when its helper went away will never report again: show it as failed.
+export function lostJob(j: SliceJob): SliceJob {
+  return { ...j, state: 'failed', error: LOST, result: null }
+}
+
+export async function failRunningSlices($: EngineInterface): Promise<void> {
+  await update($, slicesAtom, all => Object.fromEntries(Object.entries(all).map(([k, j]) => [k, j.state === 'running' ? lostJob(j) : j])))
+}
+
 export async function snapshot(
   $: EngineInterface,
 ): Promise<{ printers: Record<string, PrinterState>; helper: HelperStatus; tick: number; slices: Record<string, SliceJob> }> {

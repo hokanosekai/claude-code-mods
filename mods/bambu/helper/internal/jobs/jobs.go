@@ -423,7 +423,7 @@ func (m *Manager) run(id string, bin slicer.Binary, plan slicer.Plan, machine, p
 		fail("cancelled", "the helper is stopping")
 		return
 	case ctx.Err() == context.DeadlineExceeded:
-		fail("timeout", "the slicer ran over %s and was stopped", m.cfg.Timeout)
+		fail("slicer_timeout", "the slicer ran over %s and was stopped", m.cfg.Timeout)
 		return
 	case err != nil:
 		fail("slicer_failed", "%s", noPath(err.Error(), plan.Dir, m.cfg.DataDir, bin.Path))
