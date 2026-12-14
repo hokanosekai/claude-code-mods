@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/actions"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/bridge"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/presets"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/rpc"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/untrusted"
@@ -27,6 +29,9 @@ type options struct {
 	dataDir    string
 	model      string
 	parentEnv  []string
+	gateway    *bridge.Gateway          // set by run when a printer is configured
+	upload     actions.Uploader         // FTPS to the printer; nil without a printer
+	onPrint    func(actions.PrintEvent) // print job progress, sent to the mod
 }
 
 func optionsFromEnv(c config) options {
