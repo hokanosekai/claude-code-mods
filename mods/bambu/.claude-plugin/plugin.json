@@ -1,6 +1,6 @@
 {
   "name": "bambu",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live status of a Bambu Lab printer on your LAN: job, temperatures, AMS slots, in a side panel, the status line and tools for Claude. It also reads Bambu Studio presets, inspects 3MF files and slices models locally (writes only to the plugin data folder, sends nothing to the printer).",
   "author": {
     "name": "Hokanosekai",

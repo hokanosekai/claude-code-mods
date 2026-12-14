@@ -32,7 +32,7 @@ Options:
 | `nozzle` | Nozzle diameter used to filter presets, default `0.4` |
 | `bambu_studio_dir` | Bambu Studio settings folder. Empty: `~/.config/BambuStudio` (Linux), `~/Library/Application Support/BambuStudio` (macOS), `%APPDATA%\BambuStudio` (Windows) |
 | `slicer_path` | Bambu Studio executable. Empty: detected (`bambustudio` or `bambu-studio` in the PATH, an AppImage in `~/Applications` or `~`, the macOS and Windows install paths) |
-| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release (bambu-helper 0.1.0) and checks its sha256 |
+| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release (bambu-helper 0.2.0) and checks its sha256 |
 
 ## Usage
 
@@ -80,7 +80,7 @@ A small Go helper (`bambu-helper`) runs as a child of the mod. It connects to th
 
 ```
 cd mods/bambu/helper
-make dist VERSION=0.1.0
+make dist VERSION=0.2.0
 ```
 
 The helper needs Go 1.25 or later to build (paho 1.5.2); releases use Go 1.27.5.
