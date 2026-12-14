@@ -1,4 +1,4 @@
-import type { PrinterState } from '../types'
+import type { PrinterState, Slot } from '../types'
 import { emptyPrinter } from '../hooks/model'
 
 export const NOW = Date.UTC(2026, 11, 13, 18, 42, 0)
