@@ -42,6 +42,7 @@ const ERRORS: Record<string, string> = {
   file_changed: 'le fichier a changé depuis la confirmation : rien n’a été envoyé',
   plate_unsliced: 'cette plaque n’existe pas ou n’est pas slicée',
   unknown_slice: 'découpe inconnue du helper (perdue à son redémarrage) : redécoupe',
+  start_gcode_generic: 'le G-code de démarrage n’est pas celui de l’imprimante : redécoupe',
   external_refused: 'fichier non slicé ici : seul l’utilisateur peut l’imprimer avec /bambu print',
   offline: 'l’imprimante n’est pas connectée',
   send_unknown: 'commande peut-être envoyée, vérifie l’imprimante',

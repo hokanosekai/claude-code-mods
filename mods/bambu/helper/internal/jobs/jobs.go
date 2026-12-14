@@ -48,6 +48,9 @@ type Config struct {
 	Run        func(ctx context.Context, b slicer.Binary, p slicer.Plan, parent []string, progress func(int, string)) (*slicer.Result, error)
 }
 
+// StartGenericWarning is the blocking warning of a slice whose G-code never loads a filament: it cannot be sent.
+const StartGenericWarning = "start_gcode_generic: the G-code has no filament load (M620 S) before the first layer, the printer's start G-code is missing: slice again"
+
 type Request struct {
 	Path      string
 	Machine   string
@@ -96,6 +99,9 @@ type Slice struct {
 	ID, JobID, Path, SHA256 string
 	Summary                 Summary
 	External                bool
+	// GenericStart: a plate's G-code does not load a filament before its first layer (the printer's start G-code
+	// is missing). Such a slice is never sent.
+	GenericStart bool
 }
 
 type Manager struct {
@@ -468,8 +474,20 @@ func (m *Manager) run(id string, bin slicer.Binary, plan slicer.Plan, machine, p
 	if zero {
 		s.Warnings = append(s.Warnings, "grams are 0: the filament density is unknown, weights are not reliable")
 	}
+	generic := false
+	for _, p := range in.Plates {
+		if !p.Sliced {
+			continue
+		}
+		if ok, err := threemf.StartLoadsFilament(out, p.Index, threemf.DefaultLimits); err != nil || !ok {
+			generic = true
+		}
+	}
+	if generic {
+		s.Warnings = append(s.Warnings, StartGenericWarning)
+	}
 	m.mu.Lock()
-	m.slices[s.SliceID] = &Slice{ID: s.SliceID, JobID: id, Path: out, SHA256: sum, Summary: *s}
+	m.slices[s.SliceID] = &Slice{ID: s.SliceID, JobID: id, Path: out, SHA256: sum, Summary: *s, GenericStart: generic}
 	m.mu.Unlock()
 	m.finish(id, &Status{JobID: id, State: "done", Percent: 100, Message: "done", Result: s})
 }

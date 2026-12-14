@@ -16,6 +16,7 @@ import { toPrintTask } from './repliesActions'
 import { prints, armTicker, failRunningPrints, failRunningSlices, markStale, newGeneration, printer, putPrint, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
 import { flush, noteSent, notePrintFailed, turnEvent, watchStep, watchTick } from './watch'
 import { env as watchEnv } from './watch'
+import { loadHms, setStudioDir } from './hms'
 import { labelOf } from './report'
 import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
@@ -42,6 +43,7 @@ async function resolveHelper($: EngineInterface, cfg: Config): Promise<{ path: s
 export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: readonly string[]): Promise<void> {
   if (ev.t === 'state' && ev.state.id === PRINTER_ID) {
     const before = await printer($)
+    if (ev.state.errors.length > 0) await loadHms($, ev.state.model) // before the panel draws the meaning
     await putPrinter($, ev.state)
     await watchStep($, before, ev.state).catch(() => {})
   }
@@ -125,6 +127,7 @@ export async function runToolHook($: EngineInterface, e: { tool: string }, next:
     const name = e.tool.slice(PREFIX.length) as ToolName
     if (name !== 'bambu_status' && name !== 'bambu_ams') return await runHelperTool($, name, e as unknown as Record<string, unknown>)
     const [p, h, now] = await Promise.all([printer($), readHelper($), $.clock.now()])
+    if (name === 'bambu_status' && p && p.errors.length > 0) await loadHms($, p.model)
     return runTool(name, p, h, now)
   } catch {
     return { result: 'bambu: erreur interne' }
@@ -165,6 +168,7 @@ export async function onCommand($: EngineInterface, e: { args?: string; origin?:
 
 export const register: Register = (on, options) => {
   const cfg = configOf(options)
+  setStudioDir(cfg.studioDir)
   // Set at every load, so a reload keeps the option; whether a person is at the prompt is learned at session.start.
   watchEnv.notify = cfg.notify !== false
 
@@ -198,11 +202,13 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__bambu__bambu_resume' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_stop' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_set_temp' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_error_info' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_set_ams_slot' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_presets' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_preset_detail' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_error_info' }, toolCheck as any)
 
   on('tool.check', { tool: 'mcp__bambu__bambu_inspect_3mf' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_analyze' }, toolCheck as any)

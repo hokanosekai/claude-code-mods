@@ -57,12 +57,23 @@ func (l *Library) Flatten(k Kind, name string) (*Flat, error) {
 	}
 	f := &Flat{Kind: k, Name: chain[0].Name, Origin: chain[0].Origin, Values: map[string]json.RawMessage{}, From: map[string]string{}}
 	for i := len(chain) - 1; i >= 0; i-- {
-		for key, v := range chain[i].Values {
+		p := chain[i]
+		// Machine G-codes of Studio 2.x live in `<name> template <key>.json`: they belong to this level, below
+		// the keys the level sets itself.
+		if k == Machine {
+			for key, v := range l.templates[p.Origin][p.Name] {
+				if _, own := p.Values[key]; !own {
+					f.Values[key] = v
+					f.From[key] = p.Name
+				}
+			}
+		}
+		for key, v := range p.Values {
 			if key == "inherits" {
 				continue
 			}
 			f.Values[key] = v
-			f.From[key] = chain[i].Name
+			f.From[key] = p.Name
 		}
 	}
 	for _, p := range chain {

@@ -540,3 +540,21 @@ func TestOldJobFoldersBeyondMaxJobsAreRemovedAtStart(t *testing.T) {
 		t.Fatal("a folder that is not a job id must stay")
 	}
 }
+
+func TestSliceWithoutFilamentLoadIsMarkedBlocked(t *testing.T) {
+	g := setup(t, "generic", nil)
+	id, _ := g.m.Start(g.req())
+	st := wait(t, g.m, id)
+	if st.State != "done" || len(st.Result.Warnings) != 1 || !strings.HasPrefix(st.Result.Warnings[0], "start_gcode_generic") {
+		t.Fatalf("%+v", st)
+	}
+	if s, ok := g.m.Slice(st.Result.SliceID); !ok || !s.GenericStart {
+		t.Fatalf("slice not marked: %+v", s)
+	}
+	ok := setup(t, "ok", nil)
+	id, _ = ok.m.Start(ok.req())
+	st = wait(t, ok.m, id)
+	if s, _ := ok.m.Slice(st.Result.SliceID); s.GenericStart || len(st.Result.Warnings) != 0 {
+		t.Fatalf("a normal slice must not be marked: %+v", st.Result.Warnings)
+	}
+}

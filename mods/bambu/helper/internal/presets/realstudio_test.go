@@ -3,7 +3,9 @@
 package presets
 
 import (
+	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -80,5 +82,21 @@ func TestRealMachineForModel(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("%q not listed as compatible", name)
+	}
+}
+
+func TestRealP1SMachineStartGcodeIsThePrinters(t *testing.T) {
+	l := realLib(t)
+	name, _ := MachineName("P1S", "0.4")
+	f, err := l.Flatten(Machine, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s string
+	if err := json.Unmarshal(f.Values["machine_start_gcode"], &s); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(s, ";===== machine: P1S") {
+		t.Fatalf("machine_start_gcode starts with %.60q", s)
 	}
 }

@@ -5,7 +5,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { PrinterState } from '../types'
 import { confirm, question } from './confirm'
-import { matchFilaments } from './match'
+import { matchChosen, matchFilaments } from './match'
 import type { Match } from './match'
 import { preflight } from './preflight'
 import { LABEL, recapPause, recapPrint, recapSlot, recapStop, recapTemp, sliceOf } from './recap'
@@ -20,7 +20,7 @@ export type ActionSpec =
   | { kind: 'pause' | 'resume' | 'stop' }
   | { kind: 'temp'; target: 'nozzle' | 'bed'; celsius: number }
   | { kind: 'ams_slot'; slot: number; filamentPreset: string; color?: string }
-  | { kind: 'print'; sliceId: string; plate: number }
+  | { kind: 'print'; sliceId: string; plate: number; slots?: number[] } // slots: one global tray id per filament, chosen by the caller
 
 // Where the request came from: a tool call of Claude, a command the person typed, a button of the panel.
 export type Source = 'tool' | 'command' | 'button'
@@ -40,15 +40,17 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 type PrintPlan = { preview: Preview; match: Match; useAms: boolean; warns: string[] }
 
 // What a print needs besides the slice: the 3MF's own view of itself and where each of its filaments will come from.
-async function planPrint($: EngineInterface, sliceId: string, plate: number, p: PrinterState): Promise<PrintPlan | string> {
+async function planPrint($: EngineInterface, sliceId: string, plate: number, p: PrinterState, slots?: number[]): Promise<PrintPlan | string> {
   const o = await rpcCall($, 'print.preview', { sliceId })
   if (!o.ok) return errorReport(o.error, true)
   const preview = toPreview(o.result)
   if (!preview) return 'bambu: réponse du helper illisible'
   if (!preview.inspect.plates.some(x => x.index === plate && x.sliced)) return `bambu: la plaque ${plate} n’existe pas ou n’est pas slicée`
-  const match = matchFilaments(preview.inspect.filaments, p)
+  const fil = preview.inspect.filaments
+  if (slots && slots.length !== fil.length) return `bambu: amsSlots a ${slots.length} entrées, la plaque a ${fil.length} filament(s) : une entrée par filament, dans l’ordre du 3MF`
+  const match = slots ? matchChosen(fil, p, slots) : matchFilaments(fil, p)
   const missing = match.picks.filter(x => x.slot === null)
-  if (missing.length > 0) return `bambu: refus, ${missing.map(x => `le filament ${x.id} n’a aucun slot compatible chargé`).join(' ; ')}`
+  if (missing.length > 0) return `bambu: refus, ${missing.map(x => `le filament ${x.id} n’a aucun slot ${slots ? 'chargé (slot choisi vide ou absent)' : 'compatible chargé'}`).join(' ; ')}`
   const warns: string[] = []
   const model = preview.inspect.model
   if (model && !norm(model).includes(norm(p.model))) warns.push(`3MF prévu pour ${model}, imprimante ${p.model}`)
@@ -117,7 +119,7 @@ async function runActionLocked($: EngineInterface, spec: ActionSpec, source: Sou
 
   let plan: PrintPlan | null = null
   if (spec.kind === 'print') {
-    const r = await planPrint($, spec.sliceId, spec.plate, p)
+    const r = await planPrint($, spec.sliceId, spec.plate, p, spec.slots)
     if (typeof r === 'string') return { result: r }
     plan = r
   }
@@ -139,11 +141,12 @@ async function runActionLocked($: EngineInterface, spec: ActionSpec, source: Sou
     const again = preflight(spec.kind, p2, now2, slot)
     let changed = again.join(' ; ')
     if (!changed && spec.kind === 'print' && p2) {
-      const re = await planPrint($, spec.sliceId, spec.plate, p2)
+      const re = await planPrint($, spec.sliceId, spec.plate, p2, spec.slots)
       if (typeof re === 'string') changed = re.replace(/^bambu: /, '')
       else if (prepared.summary.kind === 'print' && re.preview.sha256 !== prepared.summary.sha256) changed = 'le fichier a changé'
       else if (JSON.stringify(re.match.amsMapping) !== JSON.stringify(plan?.match.amsMapping)) changed = 'l’AMS a changé depuis le récapitulatif'
     }
+    if (!changed && spec.kind === 'print' && p2 && spec.slots && spec.slots.some(g => slotContent(p2, g) !== slotContent(p, g))) changed = 'le contenu d’un slot choisi a changé'
     if (!changed && spec.kind === 'temp' && spec.target === 'nozzle' && p2 && activeFilamentId(p2) !== activeFilamentId(p)) changed = 'le filament actif a changé'
     if (!changed && spec.kind === 'ams_slot' && p2 && slotContent(p2, spec.slot) !== slotContent(p, spec.slot)) changed = 'le contenu du slot a changé'
     if (changed) return refuse(`l’état a changé depuis le récapitulatif (${changed}), rien n’a été envoyé`)

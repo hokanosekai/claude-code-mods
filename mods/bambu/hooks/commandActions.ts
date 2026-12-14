@@ -9,7 +9,7 @@ import { errorReport } from './report'
 import { rpcCall } from './rpc'
 
 export const ACTION_COMMANDS = ['print', 'pause', 'resume', 'stop', 'temp', 'ams-slot'] as const
-export const USAGE_PRINT = 'usage : /bambu print <fichier.3mf> [plaque]'
+export const USAGE_PRINT = 'usage : /bambu print <fichier.3mf> [plaque] [slots=ID,ID,...] (un id par filament : AMS*4+slot, ext pour la bobine externe)'
 export const USAGE_TEMP = 'usage : /bambu temp buse|plateau <°C> (0 éteint)'
 export const USAGE_SLOT = 'usage : /bambu ams-slot <slot global> "<preset de filament>" [couleur RRGGBB]'
 
@@ -21,7 +21,7 @@ export function words(s: string): string[] {
   return out
 }
 
-export type Parsed = { spec: ActionSpec } | { print: { path: string; plate: number } } | { error: string }
+export type Parsed = { spec: ActionSpec } | { print: { path: string; plate: number; slots?: number[] } } | { error: string }
 
 const COLOR = /^#?[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/
 
@@ -46,9 +46,17 @@ export function parseAction(sub: string, rest: string): Parsed {
       return preset === '' || preset.length > 200 ? { error: USAGE_SLOT } : { spec: { kind: 'ams_slot', slot, filamentPreset: preset, color } }
     }
     case 'print': {
-      const plate = w[1] === undefined ? 1 : Number(w[1])
-      if (w.length < 1 || w.length > 2 || !Number.isInteger(plate) || plate < 1 || plate > 999) return { error: USAGE_PRINT }
-      return { print: { path: w[0] as string, plate } }
+      const sw = w.filter((x, i) => i > 0 && /^slots=/i.test(x))
+      const pos = w.filter(x => !/^slots=/i.test(x) || x === w[0])
+      const plate = pos[1] === undefined ? 1 : Number(pos[1])
+      if (pos.length < 1 || pos.length > 2 || sw.length > 1 || !Number.isInteger(plate) || plate < 1 || plate > 999) return { error: USAGE_PRINT }
+      let slots: number[] | undefined
+      if (sw[0] !== undefined) {
+        const items = sw[0].slice(6).split(',')
+        slots = items.map(x => (/^ext(ernal)?$/i.test(x) ? 254 : /^\d{1,3}$/.test(x) ? Number(x) : -1))
+        if (items.length > 16 || slots.some(g => !((g >= 0 && g < 128) || g === 254))) return { error: USAGE_PRINT }
+      }
+      return { print: { path: pos[0] as string, plate, ...(slots ? { slots } : {}) } }
     }
   }
   return { error: 'commande inconnue' }
@@ -66,5 +74,5 @@ export async function actionCommand($: EngineInterface, sub: string, rest: strin
   if (!o.ok) return errorReport(o.error, false)
   const staged = toStaged(o.result)
   if (!staged) return 'bambu: réponse du helper illisible'
-  return (await runAction($, { kind: 'print', sliceId: staged.sliceId, plate: p.print.plate }, 'command')).result
+  return (await runAction($, { kind: 'print', sliceId: staged.sliceId, plate: p.print.plate, ...(p.print.slots ? { slots: p.print.slots } : {}) }, 'command')).result
 }

@@ -9,6 +9,7 @@ import { notReady } from './command'
 import { PRINTER_ID, shownConnection } from './model'
 import { ago, connLabel, duration, hexColor, humidityText, jobLabel, remainText, tempsLine } from './render'
 import { duration as secDuration } from './report'
+import { meaningOf } from './hms'
 import { clean } from './sanitize'
 import { STALE_TICK_MS, snapshot } from './state'
 
@@ -160,7 +161,7 @@ export function renderPanel(
           ? <els.Client key="rail" module="./rail.tsx" width={width} height={1} props={{ active, width, color, dim: C.idle, marks: [], isMerge: false, mono: true }} />
           : <Text dimColor>{'─'.repeat(width)}</Text>}
         <Text dimColor={dim} wrap="truncate">{tempsLine(p)}</Text>
-        {p.errors.length > 0 ? <Text color="error" wrap="truncate">{`erreurs : ${p.errors.map(x => clean(x.code, 20)).join(', ')}`}</Text> : null}
+        {p.errors.length > 0 ? <Text color="error" wrap="truncate">{`erreurs : ${p.errors.map(x => clean(x.code, 20)).join(', ')}${p.errors[0] && (p.errors[0].label ?? meaningOf(p.errors[0].code)) ? ` · ${clean(p.errors[0].label ?? meaningOf(p.errors[0].code), 200)}` : ''}`}</Text> : null}
         {p.commands === 'refused_by_firmware' ? <Text color="warning" wrap="truncate">commandes refusées, mode développeur ?</Text> : null}
       </Box>
       {p.ams.map(amsCard)}

@@ -16,7 +16,18 @@ export async function runActionTool($: EngineInterface, name: ActionTool, args: 
       if (typeof args.sliceId !== 'string' || !SLICE_ID.test(args.sliceId) || !args.sliceId.startsWith('s_')) return refuse('sliceId invalide : utilise celui de bambu_slice_status')
       const plate = args.plate === undefined ? 1 : args.plate
       if (typeof plate !== 'number' || !Number.isInteger(plate) || plate < 1 || plate > 999) return refuse('plate : un entier de 1 à 999')
-      return runAction($, { kind: 'print', sliceId: args.sliceId, plate }, 'tool')
+      let slots: number[] | undefined
+      if (args.amsSlots !== undefined) {
+        const a = args.amsSlots
+        if (!Array.isArray(a) || a.length < 1 || a.length > 16) return refuse('amsSlots : 1 à 16 entrées, une par filament de la plaque')
+        slots = []
+        for (const e of a) {
+          const g = e === 'external' ? 254 : e
+          if (typeof g !== 'number' || !Number.isInteger(g) || !((g >= 0 && g < 128) || g === 254)) return refuse('amsSlots : chaque entrée est un id de slot (AMS*4+slot, 0 à 127) ou "external"')
+          slots.push(g)
+        }
+      }
+      return runAction($, { kind: 'print', sliceId: args.sliceId, plate, ...(slots ? { slots } : {}) }, 'tool')
     }
     case 'bambu_pause': return runAction($, { kind: 'pause' }, 'tool')
     case 'bambu_resume': return runAction($, { kind: 'resume' }, 'tool')

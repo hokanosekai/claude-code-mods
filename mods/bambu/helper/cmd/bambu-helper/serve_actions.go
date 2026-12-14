@@ -90,6 +90,9 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 		if !ok {
 			return nil, rpc.Errf("unknown_slice", "no such slice: the registry is lost when the helper restarts")
 		}
+		if sl.GenericStart {
+			return nil, rpc.Errf("start_gcode_generic", "the G-code does not start with the printer's start G-code (no filament load): slice again")
+		}
 		insp, err := threemf.InspectFile(sl.Path, threemf.DefaultLimits)
 		if err != nil {
 			return nil, rpc.Errf("source_refused", "%s", safefile.Reason(err, sl.Path))

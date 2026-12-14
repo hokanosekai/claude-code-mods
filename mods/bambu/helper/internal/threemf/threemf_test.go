@@ -260,3 +260,16 @@ func TestUnreadableSettingsWarnAndEncryptedEntriesAreRefused(t *testing.T) {
 		t.Fatalf("encrypted entry: %v", err)
 	}
 }
+
+func TestStartLoadsFilament(t *testing.T) {
+	for name, want := range map[string]bool{"ok_two_filaments.3mf": true, "generic_start.3mf": false} {
+		got, err := StartLoadsFilament(filepath.Join("testdata", name), 1, DefaultLimits)
+		if err != nil || got != want {
+			t.Errorf("%s: %v %v, want %v", name, got, err, want)
+		}
+	}
+	// an M620 S after the first layer does not count (generic_start.3mf has one), a missing plate is an error
+	if _, err := StartLoadsFilament(filepath.Join("testdata", "ok_two_filaments.3mf"), 2, DefaultLimits); err == nil {
+		t.Error("plate 2 does not exist")
+	}
+}
