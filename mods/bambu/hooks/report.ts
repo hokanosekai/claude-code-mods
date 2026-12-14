@@ -18,7 +18,7 @@ export const grams = (v: number | null): string => (v === null ? '--' : `${v.toF
 const ERRORS: Record<string, string> = {
   helper_gone: 'le helper ne tourne pas (/bambu restart)',
   timeout: 'le helper ne répond pas',
-  bad_params: 'paramètres refusés',
+  bad_params: 'paramètres refusés (par exemple un slot ou un filament absent de l’AMS actuel)',
   unknown_preset: 'preset inconnu ou illisible',
   override_refused: 'réglage refusé',
   source_refused: 'fichier refusé',
@@ -44,6 +44,7 @@ const ERRORS: Record<string, string> = {
   unknown_slice: 'découpe inconnue du helper (perdue à son redémarrage) : redécoupe',
   external_refused: 'fichier non slicé ici : seul l’utilisateur peut l’imprimer avec /bambu print',
   offline: 'l’imprimante n’est pas connectée',
+  send_unknown: 'commande peut-être envoyée, vérifie l’imprimante',
   send_failed: 'la commande n’a pas pu être envoyée',
   printer_refused: 'l’imprimante a refusé la commande',
   refused_by_firmware: 'commandes refusées : active le mode développeur (LAN) sur l’imprimante',

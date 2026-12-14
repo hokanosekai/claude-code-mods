@@ -3,6 +3,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { runAction } from './actions'
+import { SLICE_ID } from './repliesActions'
 import { refuse } from './report'
 
 export const ACTION_TOOLS = ['bambu_print', 'bambu_pause', 'bambu_resume', 'bambu_stop', 'bambu_set_temp', 'bambu_set_ams_slot'] as const
@@ -12,7 +13,7 @@ export async function runActionTool($: EngineInterface, name: ActionTool, args: 
   switch (name) {
     case 'bambu_print': {
       // Only a slice the helper made itself: a path or a file the helper did not slice is never accepted here.
-      if (typeof args.sliceId !== 'string' || !/^s_[0-9a-f]{12}$/.test(args.sliceId)) return refuse('sliceId invalide : utilise celui de bambu_slice_status')
+      if (typeof args.sliceId !== 'string' || !SLICE_ID.test(args.sliceId) || !args.sliceId.startsWith('s_')) return refuse('sliceId invalide : utilise celui de bambu_slice_status')
       const plate = args.plate === undefined ? 1 : args.plate
       if (typeof plate !== 'number' || !Number.isInteger(plate) || plate < 1 || plate > 999) return refuse('plate : un entier de 1 à 999')
       return runAction($, { kind: 'print', sliceId: args.sliceId, plate }, 'tool')

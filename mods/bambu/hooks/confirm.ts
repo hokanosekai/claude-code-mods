@@ -30,6 +30,8 @@ export async function confirm($: EngineInterface, q: string, label: string, head
   asking = true
   try {
     const answer = await $.ui.ask(q, { options: [CANCEL, label], header: header.slice(0, 12) })
+    // Free text under "Other" that is exactly the label counts as yes: typing the whole word is the person's own act,
+    // and nothing else (a close spelling, extra space, another option) passes.
     return answer === label ? { ok: true } : { ok: false, reason: REFUSED }
   } catch {
     return { ok: false, reason: NOBODY }

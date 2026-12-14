@@ -1,7 +1,9 @@
 // The text of the question for each action: what is really going to happen first, then the details.
-// Every line goes through confirm.question, which cleans and bounds it.
+// Every line goes through confirm.question, which cleans and bounds it. The first line holds the action and verified data
+// only; each value from a file or from the printer sits alone on its own line inside <untrusted>.
 import type { PrinterState, SliceJob } from '../types'
 import { duration } from './report'
+import { framed } from './sanitize'
 import type { Match } from './match'
 import type { Inspect3mf } from './replies3mf'
 import type { Summary } from './repliesActions'
@@ -19,11 +21,11 @@ export function sliceOf(jobs: Record<string, SliceJob>, sliceId: string) {
 
 export function recapStop(p: PrinterState): string[] {
   const j = p.job
-  return [`ARRÊTER l’impression sur ${who(p)} ? Elle ne pourra pas être reprise.`, `En cours : ${j.file ?? 'fichier inconnu'} · ${j.percent ?? 0} %`]
+  return [`ARRÊTER l’impression sur ${who(p)} ? Elle ne pourra pas être reprise.`, `En cours : ${framed(j.file ?? 'fichier inconnu')} · ${j.percent ?? 0} %`]
 }
 
 export function recapPause(p: PrinterState, resume: boolean): string[] {
-  return [`${resume ? 'REPRENDRE' : 'METTRE EN PAUSE'} l’impression sur ${who(p)} ?`, `En cours : ${p.job.file ?? 'fichier inconnu'} · ${p.job.percent ?? 0} %`]
+  return [`${resume ? 'REPRENDRE' : 'METTRE EN PAUSE'} l’impression sur ${who(p)} ?`, `En cours : ${framed(p.job.file ?? 'fichier inconnu')} · ${p.job.percent ?? 0} %`]
 }
 
 export function recapTemp(s: Extract<Summary, { kind: 'temp' }>, p: PrinterState): string[] {
@@ -39,22 +41,23 @@ export function recapTemp(s: Extract<Summary, { kind: 'temp' }>, p: PrinterState
 
 export function recapSlot(s: Extract<Summary, { kind: 'ams_slot' }>, p: PrinterState): string[] {
   return [
-    `RÉGLER ${slotName(s.slot)} sur ${who(p)} : ${s.filament} ?`,
-    `Type ${s.trayType} · id ${s.trayInfoIdx} · couleur #${s.color.slice(0, 6)} · buse ${s.tempMin} à ${s.tempMax} °C`,
+    `RÉGLER ${slotName(s.slot)} sur ${who(p)} ?`,
+    `Filament : ${framed(s.filament)}`,
+    `Réglage : ${framed(`${s.trayType} · id ${s.trayInfoIdx} · couleur #${s.color.slice(0, 6)}`)} · buse ${s.tempMin} à ${s.tempMax} °C`,
     'Ne déplace aucun filament : change seulement ce que l’imprimante croit avoir chargé.',
   ]
 }
 
 export function recapPrint(s: Extract<Summary, { kind: 'print' }>, p: PrinterState, inspect: Inspect3mf, m: Match, result: { plates: { index: number; timeSec: number | null; grams: number[] }[] } | null, warns: string[]): string[] {
-  const lines = [`IMPRIMER ${inspect.title || s.subtask} · plaque ${s.plate} · sha256 ${s.sha256.slice(0, 12)} sur ${who(p)} ?`]
+  const lines = [`IMPRIMER plaque ${s.plate} · sha256 ${s.sha256.slice(0, 12)} sur ${who(p)} ?`, `Fichier : ${framed(inspect.title || s.subtask)}`]
   lines.push(s.external ? 'Source : fichier non slicé ici, G-code non vérifié' : 'Source : tranché ici par Bambu Studio')
   const plate = result?.plates.find(x => x.index === s.plate)
   if (plate) lines.push(`Durée estimée ${duration(plate.timeSec)} · ${plate.grams.map(g => `${g.toFixed(1)} g`).join(' + ') || '--'}`)
   for (const pk of m.picks) {
     const f = inspect.filaments.find(x => x.id === pk.id)
-    lines.push(`Filament ${pk.id} ${f?.type ?? ''} ${f?.color ?? ''} -> ${pk.slot === null ? 'AUCUN SLOT' : slotName(pk.slot)} (${pk.note})`)
+    lines.push(`Filament ${pk.id} -> ${pk.slot === null ? 'AUCUN SLOT' : slotName(pk.slot)} : ${framed(`${f?.type ?? ''} ${f?.color ?? ''} (${pk.note})`)}`)
   }
-  for (const w of [...m.warnings, ...warns].slice(0, 5)) lines.push(`Attention : ${w}`)
+  for (const w of [...m.warnings, ...warns].slice(0, 5)) lines.push(`Attention : ${framed(w)}`)
   lines.push(`Le fichier est envoyé à l’imprimante, puis l’impression démarre (${s.useAms ? 'AMS' : 'bobine externe'}).`)
   return lines
 }

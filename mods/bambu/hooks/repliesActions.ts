@@ -13,9 +13,10 @@ export type Summary =
   | { kind: 'ams_slot'; slot: number; filament: string; trayType: string; trayInfoIdx: string; color: string; tempMin: number; tempMax: number }
   | { kind: 'print'; sliceId: string; sha256: string; plate: number; external: boolean; useAms: boolean; amsMapping: number[]; subtask: string }
 
-export type Prepared = { token: string; ttlSec: number; summary: Summary }
+export type Prepared = { token: string; summary: Summary }
 
 const TOKEN = /^[0-9a-f]{16}$/
+// The one slice id shape: s_ is a slice made here, u_ a file the person staged.
 export const SLICE_ID = /^[su]_[0-9a-f]{12}$/
 
 function toSummary(kind: unknown, s: unknown): Summary | null {
@@ -50,15 +51,14 @@ function toSummary(kind: unknown, s: unknown): Summary | null {
 export function toPrepared(raw: unknown): Prepared | null {
   if (!isObj(raw) || typeof raw.token !== 'string' || !TOKEN.test(raw.token)) return null
   const summary = toSummary(raw.kind, raw.summary)
-  return summary ? { token: raw.token, ttlSec: index(raw.ttlSec) ?? 0, summary } : null
+  return summary ? { token: raw.token, summary } : null
 }
 
-export type Committed = { sent: boolean; acked: boolean; printId: string | null }
+export type Committed = { acked: boolean }
 
 export function toCommitted(raw: unknown): Committed | null {
   if (!isObj(raw)) return null
-  const printId = typeof raw.printId === 'string' && /^p_[0-9a-f]{12}$/.test(raw.printId) ? raw.printId : null
-  return { sent: raw.sent === true, acked: raw.acked === true, printId }
+  return { acked: raw.acked === true }
 }
 
 export type Preview = { sliceId: string; sha256: string; external: boolean; inspect: Inspect3mf }
@@ -70,7 +70,7 @@ export function toPreview(raw: unknown): Preview | null {
 }
 
 export function toStaged(raw: unknown): { sliceId: string; sha256: string } | null {
-  return isObj(raw) && typeof raw.sliceId === 'string' && /^u_[0-9a-f]{12}$/.test(raw.sliceId) && typeof raw.sha256 === 'string' && /^[0-9a-f]{64}$/.test(raw.sha256)
+  return isObj(raw) && typeof raw.sliceId === 'string' && SLICE_ID.test(raw.sliceId) && raw.sliceId.startsWith('u_') && typeof raw.sha256 === 'string' && /^[0-9a-f]{64}$/.test(raw.sha256)
     ? { sliceId: raw.sliceId, sha256: raw.sha256 }
     : null
 }

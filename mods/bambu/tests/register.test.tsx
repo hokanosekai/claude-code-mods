@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { notReady } from '../hooks/command'
-import { boot, onCommand, onEvent, runToolHook } from '../hooks/register'
+import { boot, onCommand, onEvent, register, runToolHook } from '../hooks/register'
+import { env as watchEnv } from '../hooks/watch'
 import { putPrinter } from '../hooks/state'
 import { read } from 'claude-code'
 import { helperAtom } from '../hooks/state'
@@ -97,4 +98,25 @@ test('a helper log line is cleaned and masked before it is logged', async () => 
   await onEvent($, { t: 'log', level: 'warn', msg: 'connect failed code 12345678\u{202e}\nbad' }, ['12345678'])
   await onEvent($, { t: 'log', level: 'info', msg: 'quiet' }, [])
   expect(seen.logs).toEqual(['bambu-helper: connect failed code *** bad'])
+})
+
+test('a reload keeps notify_claude: the option is read when the module loads, not only at session.start', () => {
+  register((() => {}) as any, { notify_claude: false } as any)
+  expect(watchEnv.notify).toBe(false)
+  register((() => {}) as any, {} as any)
+  expect(watchEnv.notify).toBe(true)
+})
+
+test('a write command that did not come from the person is refused before anything else', async () => {
+  const { $, w } = bare()
+  await putPrinter($, printing())
+  for (const origin of [{ kind: 'plugin', name: 'other' }, { kind: 'sdk' }, undefined]) {
+    for (const sub of ['print /x.3mf', 'pause', 'resume', 'stop', 'temp buse 200', 'ams-slot 0 "x"']) {
+      const r = await onCommand($, { command: 'bambu', args: sub, origin } as any)
+      expect(r.text).toContain('ne s’exécute que tapée par l’utilisateur')
+    }
+  }
+  expect(w.calls).toEqual([])
+  const typed = await onCommand($, { command: 'bambu', args: 'stop', origin: { kind: 'composer' } } as any)
+  expect(typed.text).not.toContain('ne s’exécute que')
 })

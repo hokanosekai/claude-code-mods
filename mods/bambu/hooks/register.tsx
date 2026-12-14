@@ -121,13 +121,19 @@ export async function runToolHook($: EngineInterface, e: { tool: string }, next:
   }
 }
 
-export async function onCommand($: EngineInterface, e: { args?: string }, cfg?: Config): Promise<{ text: string }> {
+export async function onCommand($: EngineInterface, e: { args?: string; origin?: { kind?: string } }, cfg?: Config): Promise<{ text: string }> {
   try {
     const raw = (e.args ?? '').trim()
-    const sub = raw.toLowerCase().split(/\s+/)[0] || 'panel'
-    const rest = raw.slice(sub.length).trim() // keeps the case: a path is case-sensitive
+    const m = /^(\S*)\s*([\s\S]*)$/.exec(raw) as RegExpExecArray
+    const sub = (m[1] as string).toLowerCase() || 'panel'
+    const rest = (m[2] as string).trim() // keeps the case: a path is case-sensitive
     if (sub === 'presets' || sub === 'inspect') return { text: await helperCommand($, sub, rest) }
-    if ((ACTION_COMMANDS as readonly string[]).includes(sub)) return { text: await actionCommand($, sub, rest) }
+    if ((ACTION_COMMANDS as readonly string[]).includes(sub)) {
+      // A write is the person's own act: a command run by another plugin or a peer (origin other than the person's Enter)
+      // is refused, so nothing but the person can print a file the helper did not slice.
+      if (e.origin?.kind !== 'composer') return { text: 'bambu : cette commande ne s’exécute que tapée par l’utilisateur, rien n’a été envoyé' }
+      return { text: await actionCommand($, sub, rest) }
+    }
     if (sub === 'restart') {
       if (!cfg) return { text: 'bambu : redémarrage indisponible' }
       void boot($, cfg).catch(() => {})
@@ -149,6 +155,8 @@ export async function onCommand($: EngineInterface, e: { args?: string }, cfg?: 
 
 export const register: Register = (on, options) => {
   const cfg = configOf(options)
+  // Set at every load, so a reload keeps the option; whether a person is at the prompt is learned at session.start.
+  watchEnv.notify = cfg.notify !== false
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)

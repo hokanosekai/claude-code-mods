@@ -5,6 +5,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { PrinterState, Wake, WakeKind, WatchState } from '../types'
+import { SLICE_ID } from './repliesActions'
 import { printer, updateWatch } from './state'
 
 // layer_num counts from 1: the first layer is done when the printer reports the second. To be confirmed on the real
@@ -19,8 +20,7 @@ const STARTED = ['PREPARE', 'RUNNING']
 const KEEP_RECENT = 3
 const PROGRESS: readonly WakeKind[] = ['first_layer', 'paused', 'connection_lost']
 
-export const SHORT = /^[su]_[0-9a-f]{12}$/
-export const shortJob = (id: string | null): string | null => (id !== null && SHORT.test(id) ? id.slice(0, 10) : null)
+export const shortJob = (id: string | null): string | null => (id !== null && SLICE_ID.test(id) ? id.slice(0, 10) : null)
 
 export type Detected = { next: WatchState; wakes: Wake[]; startWarning: boolean }
 
@@ -94,24 +94,35 @@ export const FIXED = /^\[bambu\] événement=[A-Z_]+( (code|job|progression|couc
 // model turn is running (the main loop's turn.start and turn.complete).
 export const env = { notify: true, interactive: true, busy: false }
 
+// Taken before the first await and released on every way out: two flushes never run side by side, so one free turn
+// can never carry two wake-ups.
+let flushing = false
+
 // Submits the first waiting wake-up when the session is free. One per call: the next goes out when its turn completes.
 export async function flush($: EngineInterface): Promise<void> {
-  if (!env.notify || !env.interactive || env.busy) return
-  let next: Wake | undefined
-  await updateWatch($, w => {
-    next = w.queue[0]
-    return next ? { ...w, queue: w.queue.slice(1) } : w
-  })
-  if (!next) return
-  const msg = render(next)
-  if (!FIXED.test(msg)) return // never reached: render only builds fixed text; the check is the last line of defense
-  env.busy = true // the turn this starts; turn.complete frees it
-  const sent = next
-  // Not awaited: a hook that awaits its own submission can hang. A refusal puts the wake-up back in front.
-  void $.prompt.submit({ text: msg }).catch(async () => {
-    env.busy = false
-    await updateWatch($, w => ({ ...w, queue: [sent, ...w.queue] })).catch(() => {})
-  })
+  if (flushing || !env.notify || !env.interactive || env.busy) return
+  flushing = true
+  try {
+    let next: Wake | undefined
+    await updateWatch($, w => {
+      next = w.queue[0]
+      return next ? { ...w, queue: w.queue.slice(1) } : w
+    })
+    if (!next) return
+    const msg = render(next)
+    if (!FIXED.test(msg)) return // never reached: render only builds fixed text; the check is the last line of defense
+    env.busy = true // the turn this starts; turn.complete frees it
+    const sent = next
+    const putBack = async () => {
+      env.busy = false
+      await updateWatch($, w => ({ ...w, queue: [sent, ...w.queue] })).catch(() => {})
+    }
+    // Not awaited: a hook that awaits its own submission can hang. A refusal (a rejection, or a resolved `{ drop }`:
+    // the prompt did not enter) puts the wake-up back in front and frees the session flag.
+    void $.prompt.submit({ text: msg }).then(r => (typeof (r as { drop?: unknown } | undefined)?.drop === 'string' ? putBack() : undefined), putBack)
+  } finally {
+    flushing = false
+  }
 }
 
 // Called on every state event: detect, store, warn, deliver.
@@ -150,4 +161,9 @@ export async function noteSent($: EngineInterface): Promise<void> {
 export async function noteOwnPause($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   await updateWatch($, w => ({ ...w, ownPauseAt: now }))
+}
+
+// The pause was not sent after all: forget it.
+export async function clearOwnPause($: EngineInterface): Promise<void> {
+  await updateWatch($, w => ({ ...w, ownPauseAt: null }))
 }

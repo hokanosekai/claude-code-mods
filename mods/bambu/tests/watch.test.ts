@@ -170,6 +170,29 @@ describe('delivery', () => {
     expect(submitted.length).toBe(1) // nothing more, and busy: waits
   })
 
+  test('a submission the engine drops (resolved with drop) puts the wake-up back and frees the flag', async () => {
+    const { $ } = wired(() => ({ result: {} }), {}, { prompt: { submit: async () => ({ drop: 'busy' }) }, ui: { toast: () => {} } })
+    env.notify = env.interactive = true
+    env.busy = false
+    await watchStep($, null, st('RUNNING', { layer: 1 }))
+    await watchStep($, st('RUNNING'), st('FINISH'))
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+    expect((await watchState($)).queue.map(x => x.kind)).toEqual(['finish'])
+    expect(env.busy).toBe(false)
+  })
+
+  test('two flushes at once deliver exactly one wake-up', async () => {
+    const { $, submitted } = rig()
+    env.busy = true
+    await watchStep($, null, st('RUNNING', { layer: 5 }))
+    await watchStep($, st('RUNNING', { layer: 5 }), st('RUNNING', { layer: 5 }, { errors: [{ code: '0300_0100_0001_0001', label: null }] }))
+    expect((await watchState($)).queue.length).toBe(2)
+    env.busy = false
+    await Promise.all([flush($), flush($), flush($)])
+    expect(submitted.length).toBe(1)
+    expect((await watchState($)).queue.length).toBe(1)
+  })
+
   test('no interactive session or notify off: nothing is submitted and nothing queues, but the panel still has it', async () => {
     for (const off of ['interactive', 'notify'] as const) {
       const { $, submitted } = rig()

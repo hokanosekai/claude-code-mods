@@ -72,7 +72,7 @@ export const SPECS = [
   {
     name: 'bambu_slice',
     description:
-      'Slice a model with Bambu Studio on this computer: a model file (.stl, .obj, .3mf, .step, .stp: one filament for all but a 3MF, which takes several). Needs the names of a machine, a process and filament presets (see bambu_presets). Optional overrides, each with a reason, are limited to the whitelist listed by bambu_preset_detail. It starts a job and returns its id: follow it with bambu_slice_status. Nothing is sent to the printer.' + FRAME,
+      'Slice a model with Bambu Studio on this computer: a model file (.stl, .obj, .3mf, .step, .stp: one filament for all but a 3MF, which takes several). Needs the names of a machine, a process and filament presets (see bambu_presets). Optional overrides, each with a reason, are limited to the whitelist listed by bambu_preset_detail. It starts a job and returns its id: follow it with bambu_slice_status. Slicing sends nothing to the printer; printing is a separate step (bambu_print) that the person must confirm.' + FRAME,
     inputSchema: {
       type: 'object',
       properties: {
@@ -157,7 +157,7 @@ export const SPECS = [
 
 export type ToolName = (typeof SPECS)[number]['name']
 export const NAMES: ReadonlySet<string> = new Set(SPECS.map(s => PREFIX + s.name))
-// Allowed without the engine's own prompt: all of them. bambu_slice writes only under CLAUDE_PLUGIN_DATA and sends nothing to the printer;
+// Allowed without the engine's own prompt: all of them. bambu_slice writes only under CLAUDE_PLUGIN_DATA and sends nothing to the printer itself;
 // the six action tools ask the person themselves, in their handler (runAction), which is the gate that counts.
 export const EXPOSED: ReadonlySet<string> = NAMES
 

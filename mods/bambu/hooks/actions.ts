@@ -4,17 +4,17 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { PrinterState } from '../types'
-import { confirm, isAsking, question } from './confirm'
+import { confirm, question } from './confirm'
 import { matchFilaments } from './match'
 import type { Match } from './match'
-import { type ActionKind, preflight } from './preflight'
+import { preflight } from './preflight'
 import { LABEL, recapPause, recapPrint, recapSlot, recapStop, recapTemp, sliceOf } from './recap'
 import { toCommitted, toPrepared, toPreview } from './repliesActions'
 import type { Preview, Summary } from './repliesActions'
 import { errorReport, refuse } from './report'
 import { rpcCall } from './rpc'
 import { printer, slices } from './state'
-import { beginWatch, noteOwnPause } from './watch'
+import { beginWatch, clearOwnPause, noteOwnPause } from './watch'
 
 export type ActionSpec =
   | { kind: 'pause' | 'resume' | 'stop' }
@@ -74,7 +74,9 @@ function recapOf(s: Summary, p: PrinterState, plan: PrintPlan | null, jobs: Awai
     case 'resume': return recapPause(p, true)
     case 'temp': return recapTemp(s, p)
     case 'ams_slot': return recapSlot(s, p)
-    case 'print': return plan ? recapPrint(s, p, plan.preview.inspect, plan.match, sliceOf(jobs, s.sliceId), plan.warns) : ['IMPRIMER ?']
+    case 'print':
+      if (!plan) throw new Error('print without a plan') // unreachable: runAction plans every print before preparing it
+      return recapPrint(s, p, plan.preview.inspect, plan.match, sliceOf(jobs, s.sliceId), plan.warns)
   }
 }
 
@@ -83,14 +85,30 @@ async function cancel($: EngineInterface, token: string): Promise<void> {
   await rpcCall($, 'action.cancel', { token }).catch(() => undefined)
 }
 
+// What the helper prepared must be what was asked: same kind and same key values.
+function sameAsSpec(spec: ActionSpec, s: Summary): boolean {
+  if (spec.kind !== s.kind) return false
+  switch (s.kind) {
+    case 'temp': return spec.kind === 'temp' && s.target === spec.target && s.celsius === spec.celsius
+    case 'ams_slot': return spec.kind === 'ams_slot' && s.slot === spec.slot
+    case 'print': return spec.kind === 'print' && s.sliceId === spec.sliceId && s.plate === spec.plate
+    default: return true
+  }
+}
+
+// What is loaded in a slot, as the printer reports it: a change of it between the recap and the answer is refused.
+function slotContent(p: PrinterState, g: number): string {
+  const s = g === 254 ? p.external : p.ams.flatMap(a => a.slots).find(x => x.global === g)
+  return s ? JSON.stringify([s.empty, s.type, s.brand, s.color, s.presetId]) : ''
+}
+
 // What the person reads after a success: honest about a command the printer did not confirm.
 function done(spec: ActionSpec, acked: boolean): string {
   const what = { pause: 'pause envoyée', resume: 'reprise envoyée', stop: 'arrêt envoyé', temp: 'température envoyée', ams_slot: 'réglage du slot envoyé', print: 'impression envoyée' }[spec.kind]
   return `bambu: ${what}${acked ? ', confirmée par l’imprimante' : ', envoyée mais l’imprimante ne l’a pas confirmée (regarde son écran)'}`
 }
 
-export async function runAction($: EngineInterface, spec: ActionSpec, source: Source): Promise<{ result: string }> {
-  if (isAsking()) return refuse('une autre confirmation bambu est déjà en attente, rien n’a été envoyé')
+async function runActionLocked($: EngineInterface, spec: ActionSpec, source: Source): Promise<{ result: string }> {
   const slot = spec.kind === 'ams_slot' ? spec.slot : undefined
   const now = await $.clock.now()
   const p = await printer($)
@@ -112,6 +130,7 @@ export async function runAction($: EngineInterface, spec: ActionSpec, source: So
   // The helper holds one prepared action at a time: every path that does not reach commit tells it to forget the token.
   let committed = false
   try {
+    if (!sameAsSpec(spec, prepared.summary)) return refuse('le helper a préparé autre chose que la demande, rien n’a été envoyé')
     const verdict = await confirm($, question(recapOf(prepared.summary, p, plan, await slices($))), LABEL[spec.kind], spec.kind === 'print' ? 'Imprimer' : 'Bambu')
     if (!verdict.ok) return refuse(verdict.reason)
     // The answer can take minutes: what was true at the recap must still be true now.
@@ -122,22 +141,42 @@ export async function runAction($: EngineInterface, spec: ActionSpec, source: So
     if (!changed && spec.kind === 'print' && p2) {
       const re = await planPrint($, spec.sliceId, spec.plate, p2)
       if (typeof re === 'string') changed = re.replace(/^bambu: /, '')
+      else if (prepared.summary.kind === 'print' && re.preview.sha256 !== prepared.summary.sha256) changed = 'le fichier a changé'
       else if (JSON.stringify(re.match.amsMapping) !== JSON.stringify(plan?.match.amsMapping)) changed = 'l’AMS a changé depuis le récapitulatif'
     }
+    if (!changed && spec.kind === 'temp' && spec.target === 'nozzle' && p2 && activeFilamentId(p2) !== activeFilamentId(p)) changed = 'le filament actif a changé'
+    if (!changed && spec.kind === 'ams_slot' && p2 && slotContent(p2, spec.slot) !== slotContent(p, spec.slot)) changed = 'le contenu du slot a changé'
     if (changed) return refuse(`l’état a changé depuis le récapitulatif (${changed}), rien n’a été envoyé`)
     committed = true
   } finally {
     if (!committed) await cancel($, token)
   }
 
+  // Our own pause is not news: noted before the command goes out (the report can arrive first), undone if it failed.
+  if (spec.kind === 'pause') await noteOwnPause($)
   const res = await rpcCall($, 'action.commit', { token }, 20_000)
-  if (!res.ok) return { result: errorReport(res.error, source === 'tool') }
+  if (!res.ok) {
+    if (spec.kind === 'pause') await clearOwnPause($)
+    return { result: errorReport(res.error, source === 'tool') }
+  }
   const c = toCommitted(res.result)
   if (!c) return refuse('réponse du helper illisible')
-  if (spec.kind === 'pause') await noteOwnPause($)
   if (spec.kind === 'print') {
     await beginWatch($, spec.sliceId)
     return { result: `bambu: envoi lancé (téléversement puis démarrage). Le panneau montre l’avancement ; le mod te réveille par des messages « [bambu] événement=... » à la première couche, à la fin ou en cas de problème : réponds alors avec bambu_status, sans agir sur l’imprimante sans confirmation.` }
   }
   return { result: done(spec, c.acked) }
+}
+
+// One action at a time, from the first line to the end of the commit: taken before any await, released on every way out.
+let running = false
+
+export async function runAction($: EngineInterface, spec: ActionSpec, source: Source): Promise<{ result: string }> {
+  if (running) return refuse('une action est déjà en cours, rien n’a été envoyé')
+  running = true
+  try {
+    return await runActionLocked($, spec, source)
+  } finally {
+    running = false
+  }
 }
