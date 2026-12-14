@@ -69,6 +69,8 @@ func main() {
 		fmt.Println(version)
 	case "run":
 		code = run(ctx, c, mask)
+	case "probe":
+		code = probeMain(ctx, c, mask, os.Args[2:])
 	case "capture":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: bambu-helper capture <out.json>")
