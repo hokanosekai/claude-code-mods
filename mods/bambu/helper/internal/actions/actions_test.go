@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -541,5 +542,28 @@ func TestCancelNeedsTheRightToken(t *testing.T) {
 	r.m.Cancel(p.Token)
 	if r.m.cur != nil {
 		t.Fatal("the right token did not cancel")
+	}
+}
+
+func TestUploadFailureLogHasNoAddress(t *testing.T) {
+	reg, _ := registered(t)
+	addr := strings.Join([]string{"192", "0", "2", "7"}, ".") + ":990"
+	for _, e := range []error{
+		fmt.Errorf("ftps: data connect: dial tcp %s: connect: connection refused", addr),
+		fmt.Errorf("ftps: tls: %w", errors.New("read tcp 10.0.0.1:5000->"+addr+": i/o timeout")),
+		errors.New("something else to " + addr),
+	} {
+		var logs []string
+		r := newRig(t, reg, func(context.Context, string, io.Reader, int64, func(int64)) error { return e })
+		r.m.cfg.Log = func(s string) { logs = append(logs, s) }
+		p := prep(t, r, "print", `{"sliceId":"s_0123456789ab","plate":1,"amsMapping":[0,1]}`)
+		if _, err := r.m.Commit(context.Background(), p.Token); err != nil {
+			t.Fatal(err)
+		}
+		r.m.Wait(5 * time.Second)
+		line := strings.Join(logs, "\n")
+		if !strings.Contains(line, "upload failed: ") || regexp.MustCompile(`\d+\.\d+\.\d+\.\d+|:\d{2,5}`).MatchString(line) {
+			t.Fatalf("log line %q", line)
+		}
 	}
 }

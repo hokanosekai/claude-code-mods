@@ -261,3 +261,24 @@ func TestDetachWakesPendingWaiters(t *testing.T) {
 		t.Fatal("waiters not cleared")
 	}
 }
+
+func TestSendRefusesAZeroCommandWithoutPublishing(t *testing.T) {
+	ca := newCA(t)
+	b := startBroker(t, ca, true)
+	b.respond = printerSays("success", "")
+	r := &rec{}
+	g := NewGateway()
+	g.Timeout = 3 * time.Second
+	stop := online(t, g, r, opts(t, ca, b.addr, r))
+	defer stop()
+	before := len(b.reqs())
+	if _, err := g.Send(context.Background(), commands.Command{}); !errors.Is(err, ErrBadCommand) {
+		t.Fatalf("want ErrBadCommand, got %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	for _, q := range b.reqs()[before:] {
+		if !strings.Contains(q, `"command":"pushall"`) {
+			t.Fatalf("a zero command was published: %s", q)
+		}
+	}
+}

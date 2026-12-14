@@ -53,6 +53,9 @@ func (o *Options) timeout() time.Duration {
 
 // Dial connects, completes the TLS handshake first (implicit FTPS), reads the greeting and logs in.
 func Dial(ctx context.Context, o Options) (*Client, error) {
+	if o.TLS == nil {
+		return nil, fmt.Errorf("%w: no TLS config", ErrFTPS)
+	}
 	cfg := o.TLS.Clone()
 	cfg.ServerName = o.ServerName
 	cfg.ClientSessionCache = tls.NewLRUClientSessionCache(4)

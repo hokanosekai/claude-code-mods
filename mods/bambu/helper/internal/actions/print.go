@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"regexp"
+	"strings"
 
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/bridge"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/commands"
@@ -197,7 +199,7 @@ func (m *Manager) runPrint(id string, j *printJob) {
 		}
 	})
 	if err != nil {
-		m.cfg.Log("upload failed: " + err.Error())
+		m.cfg.Log("upload failed: " + uploadKind(err))
 		if m.cfg.Ctx.Err() != nil {
 			m.fail(id, "cancelled", "the helper is stopping: nothing was started")
 		} else {
@@ -236,4 +238,19 @@ func (m *Manager) runPrint(id string, j *printJob) {
 	default:
 		m.cfg.Emit(PrintEvent{PrintID: id, Phase: "sent", Percent: 100, Acked: out.Acked})
 	}
+}
+
+var kindRe = regexp.MustCompile(`^ftps: [A-Za-z ]{1,24}$`)
+
+// uploadKind keeps the stage of an upload error ("ftps: data connect", "ftps: tls") and drops the rest: the
+// text of a network error carries the printer's address, which the log must not.
+func uploadKind(err error) string {
+	s := err.Error()
+	if i := strings.Index(s[min(len("ftps: "), len(s)):], ":"); i >= 0 {
+		s = s[:i+min(len("ftps: "), len(s))]
+	}
+	if kindRe.MatchString(s) {
+		return s
+	}
+	return "error"
 }

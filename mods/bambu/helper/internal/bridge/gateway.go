@@ -19,6 +19,9 @@ import (
 // ErrOffline: there is no live MQTT session to publish on.
 var ErrOffline = errors.New("no live session with the printer")
 
+// ErrBadCommand: the command is a zero value (no sequence id or no payload): nothing is published.
+var ErrBadCommand = errors.New("empty command")
+
 // ErrUnconfirmed: the command was published but the wait for its answer ended without one (the caller gave up, or
 // the connection dropped). The printer may or may not have acted on it. A command that was never published is
 // another error.
@@ -163,6 +166,9 @@ func (g *Gateway) deliver(a commands.Ack) {
 func (g *Gateway) Send(ctx context.Context, cmd commands.Command) (Outcome, error) {
 	if g == nil {
 		return Outcome{}, ErrOffline
+	}
+	if cmd.Seq() == "" || len(cmd.Payload()) == 0 {
+		return Outcome{}, ErrBadCommand
 	}
 	ch := make(chan commands.Ack, 1)
 	g.mu.Lock()

@@ -31,6 +31,7 @@ type server struct {
 	stall      time.Duration // wait this long before the 226
 	sizeSkew   int64         // added to the size SIZE reports
 	maxVersion uint16
+	dataCert   *tls.Certificate // when set, the data port presents this certificate on a fresh TLS config (no shared tickets)
 }
 
 func start(t *testing.T, ca *tlsbambu.TestCA, cn string, mod func(*server)) *server {
@@ -109,7 +110,11 @@ func (s *server) control(c net.Conn, cfg *tls.Config) {
 				say("425 no data")
 				continue
 			}
-			tc := tls.Server(dc, cfg)
+			dcfg := cfg
+			if s.dataCert != nil {
+				dcfg = &tls.Config{Certificates: []tls.Certificate{*s.dataCert}}
+			}
+			tc := tls.Server(dc, dcfg)
 			if err := tc.Handshake(); err != nil {
 				say("425 tls")
 				continue
@@ -320,5 +325,40 @@ func TestCancelledContextEndsAnUploadAtOnce(t *testing.T) {
 		}
 	case <-time.After(1500 * time.Millisecond):
 		t.Fatal("the upload did not stop on cancel")
+	}
+}
+
+func TestDataChannelWithAWrongCertificateIsRefused(t *testing.T) {
+	ca := newCA(t)
+	wrongCN, err := ca.Leaf("99X99X999999")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := newCA(t).Leaf(serial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, cert := range map[string]tls.Certificate{"wrong CN": wrongCN, "untrusted chain": foreign} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t, ca, serial, func(s *server) { s.dataCert = &cert })
+			c, err := Dial(context.Background(), opts(t, ca, s.addr))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			err = c.Store(context.Background(), "a.3mf", strings.NewReader("secret-bytes"), 12, nil)
+			if err == nil || !strings.Contains(err.Error(), "data tls") {
+				t.Fatalf("want a data tls refusal, got %v", err)
+			}
+			if len(s.stored) != 0 {
+				t.Fatal("nothing may be stored")
+			}
+		})
+	}
+}
+
+func TestDialRefusesANilTLSConfig(t *testing.T) {
+	if _, err := Dial(context.Background(), Options{Addr: "127.0.0.1:1", User: "bblp", Password: pass, ServerName: serial}); err == nil || !strings.Contains(err.Error(), "TLS") {
+		t.Fatalf("want an error for a missing TLS config, got %v", err)
 	}
 }
