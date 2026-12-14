@@ -6,3 +6,4 @@ mods/*/.claude-plugin/types/
 .superpowers/
 .worktrees/
 mods/bambu/helper/dist/
+.claude/worktrees/
