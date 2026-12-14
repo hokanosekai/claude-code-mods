@@ -31,7 +31,17 @@ When the print starts, the mod wakes you with fixed messages: first layer, finis
 
 On a wake-up, call `bambu_status` and summarise for the user. Never start a new action on your own because of a wake-up: propose it and wait.
 
-## Errors
+## Erreurs
+
+When a wake-up reports an error (`événement=ERROR code=...`) or `bambu_status` shows an `Erreur` line, the wake-up carries only the code: call `bambu_status` (or `bambu_error_info` with the code) to read what it means, taken from the Bambu Studio tables.
+
+1. Explain it to the user in plain words, with the likely fix from the text.
+2. Classify it. Blocking, risk to the print or the machine: nozzle clog, spaghetti or detached print, heater or thermal fault, door or cover open, a motion or sensor fault. Recoverable: filament runout, AMS feed resistance, a first-layer inspection warning, a filament to reload.
+3. For a blocking one, propose `bambu_pause` or `bambu_stop` and say why; the user confirms in the dialog. For a recoverable one, tell the user what to do on the printer and wait.
+4. Never resume, stop or change a temperature on your own initiative because of an error, only when the user asks.
+5. Code unknown to the table (the status says so): say it, do not guess a meaning, and suggest the printer screen or the Bambu wiki page for that code.
+
+## Tool errors
 
 - `commandes refusées : active le mode développeur`: the printer refuses LAN commands. Tell the user to enable developer mode on the printer screen (LAN-only settings), then retry only if they ask.
 - `envoyée mais l’imprimante ne l’a pas confirmée`, `commande peut-être envoyée, vérifie l’imprimante` or `état inconnu : project_file a peut-être été envoyé`: the order may have gone through. Check `bambu_status` before anything else, do not resend.

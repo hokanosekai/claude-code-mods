@@ -474,6 +474,7 @@ Textes en français. Style aligné sur les mods `remind` et `flightdeck` : carte
 | Outil | Entrée | Type |
 |---|---|---|
 | `bambu_status`, `bambu_ams` | aucune | lecture |
+| `bambu_error_info` | `code` (8 ou 16 hex, underscores permis) | lecture : sens d'un code d'erreur d'après les tables HMS de Bambu Studio (`<dossier Studio>/hms/hms_en_*.json`, lecture seule, 6 fichiers de 4 MiB au plus, texte cadré `<untrusted field="hms">`) ; `bambu_status` ajoute une ligne « Erreur » avec le même sens, les réveils restent un texte fixe avec le code seul |
 | `bambu_presets` | `kind?`, `query?`, `machine?`, `all?` | lecture |
 | `bambu_preset_detail` | `kind`, `name` | lecture |
 | `bambu_inspect_3mf`, `bambu_analyze` | `path` | lecture |

@@ -1,5 +1,6 @@
 // Pure text of the mod: status line, reports for /bambu and the tools, small formatters.
 import type { Ams, Connection, JobState, PrinterState, Slot, Temp } from '../types'
+import { meaningOf } from './hms'
 import { shownConnection } from './model'
 import { clean, untrusted } from './sanitize'
 
@@ -89,9 +90,18 @@ export function statusReport(p: PrinterState, now: number, forModel: boolean): s
   if (p.errors.length > 0) {
     const codes = p.errors.map(e => field('error', e.code, forModel)).filter(c => c !== '')
     if (codes.length > 0) lines.push(`Erreurs : ${codes.join(', ')}`)
+    for (const e of p.errors.slice(0, 5)) lines.push(errorLine(e, forModel))
   }
   if (p.commands === 'refused_by_firmware') lines.push('Commandes refusées par le firmware (mode développeur ?)')
   return lines.join('\n')
+}
+
+// One error: its code and what it means. The helper's label first, else the text of Bambu Studio's HMS table.
+function errorLine(e: { code: string; label: string | null }, forModel: boolean): string {
+  const code = field('error', e.code, forModel) || '?'
+  const text = e.label ?? meaningOf(e.code)
+  if (text === null || clean(text) === '') return `Erreur : ${code} : code inconnu de la table Bambu Studio`
+  return `Erreur : ${code} : ${forModel ? untrusted('hms', text, 300) : clean(text, 300)}`
 }
 
 // A printer-sourced string: framed for the model, only cleaned for the user. '' when nothing is left of it.

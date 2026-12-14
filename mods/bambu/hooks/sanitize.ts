@@ -15,8 +15,8 @@ export function clean(s: string | null | undefined, max = 120): string {
 }
 
 // For tool results only: the value reads as data, and cannot close its own frame.
-export function untrusted(field: string, s: string | null | undefined): string {
-  const v = clean(s).replace(/</g, '‹').replace(/>/g, '›')
+export function untrusted(field: string, s: string | null | undefined, max = 120): string {
+  const v = clean(s, max).replace(/</g, '‹').replace(/>/g, '›')
   return `<untrusted field="${field}">${v}</untrusted>`
 }
 
