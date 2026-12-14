@@ -58,8 +58,10 @@ var DefaultLimits = Limits{MaxFile: 1 << 20, MaxFiles: 20000}
 // Library holds every preset found. Paths never leave this package: only names are exposed.
 type Library struct {
 	byOrigin map[Origin]map[Kind]map[string]*Preset
-	Version  string // version of the BBL vendor bundle, "" when unknown
-	Skipped  int    // files ignored: unreadable, too big, links, not JSON objects
+	// templates holds the machine G-code templates of Studio 2.x: preset name -> key -> value.
+	templates map[Origin]map[string]map[string]json.RawMessage
+	Version   string // version of the BBL vendor bundle, "" when unknown
+	Skipped   int    // files ignored: unreadable, too big, links, not JSON objects
 }
 
 // Scan reads <dir>/system/<vendor>/{machine,filament,process}/*.json and
@@ -68,7 +70,10 @@ func Scan(dir string, lim Limits) (*Library, error) {
 	if _, err := os.Stat(dir); err != nil {
 		return nil, err
 	}
-	l := &Library{byOrigin: map[Origin]map[Kind]map[string]*Preset{System: {}, User: {}}}
+	l := &Library{
+		byOrigin:  map[Origin]map[Kind]map[string]*Preset{System: {}, User: {}},
+		templates: map[Origin]map[string]map[string]json.RawMessage{System: {}, User: {}},
+	}
 	for _, o := range []Origin{System, User} {
 		for _, k := range Kinds {
 			l.byOrigin[o][k] = map[string]*Preset{}
@@ -128,7 +133,14 @@ func (l *Library) readDir(dir string, o Origin, k Kind, lim Limits, budget *int)
 			continue
 		}
 		*budget--
-		p := l.readFile(filepath.Join(dir, e.Name()), o, k, lim)
+		path := filepath.Join(dir, e.Name())
+		if k == Machine && strings.Contains(e.Name(), templateSep) {
+			if !l.readTemplate(path, o, lim) {
+				l.Skipped++
+			}
+			continue
+		}
+		p := l.readFile(path, o, k, lim)
 		if p == nil {
 			l.Skipped++
 			continue
@@ -154,6 +166,40 @@ func (l *Library) readFile(path string, o Origin, k Kind, lim Limits) *Preset {
 	}
 	p.Inherits, _ = str(vals["inherits"])
 	return p
+}
+
+const templateSep = " template "
+
+// readTemplate reads `<preset> template <key>.json`: Studio 2.x keeps machine G-codes in such files, next to the
+// preset. It is kept only when its JSON name equals the file name (without .json) and its payload carries <key>;
+// `name` and `instantiation` are not merged. Templates are never presets. Returns false when it was refused.
+func (l *Library) readTemplate(path string, o Origin, lim Limits) bool {
+	b, err := readBounded(path, lim.MaxFile)
+	if err != nil {
+		return false
+	}
+	var vals map[string]json.RawMessage
+	if json.Unmarshal(b, &vals) != nil || vals == nil {
+		return false
+	}
+	name, _ := str(vals["name"])
+	if name == "" || name+".json" != filepath.Base(path) {
+		return false
+	}
+	i := strings.LastIndex(name, templateSep)
+	base, key := name[:i], name[i+len(templateSep):]
+	if base == "" || key == "" || key == "name" || key == "instantiation" || key == "inherits" {
+		return false
+	}
+	v, ok := vals[key]
+	if !ok {
+		return false
+	}
+	if l.templates[o][base] == nil {
+		l.templates[o][base] = map[string]json.RawMessage{}
+	}
+	l.templates[o][base][key] = v
+	return true
 }
 
 func str(raw json.RawMessage) (string, bool) {
