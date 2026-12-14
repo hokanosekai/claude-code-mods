@@ -104,8 +104,22 @@ export const SPECS = [
   {
     name: 'bambu_print',
     description:
-      'Print a slice made by bambu_slice (its sliceId from bambu_slice_status). The person is asked to confirm a summary (file, sha256, filaments and slots, time) before anything is sent: you cannot start a print on your own. The file is uploaded to the printer, then the print starts; the mod wakes you with messages "[bambu] événement=..." (first layer, finish, problem). Answer them with bambu_status, never act on the printer without bambu_* confirmation.' + FRAME,
-    inputSchema: { type: 'object', properties: { sliceId: { type: 'string' }, plate: { type: 'integer', minimum: 1, maximum: 999, description: 'Plate to print, 1 by default.' } }, required: ['sliceId'] },
+      'Print a slice made by bambu_slice (its sliceId from bambu_slice_status). The person is asked to confirm a summary (file, sha256, filaments and slots, time) before anything is sent: you cannot start a print on your own. Slots: by default the mod matches each filament to a loaded slot (same material first, then the closest colour). To choose the slots yourself, call bambu_ams first and pass amsSlots, one tray id per filament of the plate in 3MF order (the id shown by bambu_ams); do it when the person asked for a colour or a slot, or when the automatic match warns (type or colour). A wrong type or colour in a chosen slot is only a warning in the dialog, an empty slot is refused. The person confirms the real mapping (Filament N -> AMS x slot y) in the dialog. The file is uploaded to the printer, then the print starts; the mod wakes you with messages "[bambu] événement=..." (first layer, finish, problem). Answer them with bambu_status, never act on the printer without bambu_* confirmation.' + FRAME,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sliceId: { type: 'string' },
+        plate: { type: 'integer', minimum: 1, maximum: 999, description: 'Plate to print, 1 by default.' },
+        amsSlots: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 16,
+          items: { oneOf: [{ type: 'integer', minimum: 0, maximum: 127 }, { type: 'string', enum: ['external'] }] },
+          description: 'Optional: one tray id per filament of the plate, in 3MF filament order. Tray id = (AMS number from 1, minus 1) times 4, plus the slot from 1, minus 1: AMS 1 slot 2 is 1, AMS 2 slot 1 is 4. bambu_ams shows the id of each slot. "external" is the external spool. Omit to let the mod match automatically.',
+        },
+      },
+      required: ['sliceId'],
+    },
   },
   {
     name: 'bambu_pause',

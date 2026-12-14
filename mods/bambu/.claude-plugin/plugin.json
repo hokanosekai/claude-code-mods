@@ -1,6 +1,6 @@
 {
   "name": "bambu",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Live status of a Bambu Lab printer on your LAN: job, temperatures, AMS slots, in a side panel, the status line and tools for Claude. It also reads Bambu Studio presets, inspects 3MF files and slices models locally (writes only to the plugin data folder). It can also print, pause, resume, stop, set temperatures and set AMS slots, each one only after your explicit confirmation.",
   "author": {
     "name": "Hokanosekai",

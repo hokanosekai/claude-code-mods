@@ -25,3 +25,14 @@ export const printing = (o: Partial<PrinterState> = {}): PrinterState => ({
   activeSlot: { kind: 'ams', global: 0 },
   ...o,
 })
+
+// the live case: slot 1 PETG translucent, slot 2 PLA Basic black, slot 3 PLA Basic white, slot 4 empty
+const slot = (local: number, type: string | null, brand: string | null, color: string | null): Slot =>
+  ({ global: local, local, empty: type === null, type, brand, color, remain: 50, presetId: null })
+export const live = () =>
+  printing({
+    ams: [{ id: 0, humidityLevel: 2, humidityPct: null, temp: 28, slots: [
+      slot(0, 'PETG', 'PETG Translucent', 'F0F0F0FF'), slot(1, 'PLA', 'PLA Basic', '000000FF'), slot(2, 'PLA', 'PLA Basic', 'FFFFFFFF'), slot(3, null, null, null),
+    ] }],
+    external: null,
+  })

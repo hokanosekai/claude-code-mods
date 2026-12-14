@@ -15,6 +15,7 @@ The mod reads the printer, slices on the computer, and sends orders to the print
 4. `bambu_slice`, then poll `bambu_slice_status` until done. Report the time and the grams per filament. Overrides are limited to the mod's whitelist: give a reason for each one and tell the user which you used.
 5. Check the AMS match warnings (from `bambu_inspect_3mf` or the slice result). A filament with no compatible slot makes the print refuse: fix the preset or ask the user to load the filament, do not work around it.
 6. `bambu_print` with the `sliceId` from step 4 and the plate. The user confirms in a dialog.
+   - Slots: the mod matches automatically (same material, then closest colour). When the user asked for a colour or a slot, or the match warns, pass `amsSlots` (one tray id per filament in 3MF order, the `id` shown by `bambu_ams`). A mismatch in a chosen slot is a warning in the dialog; the user confirms the real mapping.
 
 ## The confirmation is the user's
 

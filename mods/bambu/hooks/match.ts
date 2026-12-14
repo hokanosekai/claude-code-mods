@@ -6,7 +6,7 @@ export type Need = { id: number; type: string; color: string } // 1-based id of 
 export type Pick = {
   id: number // the 3MF filament
   slot: number | null // global slot (ams*4+local, 254 external), null when nothing fits
-  quality: 'exact' | 'close' | 'type_only' | 'none'
+  quality: 'exact' | 'close' | 'type_only' | 'mismatch' | 'none'
   note: string
 }
 export type Match = { picks: Pick[]; warnings: string[]; amsMapping: number[] }
@@ -66,6 +66,48 @@ export function matchFilaments(needs: readonly Need[], p: PrinterState | null): 
     used.set(best.s.global, (used.get(best.s.global) ?? 0) + 1)
     picks.push({ id: n.id, slot: best.s.global, quality, note: quality })
   }
+  const max = Math.max(0, ...needs.map(n => n.id))
+  const amsMapping = Array.from({ length: max }, () => -1)
+  for (const pk of picks) if (pk.slot !== null) amsMapping[pk.id - 1] = pk.slot
+  return { picks, warnings, amsMapping }
+}
+
+// The slots the caller chose, one per filament (3MF order): used as given, never replaced. A slot that is not loaded
+// refuses (slot null); a type or colour that disagrees with the filament is only a warning the person reads in the dialog.
+export function matchChosen(needs: readonly Need[], p: PrinterState | null, chosen: readonly number[]): Match {
+  if (!p) {
+    return { picks: needs.map(n => ({ id: n.id, slot: null, quality: 'none' as const, note: 'AMS inconnue' })), warnings: [UNKNOWN_AMS], amsMapping: [] }
+  }
+  const picks: Pick[] = []
+  const warnings: string[] = p.connection === 'online' ? [] : [UNKNOWN_AMS]
+  const all = [...p.ams.flatMap(a => a.slots), ...(p.external ? [p.external] : [])]
+  const used = new Set<number>()
+  needs.forEach((n, i) => {
+    const g = chosen[i]
+    const s = g === undefined ? undefined : all.find(x => x.global === g)
+    if (g === undefined || !s || s.empty) {
+      picks.push({ id: n.id, slot: null, quality: 'none', note: 'slot choisi vide ou absent' })
+      warnings.push(`filament ${n.id} : le slot choisi ${g ?? '?'} est vide ou absent`)
+      return
+    }
+    const sc = hexColor(s.color)
+    const dist = n.color && sc ? colorDistance(n.color, sc) : null
+    const far = dist === null || dist > CLOSE_DISTANCE
+    let quality: Pick['quality']
+    let note: string
+    if (!sameType(n.type, s.type)) {
+      quality = 'mismatch'
+      note = `choisi, type différent : ${s.type ?? '?'} chargé`
+      warnings.push(`filament ${n.id} : ${n.type || '?'} demandé, ${s.type ?? '?'} chargé dans le slot choisi`)
+    } else {
+      quality = dist === 0 ? 'exact' : far ? 'type_only' : 'close'
+      note = `choisi, ${quality}`
+    }
+    if (far) warnings.push(`filament ${n.id} : couleur du slot choisi différente ou inconnue`)
+    if (used.has(g)) warnings.push(`filament ${n.id} partage le slot ${g} avec un autre filament`)
+    used.add(g)
+    picks.push({ id: n.id, slot: g, quality, note })
+  })
   const max = Math.max(0, ...needs.map(n => n.id))
   const amsMapping = Array.from({ length: max }, () => -1)
   for (const pk of picks) if (pk.slot !== null) amsMapping[pk.id - 1] = pk.slot

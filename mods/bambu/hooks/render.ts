@@ -114,9 +114,9 @@ export function amsReport(p: PrinterState, forModel: boolean): string {
     lines.push(head.join(' · '))
     for (const s of a.slots) {
       const active = p.activeSlot.kind === 'ams' && p.activeSlot.global === s.global
-      lines.push(slotLine(s, `${active ? '▶' : ' '} ${s.local + 1}`, forModel))
+      lines.push(slotLine(s, `${active ? '▶' : ' '} ${s.local + 1}${forModel ? ` (id ${s.global})` : ''}`, forModel))
     }
   }
-  if (p.external) lines.push(slotLine(p.external, p.activeSlot.kind === 'external' ? '▶ ext' : 'ext', forModel))
+  if (p.external) lines.push(slotLine(p.external, `${p.activeSlot.kind === 'external' ? '▶ ext' : 'ext'}${forModel ? ' (id external)' : ''}`, forModel))
   return lines.length > 0 ? lines.join('\n') : 'Aucun AMS ni bobine externe signalés.'
 }

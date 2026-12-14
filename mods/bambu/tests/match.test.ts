@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { colorDistance, matchFilaments } from '../hooks/match'
-import { printing } from './fixtures'
+import { colorDistance, matchChosen, matchFilaments } from '../hooks/match'
+import { live, printing } from './fixtures'
 
 // fixtures: slot 0 PLA #0A2989, slot 1 PLA #FFFFFF, slot 2 PETG #000000, slot 3 empty, external (254) TPU #FF0000
 describe('match', () => {
@@ -53,5 +53,46 @@ describe('match', () => {
   test('the external spool counts, empty slots do not', () => {
     const m = matchFilaments([{ id: 1, type: 'TPU', color: '#FF0000' }], printing())
     expect(m.picks[0]).toMatchObject({ slot: 254, quality: 'exact' })
+  })
+
+  test('live case: black PLA goes to the black PLA slot, not the PETG slot nor the white PLA', () => {
+    const m = matchFilaments([{ id: 1, type: 'PLA', color: '#000000' }], live())
+    expect(m.picks[0]).toMatchObject({ slot: 1, quality: 'exact' })
+    expect(m.warnings).toEqual([])
+    expect(m.amsMapping).toEqual([1])
+  })
+  test('same material first: a PETG slot is never taken for PLA, even when its colour is closer', () => {
+    const m = matchFilaments([{ id: 1, type: 'PLA', color: '#F0F0F0' }], live())
+    expect(m.picks[0]!.slot).toBe(2)
+    const none = matchFilaments([{ id: 1, type: 'ABS', color: '#000000' }], live())
+    expect(none.picks[0]!.slot).toBeNull()
+  })
+  test('among same-type slots with a far colour, the closest wins; the empty slot is never chosen', () => {
+    const m = matchFilaments([{ id: 1, type: 'PLA', color: '#303030' }, { id: 2, type: 'PLA', color: '#F8F8F8' }], live())
+    expect(m.picks.map(p => p.slot)).toEqual([1, 2])
+    expect(m.picks.map(p => p.slot)).not.toContain(3)
+  })
+
+  describe('chosen slots', () => {
+    test('used as given, even against the automatic choice', () => {
+      const m = matchChosen([{ id: 1, type: 'PLA', color: '#000000' }, { id: 2, type: 'PLA', color: '#FFFFFF' }], live(), [2, 1])
+      expect(m.amsMapping).toEqual([2, 1])
+      expect(m.picks.map(p => p.quality)).toEqual(['type_only', 'type_only'])
+      expect(m.warnings.some(w => w.includes('couleur'))).toBe(true)
+    })
+    test('type mismatch is a warning, not a refusal', () => {
+      const m = matchChosen([{ id: 1, type: 'PLA', color: '#F0F0F0' }], live(), [0])
+      expect(m.picks[0]).toMatchObject({ slot: 0, quality: 'mismatch' })
+      expect(m.warnings.some(w => w.includes('PLA demandé, PETG chargé'))).toBe(true)
+    })
+    test('a good choice has no warning', () => {
+      const m = matchChosen([{ id: 1, type: 'PLA', color: '#000000' }], live(), [1])
+      expect(m.picks[0]).toMatchObject({ slot: 1, quality: 'exact' })
+      expect(m.warnings).toEqual([])
+    })
+    test('an empty or unknown slot gives no pick', () => {
+      const m = matchChosen([{ id: 1, type: 'PLA', color: '#000000' }, { id: 2, type: 'PLA', color: '#000000' }], live(), [3, 9])
+      expect(m.picks.map(p => p.slot)).toEqual([null, null])
+    })
   })
 })

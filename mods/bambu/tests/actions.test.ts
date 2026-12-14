@@ -5,7 +5,8 @@ import { toolCheck } from '../hooks/tools'
 import { runActionTool } from '../hooks/toolsActions'
 import { actionCommand } from '../hooks/commandActions'
 import { putPrinter, watchState } from '../hooks/state'
-import { NOW, printing } from './fixtures'
+import { parseAction } from '../hooks/commandActions'
+import { NOW, live, printing } from './fixtures'
 import { wired } from './wired'
 
 const PREPARED_ID = '0123456789abcdef'
@@ -295,6 +296,58 @@ describe('bambu_print', () => {
     expect(r.result).toContain('l’état a changé')
     expect(methods(w.asked).filter(m => m === 'action.commit').length).toBe(0)
     expect(w.asked.filter(a => a.method === 'action.cancel')).toEqual([{ method: 'action.cancel', params: { token: PREPARED_ID } }])
+  })
+
+  describe('chosen AMS slots', () => {
+    const blackJob = () => helper({ inspect: inspect({ filaments: [{ id: 1, type: 'PLA', color: '#000000', usedG: 5 }] }) })
+    test('the dialog and the helper get exactly the chosen slot', async () => {
+      const w = world(idle({ ams: live().ams, external: null }), blackJob(), () => 'Imprimer')
+      await w.ready()
+      const r = await runActionTool(w.$, 'bambu_print', { sliceId: SLICE, amsSlots: [1] })
+      expect(w.questions[0]!.q).toContain('Filament 1 -> AMS 1 slot 2 : <untrusted>PLA #000000')
+      expect(w.asked.find(a => a.method === 'action.prepare')!.params.params).toMatchObject({ amsMapping: [1], useAms: true, allowExternal: false })
+      expect(r.result).toContain('envoi lancé')
+    })
+    test('a type mismatch shows as a warning in the dialog', async () => {
+      const w = world(idle({ ams: live().ams, external: null }), blackJob(), () => 'Annuler')
+      await w.ready()
+      await runActionTool(w.$, 'bambu_print', { sliceId: SLICE, amsSlots: [0] })
+      expect(w.questions[0]!.q).toContain('Filament 1 -> AMS 1 slot 1')
+      expect(w.questions[0]!.q).toMatch(/Attention : <untrusted>filament 1 : PLA demandé, PETG chargé/)
+    })
+    test('without amsSlots the automatic match picks the black PLA', async () => {
+      const w = world(idle({ ams: live().ams, external: null }), blackJob(), () => 'Annuler')
+      await w.ready()
+      await runActionTool(w.$, 'bambu_print', { sliceId: SLICE })
+      expect(w.questions[0]!.q).toContain('Filament 1 -> AMS 1 slot 2')
+    })
+    test('wrong length, empty slot and bad shapes are refused before anything is prepared', async () => {
+      const w = world(idle({ ams: live().ams, external: null }), blackJob(), () => 'Imprimer')
+      await w.ready()
+      expect((await runActionTool(w.$, 'bambu_print', { sliceId: SLICE, amsSlots: [1, 2] })).result).toContain('2 entrées')
+      expect((await runActionTool(w.$, 'bambu_print', { sliceId: SLICE, amsSlots: [3] })).result).toContain('vide ou absent')
+      for (const bad of [[], 'x', [1.5], [-1], [128], ['AMS1'], [null], Array(17).fill(1)]) {
+        expect((await runActionTool(w.$, 'bambu_print', { sliceId: SLICE, amsSlots: bad })).result).toContain('amsSlots')
+      }
+      expect(methods(w.asked)).not.toContain('action.prepare')
+    })
+    test('the content of a chosen slot changing before the answer is a refusal', async () => {
+      const w = world(idle({ ams: live().ams, external: null }), blackJob(), async () => {
+        const l: any = live()
+        await putPrinter(w.$, idle({ ams: [{ ...l.ams[0], slots: l.ams[0].slots.map((s: any) => (s.global === 1 ? { ...s, color: 'FFFFFFFF' } : s)) }], external: null }))
+        return 'Imprimer'
+      })
+      await w.ready()
+      const r = await runActionTool(w.$, 'bambu_print', { sliceId: SLICE, amsSlots: [1] })
+      expect(r.result).toContain('contenu d’un slot choisi a changé')
+      expect(methods(w.asked)).not.toContain('action.commit')
+    })
+    test('/bambu print accepts slots=, with ext for the external spool', () => {
+      expect(parseAction('print', 'a.3mf slots=1,ext')).toEqual({ print: { path: 'a.3mf', plate: 1, slots: [1, 254] } })
+      expect(parseAction('print', 'a.3mf 2 slots=5')).toEqual({ print: { path: 'a.3mf', plate: 2, slots: [5] } })
+      expect(parseAction('print', 'a.3mf 2')).toEqual({ print: { path: 'a.3mf', plate: 2 } })
+      for (const bad of ['a.3mf slots=', 'a.3mf slots=x', 'a.3mf slots=1 slots=2', 'a.3mf slots=200', 'a.3mf 1 2']) expect('error' in parseAction('print', bad)).toBe(true)
+    })
   })
 
   test('the tool takes a sliceId of the registry and nothing else', async () => {
