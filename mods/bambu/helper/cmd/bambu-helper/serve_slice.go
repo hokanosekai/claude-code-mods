@@ -46,7 +46,7 @@ func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*
 				Reason string `json:"reason"`
 			} `json:"overrides"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		req := jobs.Request{Path: in.Path, Machine: in.Machine, Filaments: in.Filaments, Process: in.Process, Plate: in.Plate}
@@ -70,7 +70,7 @@ func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*
 		var in struct {
 			JobID string `json:"jobId"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		st, err := mgr.Status(in.JobID)

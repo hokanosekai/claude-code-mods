@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/jobs"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/presets"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/rpc"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/state"
 )
 
 const sliced3mf = "../threemf/testdata/ok_two_filaments.3mf"
@@ -477,5 +479,67 @@ func TestPrepareRefusesAFileOverTheStagedLimit(t *testing.T) {
 	}
 	if _, err := hashStaged(path); err == nil {
 		t.Fatal("a file over MaxStaged must be refused at prepare, like runPrint does")
+	}
+}
+
+func TestCommitDistinguishesUnconfirmedFromNotSent(t *testing.T) {
+	r := newRig(t, nil, nil)
+	r.s.err = fmt.Errorf("%w: context canceled", bridge.ErrUnconfirmed)
+	p := prep(t, r, "stop", `{}`)
+	res, err := r.m.Commit(context.Background(), p.Token)
+	if code(err) != "send_unknown" || res != (Result{}) {
+		t.Fatalf("%+v %v", res, err)
+	}
+	r.s.err = errors.New("broken pipe")
+	p = prep(t, r, "stop", `{}`)
+	if _, err := r.m.Commit(context.Background(), p.Token); code(err) != "send_failed" {
+		t.Fatalf("%v", err)
+	}
+	r.s.err = nil
+	r.s.out = bridge.Outcome{Acked: true, OK: false}
+	p = prep(t, r, "stop", `{}`)
+	if res, err := r.m.Commit(context.Background(), p.Token); code(err) != "printer_refused" || res != (Result{}) {
+		t.Fatalf("an error carries no result: %+v %v", res, err)
+	}
+}
+
+func TestSlotAndMappingAreCheckedAgainstTheLiveAMS(t *testing.T) {
+	reg, _ := registered(t)
+	r := newRig(t, reg, nil)
+	live := []state.AMS{{ID: 0, Slots: []state.Slot{{Local: 0}, {Local: 1}}}}
+	ok := true
+	r.m.cfg.AMS = func() ([]state.AMS, bool) { return live, ok }
+	if _, err := r.m.Prepare("ams_slot", json.RawMessage(`{"slot":1,"filamentPreset":"Test PLA"}`)); err != nil {
+		t.Fatalf("a live slot is accepted: %v", err)
+	}
+	r.m.cur = nil
+	for _, c := range []string{`{"slot":2,"filamentPreset":"Test PLA"}`, `{"slot":4,"filamentPreset":"Test PLA"}`, `{"slot":128,"filamentPreset":"Test PLA"}`} {
+		if _, err := r.m.Prepare("ams_slot", json.RawMessage(c)); err == nil {
+			t.Errorf("%s must be refused", c)
+		}
+	}
+	if _, err := r.m.Prepare("print", json.RawMessage(`{"sliceId":"s_0123456789ab","plate":1,"amsMapping":[0,3],"useAms":true}`)); code(err) != "bad_params" {
+		t.Fatalf("a mapping to a missing tray: %v", err)
+	}
+	if _, err := r.m.Prepare("print", json.RawMessage(`{"sliceId":"s_0123456789ab","plate":1,"amsMapping":[0,1,0],"useAms":true}`)); code(err) != "bad_params" {
+		t.Fatalf("a mapping longer than the plate's filaments: %v", err)
+	}
+	ok = false
+	if _, err := r.m.Prepare("ams_slot", json.RawMessage(`{"slot":1,"filamentPreset":"Test PLA"}`)); code(err) != "offline" {
+		t.Fatalf("no live session: %v", err)
+	}
+}
+
+func TestCancelNeedsTheRightToken(t *testing.T) {
+	r := newRig(t, nil, nil)
+	p := prep(t, r, "stop", `{}`)
+	r.m.Cancel("")
+	r.m.Cancel(p.Token + "x")
+	if r.m.cur == nil {
+		t.Fatal("a wrong token cancelled the action")
+	}
+	r.m.Cancel(p.Token)
+	if r.m.cur != nil {
+		t.Fatal("the right token did not cancel")
 	}
 }

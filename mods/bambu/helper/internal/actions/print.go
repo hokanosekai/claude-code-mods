@@ -34,7 +34,7 @@ func (m *Manager) preparePrint(params json.RawMessage) (*pending, map[string]any
 		Name          string `json:"name"`
 		AllowExternal bool   `json:"allowExternal"`
 	}
-	if err := decode(params, &in); err != nil {
+	if err := rpc.Decode(params, &in); err != nil {
 		return nil, nil, err
 	}
 	s, ok := m.cfg.Slices.Slice(in.SliceID)
@@ -59,6 +59,19 @@ func (m *Manager) preparePrint(params json.RawMessage) (*pending, map[string]any
 	}
 	if !sliced {
 		return nil, nil, rpc.Errf("plate_unsliced", "plate %d does not exist or has no G-code", in.Plate)
+	}
+	if len(insp.Filaments) > 0 && len(in.AMSMapping) > len(insp.Filaments) {
+		return nil, nil, bad("amsMapping has %d entries for %d filaments", len(in.AMSMapping), len(insp.Filaments))
+	}
+	if in.UseAMS {
+		for _, g := range in.AMSMapping {
+			if g == 254 || g == -1 {
+				continue
+			}
+			if err := m.checkLiveSlot(g); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	if _, err := commands.StartPrint("1", commands.PrintParams{Plate: in.Plate, FileName: "a.3mf", SubtaskName: subtaskName(in.Name), UseAMS: in.UseAMS, AMSMapping: in.AMSMapping}); err != nil {
 		return nil, nil, bad("%v", err)
@@ -144,6 +157,8 @@ func (m *Manager) notReady(id, when string) bool {
 
 // runPrint: hash the file, upload it, hash again what was sent, and only then publish project_file. Any mismatch
 // or failure ends here with nothing published: the printer never learns of a job that did not match what was confirmed.
+// The first hash is kept on purpose: without it a file changed after the confirmation would be uploaded to the printer
+// before the tee hash caught it. It reads the open descriptor, which the upload then rewinds to read again.
 func (m *Manager) runPrint(id string, j *printJob) {
 	if m.notReady(id, "before the upload") {
 		return
@@ -208,6 +223,9 @@ func (m *Manager) runPrint(id string, j *printJob) {
 	switch {
 	case errors.Is(err, bridge.ErrOffline):
 		m.fail(id, "offline", "the printer is not connected: the file is on it, nothing was started")
+	case errors.Is(err, bridge.ErrUnconfirmed):
+		m.cfg.Log("send unconfirmed: " + err.Error())
+		m.fail(id, "send_unknown", "the start command may have been sent: no answer came, check the printer")
 	case err != nil:
 		m.cfg.Log("send failed: " + err.Error())
 		m.fail(id, "send_failed", "the start command could not be sent: state unknown, check the printer")

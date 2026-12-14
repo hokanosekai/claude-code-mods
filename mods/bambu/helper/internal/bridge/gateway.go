@@ -2,7 +2,10 @@ package bridge
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -15,6 +18,11 @@ import (
 
 // ErrOffline: there is no live MQTT session to publish on.
 var ErrOffline = errors.New("no live session with the printer")
+
+// ErrUnconfirmed: the command was published but the wait for its answer ended without one (the caller gave up, or
+// the connection dropped). The printer may or may not have acted on it. A command that was never published is
+// another error.
+var ErrUnconfirmed = errors.New("command published, no answer from the printer")
 
 // ErrBusy: the printer is printing, paused or preparing, so a new job must not start.
 var ErrBusy = errors.New("the printer is not idle")
@@ -46,15 +54,28 @@ func (g *Gateway) ReadyToPrint() error {
 	return nil
 }
 
+// AMS lists the AMS units of the live session; ok is false when there is none.
+func (g *Gateway) AMS() ([]state.AMS, bool) {
+	if g == nil {
+		return nil, false
+	}
+	g.mu.Lock()
+	c, snap := g.client, g.snap
+	g.mu.Unlock()
+	if c == nil || snap == nil || !c.IsConnectionOpen() {
+		return nil, false
+	}
+	return snap().AMS, true
+}
+
 // AckTimeout is how long Send waits for the printer's answer to a command.
 const AckTimeout = 5 * time.Second
 
 // Outcome is what the printer said about a command.
 type Outcome struct {
-	Acked           bool   // an answer with our sequence id came back
-	OK              bool   // and it said success
-	FirmwareRefusal bool   // and it reads as a refusal for lack of developer mode
-	Reason          string // the printer's reason, untrusted: the caller cleans it
+	Acked           bool // an answer with our sequence id and command name came back
+	OK              bool // and it said success
+	FirmwareRefusal bool // and it reads as a refusal for lack of developer mode
 }
 
 // Gateway is the only path for commands inside internal/. It takes a commands.Command, which only the builders of
@@ -71,10 +92,22 @@ type Gateway struct {
 	topic   string
 	snap    func() state.PrinterState // the live session's state, nil when detached
 	seq     int
-	waiters map[string]chan commands.Ack
+	waiters map[string]waiter
 }
 
-func NewGateway() *Gateway { return &Gateway{seq: 2000, waiters: map[string]chan commands.Ack{}} }
+// waiter is a Send waiting for an answer: the answer must carry both the sequence id and the command name sent.
+type waiter struct {
+	ch   chan commands.Ack // closed without a value when the connection is lost
+	name string
+}
+
+// NewGateway starts the sequence ids at a random offset, so a late answer from a previous run of the helper does
+// not collide with a command of this one.
+func NewGateway() *Gateway {
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return &Gateway{seq: 2000 + int(binary.BigEndian.Uint32(b[:])%1_000_000), waiters: map[string]waiter{}}
+}
 
 // NextSeq hands out sequence ids: never "0", which is pushall's.
 func (g *Gateway) NextSeq() string {
@@ -99,6 +132,10 @@ func (g *Gateway) detach() {
 	}
 	g.mu.Lock()
 	g.client, g.topic, g.snap = nil, "", nil
+	for seq, w := range g.waiters { // wake every Send: the answer can no longer come
+		delete(g.waiters, seq)
+		close(w.ch)
+	}
 	g.mu.Unlock()
 }
 
@@ -108,18 +145,21 @@ func (g *Gateway) deliver(a commands.Ack) {
 		return
 	}
 	g.mu.Lock()
-	ch, ok := g.waiters[a.Seq]
-	if ok {
+	w, ok := g.waiters[a.Seq]
+	if ok && w.name == a.Command {
 		delete(g.waiters, a.Seq)
+	} else {
+		ok = false // an answer to another command under the same sequence id is not ours
 	}
 	g.mu.Unlock()
 	if ok {
-		ch <- a // buffered: never blocks
+		w.ch <- a // buffered: never blocks
 	}
 }
 
 // Send publishes cmd and waits for its answer. Without an answer in time the outcome is Acked=false and the error
-// is nil: the command went out, the printer did not confirm.
+// is nil: the command went out, the printer did not confirm. When the wait ends otherwise after the publish (ctx
+// cancelled, connection lost) the error is ErrUnconfirmed (or ErrOffline when the session was gone at the start).
 func (g *Gateway) Send(ctx context.Context, cmd commands.Command) (Outcome, error) {
 	if g == nil {
 		return Outcome{}, ErrOffline
@@ -131,7 +171,7 @@ func (g *Gateway) Send(ctx context.Context, cmd commands.Command) (Outcome, erro
 		g.mu.Unlock()
 		return Outcome{}, ErrOffline
 	}
-	g.waiters[cmd.Seq()] = ch
+	g.waiters[cmd.Seq()] = waiter{ch: ch, name: cmd.Name()}
 	g.mu.Unlock()
 	drop := func() {
 		g.mu.Lock()
@@ -144,18 +184,24 @@ func (g *Gateway) Send(ctx context.Context, cmd commands.Command) (Outcome, erro
 	}
 	if err := WaitToken(ctx, c.Publish(topic, 0, false, cmd.Payload()), wait); err != nil {
 		drop()
+		if ctx.Err() != nil || errors.Is(err, errTimeout) { // the write may have gone out
+			return Outcome{}, fmt.Errorf("%w: %v", ErrUnconfirmed, err)
+		}
 		return Outcome{}, err
 	}
 	t := time.NewTimer(wait)
 	defer t.Stop()
 	select {
-	case a := <-ch:
-		return Outcome{Acked: true, OK: a.OK(), FirmwareRefusal: a.FirmwareRefusal(), Reason: a.Reason}, nil
+	case a, ok := <-ch:
+		if !ok {
+			return Outcome{}, ErrUnconfirmed
+		}
+		return Outcome{Acked: true, OK: a.OK(), FirmwareRefusal: a.FirmwareRefusal()}, nil
 	case <-t.C:
 		drop()
 		return Outcome{}, nil
 	case <-ctx.Done():
 		drop()
-		return Outcome{}, ctx.Err()
+		return Outcome{}, fmt.Errorf("%w: %v", ErrUnconfirmed, ctx.Err())
 	}
 }

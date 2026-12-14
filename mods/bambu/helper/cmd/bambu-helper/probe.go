@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,11 +104,43 @@ func probeOpen(ctx context.Context, c config, outPath string) (*probeConn, error
 
 func (p *probeConn) close() { p.cl.Disconnect(250); _ = p.out.Flush(); _ = p.f.Close() }
 
+// dropKey removes every member named key, at any depth, from a JSON document. Anything that is not JSON comes back
+// unchanged (it is masked as a string by the caller).
+func dropKey(raw []byte, key string) []byte {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return raw
+	}
+	var strip func(any)
+	strip = func(n any) {
+		switch x := n.(type) {
+		case map[string]any:
+			delete(x, key)
+			for _, c := range x {
+				strip(c)
+			}
+		case []any:
+			for _, c := range x {
+				strip(c)
+			}
+		}
+	}
+	strip(v)
+	out, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 // record writes one masked line: {"at":ms,"topic":"report"|"sent" (request lines never appear: the printer refuses that subscription),"msg":...}.
 func (p *probeConn) record(topic string, raw []byte) {
 	if p.size > probeMaxBytes {
 		return
 	}
+	raw = dropKey(raw, "user_id") // an account id: never in a capture
 	masked, err := rpc.MaskJSON(raw, p.mask, false, p.c.serial, p.c.code)
 	if err != nil {
 		masked, _ = json.Marshal(p.mask(string(raw))) // not JSON: keep it as a masked string

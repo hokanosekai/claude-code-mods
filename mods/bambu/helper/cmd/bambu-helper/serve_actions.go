@@ -26,7 +26,7 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 		up = noUpload
 	}
 	m := actions.New(actions.Config{
-		Ctx: ctx, Sender: gw, Slices: mgr, Library: scan, Upload: up,
+		Ctx: ctx, Sender: gw, Slices: mgr, Library: scan, Upload: up, AMS: gw.AMS,
 		Emit: func(e actions.PrintEvent) {
 			if o.onPrint != nil {
 				o.onPrint(e)
@@ -44,7 +44,7 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 			Kind   string          `json:"kind"`
 			Params json.RawMessage `json:"params"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		return m.Prepare(in.Kind, in.Params)
@@ -53,7 +53,7 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 		var in struct {
 			Token string `json:"token"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		return m.Commit(c, in.Token)
@@ -62,7 +62,7 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 		var in struct {
 			Token string `json:"token"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		m.Cancel(in.Token)
@@ -70,7 +70,7 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 	})
 	s.Handle("print.stage", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct{ Path string }
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		sl, err := mgr.Stage(in.Path)
@@ -83,7 +83,7 @@ func registerActions(ctx context.Context, s *rpc.Server, o options, scan func() 
 		var in struct {
 			SliceID string `json:"sliceId"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		sl, ok := mgr.Slice(in.SliceID)

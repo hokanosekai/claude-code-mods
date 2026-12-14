@@ -20,6 +20,7 @@ import (
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/jobs"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/presets"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/rpc"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/state"
 )
 
 // Sender is what the actions need of the MQTT gateway.
@@ -62,7 +63,10 @@ type Config struct {
 	Emit    func(PrintEvent)
 	Now     func() time.Time
 	Log     func(string)
-	TTL     time.Duration // how long a prepared action waits for its Commit; default 10 min
+	// AMS lists the AMS units of the live session; ok is false without one. Nil skips the check of a slot against
+	// the live units (tests).
+	AMS func() (units []state.AMS, ok bool)
+	TTL time.Duration // how long a prepared action waits for its Commit; default 10 min
 }
 
 type pending struct {
@@ -77,7 +81,9 @@ type Manager struct {
 	cfg Config
 	mu  sync.Mutex
 	cur *pending
-	// idx caches the filament index of the library it was built from.
+	// idx caches the filament index of the library it was built from. idxMu guards it and is held while it is built,
+	// so the index is never built under mu (which every take, Cancel and Prepare needs).
+	idxMu  sync.Mutex
 	idxLib *presets.Library
 	idx    map[string]*presets.Flat
 	// printing is set while a print job (upload then project_file) runs: one at a time.
@@ -195,17 +201,16 @@ func (m *Manager) take(token string) (*pending, error) {
 func (m *Manager) Cancel(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.cur != nil && m.cur.token == token {
+	if m.cur != nil && token != "" && subtle.ConstantTimeCompare([]byte(m.cur.token), []byte(token)) == 1 {
 		m.cur = nil
 	}
 }
 
 // Result is what a confirmed non-print action did.
 type Result struct {
-	Sent            bool   `json:"sent"`
-	Acked           bool   `json:"acked"`
-	FirmwareRefusal bool   `json:"firmwareRefusal"`
-	PrintID         string `json:"printId,omitempty"`
+	Sent    bool   `json:"sent"`
+	Acked   bool   `json:"acked"`
+	PrintID string `json:"printId,omitempty"`
 }
 
 // Commit runs a prepared action the user confirmed.
@@ -229,13 +234,16 @@ func (m *Manager) Commit(ctx context.Context, token string) (Result, error) {
 	switch {
 	case errors.Is(err, bridge.ErrOffline):
 		return Result{}, rpc.Errf("offline", "the printer is not connected")
+	case errors.Is(err, bridge.ErrUnconfirmed):
+		m.cfg.Log("send unconfirmed: " + err.Error())
+		return Result{}, rpc.Errf("send_unknown", "the command may have been sent: no answer came, check the printer")
 	case err != nil:
 		m.cfg.Log("send failed: " + err.Error())
 		return Result{}, rpc.Errf("send_failed", "the command could not be sent")
 	case out.Acked && !out.OK && out.FirmwareRefusal:
-		return Result{Sent: true, Acked: true, FirmwareRefusal: true}, rpc.Errf("refused_by_firmware", "the firmware refused the command: developer mode (LAN-only commands) is probably off on the printer")
+		return Result{}, rpc.Errf("refused_by_firmware", "the firmware refused the command: developer mode (LAN-only commands) is probably off on the printer")
 	case out.Acked && !out.OK:
-		return Result{Sent: true, Acked: true}, rpc.Errf("printer_refused", "the printer refused the command")
+		return Result{}, rpc.Errf("printer_refused", "the printer refused the command")
 	}
 	return Result{Sent: true, Acked: out.Acked}, nil
 }

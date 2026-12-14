@@ -24,6 +24,17 @@ func Errf(code, format string, a ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
 }
 
+// Decode reads the params of a request into v. An absent object reads as {}; anything unreadable is bad_params.
+func Decode(p json.RawMessage, v any) error {
+	if len(p) == 0 {
+		p = json.RawMessage("{}")
+	}
+	if err := json.Unmarshal(p, v); err != nil {
+		return Errf("bad_params", "parameters are not valid for this method")
+	}
+	return nil
+}
+
 func (e *Emitter) Result(id string, v any) error {
 	line, err := e.encode(map[string]any{"t": "res", "id": id, "result": v})
 	if err != nil {

@@ -168,6 +168,8 @@ func TestParseAck(t *testing.T) {
 		{`{"print":{"command":"push_status","gcode_state":"IDLE"}}`, false, false, false, 0},
 		// Seen on a P1S (fw 01.10.00.00) with developer mode off: no result, no reason, only an error code.
 		{`{"print":{"command":"pause","err_code":84033543,"param":"","sequence_id":"9001"}}`, true, false, true, 84033543},
+		// An unrelated reason that merely contains "verify" is not a developer-mode refusal.
+		{`{"print":{"command":"stop","sequence_id":"2003","result":"fail","reason":"could not verify the nozzle"}}`, true, false, false, 0},
 		// A real success of the same printer.
 		{`{"print":{"command":"pause","param":"","reason":"success","result":"success","sequence_id":"9001"}}`, true, true, false, 0},
 		// An unknown non-zero error code is a failure, not a developer mode refusal.

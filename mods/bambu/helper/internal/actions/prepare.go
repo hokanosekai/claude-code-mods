@@ -13,21 +13,11 @@ import (
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/untrusted"
 )
 
-func decode(p json.RawMessage, v any) error {
-	if len(p) == 0 {
-		p = json.RawMessage("{}")
-	}
-	if err := json.Unmarshal(p, v); err != nil {
-		return bad("parameters are not valid for this action")
-	}
-	return nil
-}
-
 // filamentIndex maps every filament_id (the tray_info_idx of a slot) to its preset, user presets first, in one pass.
 // It is built once per library: a temp prepare then costs a lookup, not a flatten of every preset.
 func (m *Manager) filamentIndex(lib *presets.Library) map[string]*presets.Flat {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.idxMu.Lock()
+	defer m.idxMu.Unlock()
 	if m.idx != nil && m.idxLib == lib {
 		return m.idx
 	}
@@ -64,7 +54,7 @@ func (m *Manager) prepareTemp(params json.RawMessage) (*pending, map[string]any,
 		Celsius    *int   `json:"celsius"`
 		FilamentID string `json:"filamentId"` // the tray_info_idx of the active or targeted slot, "" when unknown
 	}
-	if err := decode(params, &in); err != nil {
+	if err := rpc.Decode(params, &in); err != nil {
 		return nil, nil, err
 	}
 	if in.Celsius == nil {
@@ -96,7 +86,7 @@ func (m *Manager) prepareSlot(params json.RawMessage) (*pending, map[string]any,
 		FilamentPreset string `json:"filamentPreset"`
 		Color          string `json:"color"`
 	}
-	if err := decode(params, &in); err != nil {
+	if err := rpc.Decode(params, &in); err != nil {
 		return nil, nil, err
 	}
 	if in.Slot == nil || in.FilamentPreset == "" || len(in.FilamentPreset) > 200 {
@@ -138,6 +128,9 @@ func (m *Manager) prepareSlot(params json.RawMessage) (*pending, map[string]any,
 		}
 		return nil, nil, bad("%v", err)
 	}
+	if err := m.checkLiveSlot(sp.Global); err != nil {
+		return nil, nil, err
+	}
 	col, _ := commands.NormColor(color)
 	sp.Color = col
 	p := &pending{kind: commands.AMSSlot, build: func(seq string) (commands.Command, error) { return commands.SetSlot(seq, sp) }}
@@ -145,6 +138,31 @@ func (m *Manager) prepareSlot(params json.RawMessage) (*pending, map[string]any,
 		"slot": sp.Global, "filament": untrusted.Clean(f.Name, 120), "trayType": sp.TrayType, "trayInfoIdx": sp.TrayInfoIdx,
 		"color": sp.Color, "tempMin": sp.TempMin, "tempMax": sp.TempMax,
 	}, nil
+}
+
+// checkLiveSlot refuses a slot the live session does not show: its AMS unit must exist and hold that tray. The
+// external spool (254) has no unit. Slot indexes of 128 and more (AMS HT) are refused by commands.SlotAddress.
+func (m *Manager) checkLiveSlot(global int) error {
+	if m.cfg.AMS == nil || global == 254 || global == -1 {
+		return nil
+	}
+	units, ok := m.cfg.AMS()
+	if !ok {
+		return rpc.Errf("offline", "the printer is not connected: its AMS cannot be checked")
+	}
+	unit, tray := global/4, global%4
+	for _, u := range units {
+		if u.ID != unit {
+			continue
+		}
+		for _, sl := range u.Slots {
+			if sl.Local == tray {
+				return nil
+			}
+		}
+		break
+	}
+	return bad("slot %d is not in the printer's AMS", global)
 }
 
 var reUnsafe = regexp.MustCompile(`[^A-Za-z0-9 ._-]+`)

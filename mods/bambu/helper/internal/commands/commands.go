@@ -277,6 +277,7 @@ func ParseAck(print map[string]any) (Ack, bool) {
 }
 
 // OK is true for a success without an error code: a non-zero err_code is a failure even next to a success result.
+// Confirmed on hardware (C7 capture): success acks carry no err_code, so requiring it to be absent loses nothing.
 func (a Ack) OK() bool { return a.Result == resultOK && a.ErrCode == 0 }
 
 // FirmwareRefusal is true for a failure that reads as "commands are refused until developer mode is on": the known

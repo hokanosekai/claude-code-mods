@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestGatewayPublishesAndReadsTheAnswer(t *testing.T) {
 	}
 	reqs := b.reqs()
 	last := reqs[len(reqs)-1]
-	if !strings.Contains(last, `"command":"pause"`) || !strings.Contains(last, `"sequence_id":"2001"`) {
+	if !strings.Contains(last, `"command":"pause"`) || !strings.Contains(last, `"sequence_id":"`+cmd.Seq()+`"`) {
 		t.Fatalf("published %s", last)
 	}
 	waitFor(t, "commands ok in the state", 3*time.Second, func() bool {
@@ -209,4 +210,54 @@ func TestErrCodeAckIsAFirmwareRefusalNotATimeout(t *testing.T) {
 	waitFor(t, "refused_by_firmware", 3*time.Second, func() bool {
 		return r.any(func(s state.PrinterState) bool { return s.Commands == "refused_by_firmware" })
 	})
+}
+
+func TestSequenceIdsStartAtARandomOffsetAndNeverRepeat(t *testing.T) {
+	a := NewGateway()
+	x, y := a.NextSeq(), a.NextSeq()
+	if x == y || x == "0" {
+		t.Fatalf("%s %s", x, y)
+	}
+	if n, _ := strconv.Atoi(x); n <= 2000 {
+		t.Fatalf("below the base: %s", x)
+	}
+}
+
+// An answer with the right sequence id but another command name is not ours: the waiter keeps waiting.
+func TestAckForAnotherCommandDoesNotSatisfyTheWaiter(t *testing.T) {
+	g := NewGateway()
+	ch := make(chan commands.Ack, 1)
+	g.waiters["2001"] = waiter{ch: ch, name: "pause"}
+	g.deliver(commands.Ack{Seq: "2001", Command: "stop", Result: "success"})
+	select {
+	case <-ch:
+		t.Fatal("an answer to another command satisfied the waiter")
+	default:
+	}
+	if _, still := g.waiters["2001"]; !still {
+		t.Fatal("the waiter was dropped")
+	}
+	g.deliver(commands.Ack{Seq: "2001", Command: "pause", Result: "success"})
+	select {
+	case a := <-ch:
+		if a.Command != "pause" {
+			t.Fatalf("%+v", a)
+		}
+	default:
+		t.Fatal("the matching answer was not delivered")
+	}
+}
+
+// Losing the connection wakes the waiters: they stop at once with ErrUnconfirmed.
+func TestDetachWakesPendingWaiters(t *testing.T) {
+	g := NewGateway()
+	ch := make(chan commands.Ack, 1)
+	g.waiters["2001"] = waiter{ch: ch, name: "pause"}
+	g.detach()
+	if _, ok := <-ch; ok {
+		t.Fatal("expected a closed channel")
+	}
+	if len(g.waiters) != 0 {
+		t.Fatal("waiters not cleared")
+	}
 }

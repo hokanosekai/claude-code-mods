@@ -36,4 +36,5 @@ const resultOK = "success"
 // because developer mode (LAN-only commands) is off: 0x05024007. Seen on P1S fw 01.10.00.00, developer mode off.
 const errCodeDevModeOff = 0x05024007
 
-var refusalMarkers = []string{"verify", "authoriz", "authentic"}
+// refusalMarkers are whole phrases, not stems: a reason that merely contains "verify" is not a developer-mode refusal.
+var refusalMarkers = []string{"verify failed", "not authorized", "unauthorized", "authentication"}

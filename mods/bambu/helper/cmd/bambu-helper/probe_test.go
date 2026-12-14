@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"path/filepath"
@@ -58,5 +59,25 @@ func TestProbeBuildRefusesWordsThatAreNotNumbers(t *testing.T) {
 		if _, err := probeBuild(strings.Fields(bad)); err == nil || !strings.Contains(err.Error(), "not a number") {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+func TestProbeRecordDropsUserIDAtAnyDepth(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "out.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := bufio.NewWriter(f)
+	p := &probeConn{mask: func(s string) string { return s }, out: w, f: f}
+	p.record("report", []byte(`{"user_id":"1234","print":{"gcode_state":"IDLE","user_id":"5678","tasks":[{"user_id":"9","n":1}]}}`))
+	_ = w.Flush()
+	b, _ := os.ReadFile(f.Name())
+	got := string(b)
+	if strings.Contains(got, "user_id") || strings.Contains(got, "1234") || strings.Contains(got, "5678") {
+		t.Fatalf("user_id survived: %s", got)
+	}
+	if !strings.Contains(got, `"gcode_state":"IDLE"`) || !strings.Contains(got, `"n":1`) {
+		t.Fatalf("the rest was lost: %s", got)
 	}
 }
