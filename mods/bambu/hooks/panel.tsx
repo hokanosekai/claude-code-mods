@@ -2,7 +2,9 @@
 // NOTE: the JSX factory is `h`: never name a variable `h` in this file.
 import type { EngineInterface, RenderElement } from 'claude-code'
 
-import type { Ams, HelperStatus, PrinterState, SliceJob, Slot } from '../types'
+import type { Ams, HelperStatus, PrinterState, PrintTask, SliceJob, Slot, WatchState } from '../types'
+import { runAction } from './actions'
+import type { ActionSpec } from './actions'
 import { notReady } from './command'
 import { PRINTER_ID, shownConnection } from './model'
 import { ago, connLabel, duration, hexColor, humidityText, jobLabel, remainText, tempsLine } from './render'
@@ -30,9 +32,11 @@ const hhmm = (ms: number) => {
 
 export function renderPanel(
   $: EngineInterface, e: any, p: PrinterState | null, helper: HelperStatus, now: number, jobs: Record<string, SliceJob> = {},
+  sent: Record<string, PrintTask> = {}, watch: WatchState | null = null,
 ): RenderElement {
   const els: any = $.ui.resolve(e)
   const { Box, Text } = els
+  const Button = els.Button
   const width = Math.max(1, (e.props?.bodyColumns ?? 46) - 4)
 
   // The slicing card shows the newest job only. It is built before the early return: it needs no printer.
@@ -72,6 +76,38 @@ export function renderPanel(
   const color = dim ? C.idle : jobColor(p)
   const active = j.state === 'RUNNING' && !dim
   const hasRail = 'Client' in els
+
+  // The newest print sent: upload progress, then the start. Shown until the printer has started it.
+  const task = Object.values(sent).at(-1)
+  const started = j.state === 'RUNNING' || j.state === 'PREPARE'
+  const sendCard = !task || (task.phase === 'sent' && started) ? null : (() => {
+    const color = task.phase === 'failed' ? C.error : C.run
+    const barWidth = Math.max(8, Math.min(24, width - 8))
+    const filled = Math.round((task.percent / 100) * barWidth)
+    const title = { uploading: 'téléversement', sending: 'envoi de la commande', sent: 'envoyé, en attente du démarrage', failed: 'échec' }[task.phase]
+    return (
+      <Box key="send" flexDirection="column" borderStyle="round" borderColor={color} paddingX={1}>
+        <Text bold color={color} wrap="truncate">{`ENVOI · ${title}`}</Text>
+        {task.phase === 'uploading' ? <Text wrap="truncate">{`${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)} ${task.percent}%`}</Text> : null}
+        {task.phase === 'failed' ? <Text color="error" wrap="truncate">{clean(task.error?.message ?? task.error?.code ?? 'erreur', 70)}</Text> : null}
+      </Box>
+    )
+  })()
+
+  // Buttons: pause, resume and stop all ask first (runAction, source button), until no other plugin is known to press them.
+  const press = (spec: ActionSpec) => async () => {
+    const r = await runAction($, spec, 'button')
+    try { $.ui.toast(clean(r.result, 200)) } catch {}
+  }
+  const live = !dim
+  const buttons = !Button || !live ? null : (
+    <Box key="actions" flexDirection="row" gap={1}>
+      {j.state === 'RUNNING' ? <Button key="pause" onPress={press({ kind: 'pause' })}>pause</Button> : null}
+      {j.state === 'PAUSE' ? <Button key="resume" onPress={press({ kind: 'resume' })}>reprise</Button> : null}
+      {j.state === 'RUNNING' || j.state === 'PAUSE' || j.state === 'PREPARE' ? <Button key="stop" onPress={press({ kind: 'stop' })}>stop</Button> : null}
+    </Box>
+  )
+  const last = watch?.recent.at(-1)
 
   const slotRow = (s: Slot, label: string, isActive: boolean) => (
     <Box key={`slot-${s.global}`} flexDirection="row" gap={1}>
@@ -133,7 +169,10 @@ export function renderPanel(
           {slotRow(p.external, 'ext', p.activeSlot.kind === 'external')}
         </Box>
       ) : null}
+      {sendCard}
+      {buttons}
       {sliceCard}
+      {last ? <Text dimColor wrap="truncate">{`dernier événement : ${last.kind} ${hhmm(last.at)}`}</Text> : null}
       {footer}
     </Box>
   ) as unknown as RenderElement
@@ -142,10 +181,10 @@ export function renderPanel(
 export async function onPaneRender($: EngineInterface, e: any, next: (e: any) => Promise<unknown>): Promise<RenderElement> {
   if (e.requestId !== PANE_ID) return (await next(e)) as RenderElement
   try {
-    const { printers: all, helper: hs, tick, slices: jobs } = await snapshot($)
+    const { printers: all, helper: hs, tick, slices: jobs, prints: sent, watch } = await snapshot($)
     const real = await $.clock.now()
     const now = tick > 0 && real - tick <= STALE_TICK_MS ? tick : real
-    return renderPanel($, e, all[PRINTER_ID] ?? null, hs, now, jobs)
+    return renderPanel($, e, all[PRINTER_ID] ?? null, hs, now, jobs, sent, watch)
   } catch (err) {
     const { Text } = $.ui.resolve(e)
     return (<Text color="error">bambu : le panneau n’a pas pu être dessiné</Text>) as unknown as RenderElement

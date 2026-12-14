@@ -61,6 +61,12 @@
       "default": "",
       "description": "Path to the Bambu Studio executable used to slice. Empty: looked up on PATH, then in the usual install places."
     },
+    "notify_claude": {
+      "title": "Wake Claude on print events",
+      "type": "boolean",
+      "default": true,
+      "description": "Wake Claude with a short fixed message on the first layer, when the print ends or fails, on a printer error and when the connection is lost. Off: the events only show in the panel."
+    },
     "helper_path": {
       "title": "Helper path",
       "type": "string",

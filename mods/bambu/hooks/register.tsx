@@ -3,6 +3,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import { ensureHelper, verifier } from './bootstrap'
 import { answer, helperCommand } from './command'
+import { ACTION_COMMANDS, actionCommand } from './commandActions'
 import { type Launch, supervise } from './helper'
 import { rpcAttach, rpcDetach, rpcLiveToken, rpcOnResult } from './rpc'
 import { PRINTER_ID, asModel } from './model'
@@ -11,19 +12,23 @@ import { HELPER } from './pinned'
 import type { HelperEvent } from './proto'
 import { clean, mask } from './sanitize'
 import { toSliceJob } from './repliesSlice'
-import { armTicker, failRunningSlices, markStale, newGeneration, printer, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
+import { toPrintTask } from './repliesActions'
+import { armTicker, failRunningPrints, failRunningSlices, markStale, newGeneration, printer, putPrint, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
+import { env as watchEnv, flush, noteSent, watchStep, watchTick } from './watch'
 import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
 
 type Config = {
   host: string; serial: string; accessCode: string; model: string; helperPath: string
   nozzle: string; studioDir: string; slicerPath: string
+  notify?: boolean
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const configOf = (o: PluginOptions): Config => ({
   host: str(o.host), serial: str(o.serial), accessCode: str(o.access_code), model: str(o.model), helperPath: str(o.helper_path),
   nozzle: str(o.nozzle), studioDir: str(o.bambu_studio_dir), slicerPath: str(o.slicer_path),
+  notify: o.notify_claude !== false,
 })
 
 // Resolves the binary to run: helper_path (not hashed), or the pinned release downloaded and hash-checked.
@@ -33,9 +38,20 @@ async function resolveHelper($: EngineInterface, cfg: Config): Promise<{ path: s
 }
 
 export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: readonly string[]): Promise<void> {
-  if (ev.t === 'state' && ev.state.id === PRINTER_ID) await putPrinter($, ev.state)
+  if (ev.t === 'state' && ev.state.id === PRINTER_ID) {
+    const before = await printer($)
+    await putPrinter($, ev.state)
+    await watchStep($, before, ev.state).catch(() => {})
+  }
   else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${clean(mask(ev.msg, secrets), 300)}`, { to: 'debug' })
   else if (ev.t === 'res') rpcOnResult(ev)
+  else if (ev.t === 'print') {
+    const t = toPrintTask(ev.print)
+    if (t) {
+      await putPrint($, t)
+      if (t.phase === 'sent') await noteSent($).catch(() => {})
+    }
+  }
   else if (ev.t === 'job') {
     const j = toSliceJob(ev.job)
     if (j) await putSlice($, j)
@@ -56,6 +72,7 @@ export async function stopHelper($: EngineInterface): Promise<void> {
 export async function boot($: EngineInterface, cfg: Config): Promise<void> {
   const isCurrent = await newGeneration($)
   try { await failRunningSlices($) } catch {} // the slicer of an earlier helper died with it
+  try { await failRunningPrints($) } catch {}
   await stopHelper($) // a child an older boot left running is not ours: never two helpers on one printer
   // No printer is not a reason to stay down: presets, 3MF inspection and slicing need none. Without host,
   // serial and access code the helper runs with its MQTT bridge off and the phase says so (no_printer).
@@ -110,6 +127,7 @@ export async function onCommand($: EngineInterface, e: { args?: string }, cfg?: 
     const sub = raw.toLowerCase().split(/\s+/)[0] || 'panel'
     const rest = raw.slice(sub.length).trim() // keeps the case: a path is case-sensitive
     if (sub === 'presets' || sub === 'inspect') return { text: await helperCommand($, sub, rest) }
+    if ((ACTION_COMMANDS as readonly string[]).includes(sub)) return { text: await actionCommand($, sub, rest) }
     if (sub === 'restart') {
       if (!cfg) return { text: 'bambu : redémarrage indisponible' }
       void boot($, cfg).catch(() => {})
@@ -134,13 +152,15 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    watchEnv.notify = cfg.notify !== false
+    watchEnv.interactive = (e as { isInteractive?: boolean }).isInteractive !== false
     try { await registerTools($) } catch {}
     try {
-      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, 3MF, panneau', argumentHint: '[status|ams|panel|presets|inspect|restart]' })
+      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, 3MF, panneau', argumentHint: '[status|ams|panel|presets|inspect|print|pause|resume|stop|temp|ams-slot|restart]' })
     } catch {}
     try { await markStale($) } catch {}
     try { await refreshStatus($) } catch {}
-    try { armTicker($) } catch {}
+    try { armTicker($, () => watchTick($)) } catch {}
     void boot($, cfg).catch(async () => setHelper($, { phase: 'failed', detail: 'erreur interne au démarrage' }).catch(() => {}))
     return result
   })
@@ -155,6 +175,12 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__bambu__bambu_analyze' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_slice' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_slice_status' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_print' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_pause' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_resume' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_stop' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_set_temp' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_set_ams_slot' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_presets' }, toolCheck as any)
@@ -164,6 +190,27 @@ export const register: Register = (on, options) => {
   on('tool.check', { tool: 'mcp__bambu__bambu_analyze' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_slice' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_slice_status' }, toolCheck as any)
+  // The six action tools are allowed here because they ask the person themselves, in their handler (actions.ts).
+  on('tool.check', { tool: 'mcp__bambu__bambu_print' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_pause' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_resume' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_stop' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_set_temp' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_set_ams_slot' }, toolCheck as any)
+
+  // A model turn is running: no wake-up is submitted until it completes.
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) watchEnv.busy = true
+    return next(e)
+  })
+  on('turn.complete', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId === undefined) {
+      watchEnv.busy = false
+      void flush($).catch(() => {})
+    }
+    return r
+  })
 
   on('ui.render', { component: 'Pane' }, onPaneRender as any)
 }
