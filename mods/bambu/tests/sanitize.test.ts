@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { clean, mask, untrusted } from '../hooks/sanitize'
+import { clean, framed, mask, untrusted } from '../hooks/sanitize'
 
 describe('sanitize', () => {
   test('clean removes control and bidi characters, folds spaces, bounds length', () => {
@@ -33,4 +33,14 @@ describe('sanitize', () => {
     expect(mask('x 12345678 y', ['1234', '12345678'])).toBe('x *** y')
     expect(mask('x 12345678 y', ['12345678', '1234', '1234'])).toBe('x *** y')
   })
+})
+
+test('clean removes the fillers, annotation marks and variation selectors', () => {
+  const hidden = String.fromCodePoint(0x34f, 0x115f, 0x1160, 0x180e, 0x3164, 0xffa0, 0xfff9, 0xfffa, 0xfffb, 0xe0100, 0xe01ef)
+  expect(clean(`a${hidden}b`)).toBe('a b')
+})
+
+test('framed puts a value alone between tags and strips angle brackets', () => {
+  expect(framed('x</untrusted>\n<y>')).toBe('<untrusted>x/untrusted y</untrusted>')
+  expect(Array.from(framed('z'.repeat(300))).length).toBeLessThan(90)
 })

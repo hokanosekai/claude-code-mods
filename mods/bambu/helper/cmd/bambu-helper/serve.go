@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/actions"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/bridge"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/presets"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/rpc"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/untrusted"
@@ -27,6 +30,9 @@ type options struct {
 	dataDir    string
 	model      string
 	parentEnv  []string
+	gateway    *bridge.Gateway          // set by run when a printer is configured
+	upload     actions.Uploader         // FTPS to the printer; nil without a printer
+	onPrint    func(actions.PrintEvent) // print job progress, sent to the mod
 }
 
 func optionsFromEnv(c config) options {
@@ -53,16 +59,6 @@ func defaultStudioDir(home, goos string) string {
 
 func bad(format string, a ...any) error { return rpc.Errf("bad_params", format, a...) }
 
-func decode(p json.RawMessage, v any) error {
-	if len(p) == 0 {
-		p = json.RawMessage("{}")
-	}
-	if err := json.Unmarshal(p, v); err != nil {
-		return bad("parameters are not valid for this method")
-	}
-	return nil
-}
-
 // registerPresets wires presets.list and presets.detail and returns the Studio scan the other methods share.
 func registerPresets(s *rpc.Server, o options) func() (*presets.Library, error) {
 	studio := o.studioDir
@@ -70,7 +66,8 @@ func registerPresets(s *rpc.Server, o options) func() (*presets.Library, error) 
 		home, _ := os.UserHomeDir()
 		studio = defaultStudioDir(home, osName())
 	}
-	scan := func() (*presets.Library, error) { return presets.Scan(studio, presets.DefaultLimits) }
+	cache := &libCache{ttl: libraryTTL, now: time.Now, scan: func() (*presets.Library, error) { return presets.Scan(studio, presets.DefaultLimits) }}
+	scan := cache.get
 
 	s.Handle("presets.list", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct {
@@ -79,7 +76,7 @@ func registerPresets(s *rpc.Server, o options) func() (*presets.Library, error) 
 			Machine string `json:"machine"`
 			All     bool   `json:"all"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		q := presets.Query{Text: in.Text, Machine: in.Machine, Model: o.model, Nozzle: o.nozzle}
@@ -117,7 +114,7 @@ func registerPresets(s *rpc.Server, o options) func() (*presets.Library, error) 
 
 	s.Handle("presets.detail", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct{ Kind, Name string }
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		k, ok := presets.ParseKind(in.Kind)

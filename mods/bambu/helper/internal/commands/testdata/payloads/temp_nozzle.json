@@ -1,0 +1,7 @@
+{
+  "print": {
+    "sequence_id": "2002",
+    "command": "gcode_line",
+    "param": "M104 S220\n"
+  }
+}

@@ -63,6 +63,7 @@ type broker struct {
 	addr     string
 	mu       sync.Mutex
 	requests []string
+	respond  func(request string) string // when set: a report to publish in answer to a request
 }
 
 func (b *broker) reqs() []string {
@@ -93,6 +94,11 @@ func startBroker(t *testing.T, ca *tlsbambu.TestCA, reply bool) *broker {
 		b.mu.Lock()
 		b.requests = append(b.requests, string(pk.Payload))
 		b.mu.Unlock()
+		if b.respond != nil {
+			if out := b.respond(string(pk.Payload)); out != "" {
+				_ = srv.Publish(reportTopic, []byte(out), false, 0)
+			}
+		}
 		if reply {
 			_ = srv.Publish(reportTopic, []byte(`{"print":{"command":"push_status","gcode_state":"IDLE","nozzle_temper":25}}`), false, 0)
 		}

@@ -2,7 +2,7 @@
 
 Mod Claude Code qui pilote une imprimante Bambu Lab en LAN, de A à Z : choix des presets, slicing headless, impression, suivi. Claude fait le travail, l'utilisateur garde la main sur tout ce qui bouge l'imprimante.
 
-Statut : design validé le 2026-12-13, revu le même jour (corrections intégrées), pas encore implémenté. Cible de test : une P1S + AMS.
+Statut : design validé le 2026-12-13, revu le même jour (corrections intégrées). Plans A et B livrés (lecture, presets, 3MF, découpe). Plan C (actions gardées et suivi) implémenté, format des commandes confirmé sur une P1S le 2026-12-14, acceptation manuelle (C15) en attente. Cible de test : une P1S + AMS.
 
 ## 1. Périmètre
 
@@ -31,7 +31,7 @@ Bambu en mode LAN : P1S, P1P, X1/X1C, A1, A1 mini. Même protocole MQTT et même
 ### Prérequis côté imprimante
 
 - Mode **LAN only** activé, code d'accès LAN relevé.
-- Sur les firmwares récents, le **mode développeur** est probablement requis pour que MQTT accepte les commandes d'impression sans Bambu Connect (certain sur X1, à vérifier sur P1/A1 pendant M1). Sans lui, la lecture marche mais les commandes sont refusées : le mod affiche alors « commandes refusées par le firmware, active le mode développeur » au lieu d'échouer en silence.
+- Le **mode développeur** est requis pour les commandes LAN : vérifié sur une P1S en firmware 01.10.00.00 (2026-12-14), où le firmware refuse une commande avec le mode coupé (code `0x05024007`, voir §7). Non vérifié sur X1, P1P et A1. Sans lui, la lecture marche mais les commandes sont refusées : le mod affiche alors « commandes refusées : active le mode développeur (LAN) sur l'imprimante » au lieu d'échouer en silence.
 
 ## 2. Décisions
 
@@ -42,7 +42,7 @@ Bambu en mode LAN : P1S, P1P, X1/X1C, A1, A1 mini. Même protocole MQTT et même
 | Distribution du helper | GitHub Releases, téléchargé par `curl` via `$.process.run`, sha256 épinglés dans le source du mod, `helperPath` en secours | `$.http.fetch` ne rend que du texte et `$.fs.write` plafonne à 4 Mio (§5) |
 | `state.json` sur disque | supprimé, état dans `$.state` | plus de MCP à découpler, aucun secret possible sur disque |
 | Nombre d'imprimantes | une en UI, schéma `printers[id]` avec id local | coût nul maintenant, pas de casse plus tard, serial hors du state |
-| Confirmations | selon la source et la réversibilité (§7) | une commande tapée par l'utilisateur vaut intention, un appel de Claude non |
+| Confirmations | toute écriture, quelle que soit la source (§7) | décision du 2026-12-14 : l'écart à la version initiale (selon source et réversibilité) est assumé, un bouton ou une commande ne sont pas assez sûrs pour s'en passer |
 | Impression par Claude | seulement un `sliceId` produit par le helper, hash lié au récap | Claude a Write/Bash : un chemin libre casserait le lien entre confirmé et envoyé |
 | Suivi | `$.prompt.submit`, codes et énumérations seulement | `$.session.append` ne réveille pas une session inactive |
 | Slicing | headless via CLI Bambu Studio, asynchrone (`jobId`) | objectif A-Z ; un appel d'outil bloquant 10 min n'est pas tenable |
@@ -212,7 +212,7 @@ Le hash n'existe qu'après le build, donc deux versions séparées :
 
 ## 5b. Protocole helper <-> mod, version 2
 
-Le helper annonce `{"t":"hello","version":"0.2.0","protocol":2}` ; le mod refuse un autre protocole (phase `incompatible`). Requêtes : une ligne JSON `{id, method, params}` sur le stdin du helper (1 Mio max par ligne, 8 en vol, id de 64 octets au plus). Réponses sur stdout, dans n'importe quel ordre : `{"t":"res","id":..,"result":{..}}` ou `{"t":"res","id":..,"error":{"code":..,"message":..}}` (une réponse de plus de 900 Kio devient `reply_too_large`). Les événements de découpe sont `{"t":"job","job":{jobId,state,percent,message,error,result}}`, au plus un par seconde, plus un à la fin. Le helper sort à la fermeture de son stdin.
+Le helper annonce `{"t":"hello","version":"0.2.0","protocol":2}` ; le mod refuse un autre protocole (phase `incompatible`). Requêtes : une ligne JSON `{id, method, params}` sur le stdin du helper (1 Mio max par ligne, 8 en vol, id de 64 octets au plus). Réponses sur stdout, dans n'importe quel ordre : `{"t":"res","id":..,"result":{..}}` ou `{"t":"res","id":..,"error":{"code":..,"message":..}}` (une réponse de plus de 900 Kio devient `reply_too_large`). Les événements de découpe sont `{"t":"job","job":{jobId,state,percent,message,error,result}}`, au plus un par seconde, plus un à la fin. Les événements d'envoi sont `{"t":"print","print":{printId,phase,percent,acked,error}}` avec `phase` parmi `uploading`, `sending`, `sent`, `failed` (`error` : `{code,message}`). Le helper sort à la fermeture de son stdin.
 
 | Méthode | Paramètres | Résultat |
 |---|---|---|
@@ -222,10 +222,41 @@ Le helper annonce `{"t":"hello","version":"0.2.0","protocol":2}` ; le mod refuse
 | `analyze` | `path` (.stl ou .obj, absolu) | `{format,triangles,min,max,size,volumeMm3,warnings[]}` |
 | `slice.start` | `path`, `machine`, `process`, `filaments[]`, `plate?`, `overrides?{clé:{value,reason}}` | `{jobId}` |
 | `slice.status` | `jobId` | `{jobId,state,percent,message,error,result}` |
+| `action.prepare` | `kind` parmi `pause`, `resume`, `stop`, `temp`, `ams_slot`, `print`, et `params` du genre | `{token, kind, summary, ttlSec}` : le helper valide, calcule le récap et rend un jeton à usage unique (10 minutes, un seul à la fois) |
+| `action.commit` | `token` | `{sent, acked}` pour une commande directe ; `{printId}` pour `print` (l'envoi continue, voir l'événement `print`) |
+| `action.cancel` | `token` | `{cancelled:true}` |
+| `print.stage` | `path` (.3mf, absolu) | `{sliceId:"u_...", sha256, external:true}` : copie le fichier dans un dossier de job, le hashe, l'enregistre |
+| `print.preview` | `sliceId` | `{sliceId, sha256, external, inspect}` |
 
 `state` vaut `running`, `done` ou `failed`. `result` d'une découpe terminée : `{sliceId, sha256, plates[{index,timeSec,grams[],warnings[]}], machine, process, filaments[], overrides[{key,value,reason}], warnings[]}`.
 
-Codes d'erreur : `bad_params`, `unknown_preset`, `override_refused`, `source_refused`, `busy`, `no_slicer`, `no_studio_dir`, `no_data_dir`, `unknown_job`, `unknown_method`, `bad_request`, `reply_too_large`, `internal` (message fixe `internal error`, le détail va sur stderr), `slicer_timeout` (le slicer a dépassé son délai de 10 minutes), `slicer_refused`, `slicer_failed`, `no_export`, `cancelled`. Côté mod, `timeout` et `helper_gone` sont ses propres codes (pas de réponse du helper, helper arrêté) : un job `running` dont le helper a disparu est affiché `failed` avec `helper_gone`.
+Codes d'erreur : `bad_params`, `unknown_preset`, `override_refused`, `source_refused`, `busy`, `no_slicer`, `no_studio_dir`, `no_data_dir`, `unknown_job`, `unknown_method`, `bad_request`, `reply_too_large`, `internal` (message fixe `internal error`, le détail va sur stderr), `slicer_timeout` (le slicer a dépassé son délai de 10 minutes), `slicer_refused`, `slicer_failed`, `no_export`, `cancelled`.
+
+Codes d'erreur des actions (réponses de `action.*`, `print.*`, ou champ `error` d'un événement `print`) :
+
+| Code | Sens |
+|---|---|
+| `action_busy` | une autre action attend déjà sa confirmation |
+| `no_pending` | jeton inconnu, déjà utilisé ou annulé |
+| `expired` | jeton de plus de 10 minutes : redemander |
+| `out_of_bounds` | valeur hors des bornes du §7 |
+| `bad_params` | paramètre invalide (dont un slot ou un mapping AMS absent des unités en direct) |
+| `unknown_slice` | `sliceId` inconnu (registre perdu au redémarrage) : redécouper |
+| `external_refused` | 3MF externe : seule la commande tapée peut l'imprimer |
+| `plate_unsliced` | la plaque n'existe pas ou n'est pas slicée |
+| `file_changed` | le hash a changé depuis la confirmation, rien n'est envoyé |
+| `print_busy` | un envoi est déjà en cours |
+| `offline` | imprimante non connectée |
+| `printer_busy` | l'imprimante n'est pas `IDLE`, `FINISH` ou `FAILED` au moment de l'envoi |
+| `printer_error` | l'imprimante signale une erreur (HMS ou `print_error`) |
+| `printer_refused` | l'accusé de l'imprimante dit « échec » |
+| `refused_by_firmware` | accusé de refus du firmware, mode développeur probablement coupé |
+| `send_failed` | commande jamais publiée |
+| `send_unknown` | publiée sans réponse (connexion perdue), peut-être exécutée : vérifier l'imprimante |
+| `state_unknown` | erreur interne pendant l'envoi de `project_file` : peut-être envoyé, vérifier l'imprimante |
+| `upload_failed` | le téléversement FTPS a échoué, rien n'a été lancé |
+
+`unknown_preset`, `no_studio_dir` et `source_refused` servent aussi aux actions (preset de filament d'un réglage de slot, fichier source). `printer_busy`, `printer_error`, `state_unknown`, `upload_failed` et `cancelled` ne passent que par l'événement `print`. Le mod n'a pas de libellé français pour `printer_busy`, `printer_error` et `state_unknown` : il affiche `erreur <code>` suivi du message du helper. Côté mod, `timeout` et `helper_gone` sont ses propres codes (pas de réponse du helper, helper arrêté) : un job `running` dont le helper a disparu est affiché `failed` avec `helper_gone`.
 
 ## 6. Pipeline d'impression de bout en bout
 
@@ -272,9 +303,9 @@ Clé hors liste : refus. Les noms exacts sont confirmés contre les presets rée
 
 ### `project_file` et `ams_mapping`
 
-À confirmer en M6 sur la P1S (souvenir de la doc communautaire) :
-- `param` : `Metadata/plate_<n>.gcode` ; `url` : `ftp:///<fichier>.3mf` (variante `file:///sdcard/...` sur X1) ; `subtask_name` ; `use_ams` ; `ams_mapping`.
-- `ams_mapping` : tableau indexé par l'id de filament du 3MF, valeur = `Slot.global` (bobine externe : `254`, selon firmware). Produit par `match.ts` à partir de la correspondance validée, affiché dans le récap.
+Confirmé sur la P1S (firmware 01.10.00.00) le 2026-12-14 avec la charge exacte du mod : accusé de succès, l'imprimante passe `PREPARE` puis `RUNNING`.
+- `param` : `Metadata/plate_<n>.gcode` ; `url` : `ftp:///<fichier>.3mf` (variante `file:///sdcard/...` sur X1) ; `subtask_name` ; `use_ams` ; `ams_mapping`. Le nom du fichier envoyé est choisi par le helper (`bambu-<8 hex>.3mf`).
+- `ams_mapping` : tableau indexé par l'id de filament du 3MF moins 1, valeur = `Slot.global`, `-1` pour un filament absent, longueur = nombre de filaments du 3MF. Produit par `match.ts` à partir de la correspondance validée, affiché dans le récap. Encore à confirmer en C15 : la valeur pour la bobine externe (`254` envoyé par le mod, `-1` possible selon firmware).
 
 Le désaccord entre les filaments d'un 3MF et l'AMS chargé est un **avertissement** à l'inspection (`bambu_inspect_3mf`) et un **refus** à l'impression (Plan C).
 
@@ -288,7 +319,9 @@ Affichées dans la confirmation, puis **revérifiées au moment de l'envoi** (la
 - Températures dans les bornes du §7.
 - Pas d'autre confirmation `bambu` en attente : une seule à la fois, la seconde est refusée.
 
-Upload FTPS en échec ou hash différent du registre : aucune commande MQTT envoyée. Après `project_file`, si `gcode_state` ne passe pas à `PREPARE`/`RUNNING` en 60 s : avertissement.
+Upload FTPS en échec ou hash différent du registre : aucune commande MQTT envoyée. Après `project_file`, si `gcode_state` ne passe pas à `PREPARE`/`RUNNING` en 60 s : avertissement sous forme de toast.
+
+Le FTPS est implicite, avec reprise de session TLS exigée sur le canal de données (le client vérifie `DidResume`). Sur la P1S, l'imprimante n'envoie le `226` qu'après la fermeture complète de la connexion de données (FIN TCP) : un `close_notify` TLS seul ne suffit pas.
 
 ### Suivi
 
@@ -300,11 +333,12 @@ Upload FTPS en échec ou hash différent du registre : aucune commande MQTT envo
 - perte de connexion pendant une impression.
 
 Règles :
-- Contenu : uniquement des énumérations et des nombres (`état`, `code`, `pourcentage`, `couche`), jamais de texte venant de l'imprimante ou d'un fichier. Format fixe : `[bambu] événement=FINISH job=<sliceId court> durée=2h14`.
+- Contenu : uniquement des énumérations et des nombres (`état`, `code`, `pourcentage`, `couche`), jamais de texte venant de l'imprimante ou d'un fichier. Format fixe, validé par une expression avant l'envoi : `[bambu] événement=FINISH job=<sliceId court> durée=2h14`. Événements : `PREMIERE_COUCHE`, `ERREUR`, `PAUSE`, `FINISH`, `FAILED`, `CONNEXION_PERDUE`.
 - Dédoublonnage : un événement donné par impression au plus une fois ; codes HMS identiques fusionnés sur 5 min.
 - Session occupée : l'événement est mis en file et soumis au prochain tour libre ; un `FINISH` en file remplace les progrès plus anciens.
 - Pas de session interactive (`-p`) : pas de `prompt.submit`, l'événement reste visible dans le panneau.
-- Option `userConfig.notifyClaude` (oui par défaut) pour couper le coût en tokens.
+- Option `userConfig.notify_claude` (oui par défaut, snake_case comme les autres options du mod) pour couper le coût en tokens.
+- Le message est soumis par `$.prompt.submit` sans `await`, seulement si l'option est active, la session interactive et aucun tour en cours.
 
 Claude peut diagnostiquer avec les outils de lecture. Toute action qu'il propose passe par la confirmation : il ne réagit jamais seul.
 
@@ -318,23 +352,31 @@ Claude peut diagnostiquer avec les outils de lecture. Toute action qu'il propose
 | Outil Claude | `bambu_slice` (copie et sortie imposées dans le job) | non (auto-autorisé, comme les lectures) |
 | Outil Claude | `bambu_print(sliceId)`, `bambu_stop`, `bambu_set_temp`, `bambu_set_ams_slot` | **toujours** |
 | Outil Claude | `bambu_pause`, `bambu_resume` | **toujours** (réversibles, mais venant du modèle) |
-| Commande tapée | `/bambu pause`, `/bambu resume` | non |
+| Commande tapée | `/bambu pause`, `/bambu resume` | **oui** |
 | Commande tapée | `/bambu print <fichier>`, `/bambu stop`, `/bambu temp`, `/bambu ams-slot` | **oui**, avec récap |
-| Bouton du panneau | `pause` | non |
-| Bouton du panneau | `stop` | **oui** (`$.ui.ask`, jamais une simple pression) |
+| Bouton du panneau | `pause`, `reprise`, `stop` | **oui** (`$.ui.ask`, jamais une simple pression) |
+
+**Écart à la version initiale de cette spec (décision de l'utilisateur, 2026-12-14) :** toute écriture est confirmée quelle que soit sa source. La version initiale laissait passer `/bambu pause`, `/bambu resume` et le bouton `pause` sans question. Ce n'est plus le cas : il n'est pas établi qu'aucun autre plugin ne peut déclencher un `ui.press` du panneau, et une confirmation de plus coûte moins qu'une pause non voulue.
+
+**Origine de la commande.** Une sous-commande d'écriture de `/bambu` ne s'exécute que si l'événement `command.run` porte `origin.kind === 'composer'` (tapée par la personne). Les origines `plugin`, `sdk`, `bridge` (téléphone, Remote Control) et absente sont refusées, rien n'est envoyé. Conséquence : depuis le téléphone, `/bambu stop` ne marche pas (point ouvert, à confirmer avec l'utilisateur en C15).
+
+**Deux temps.** Le mod appelle `action.prepare` (le helper valide, calcule le récap et rend un jeton à usage unique de 10 minutes, un seul à la fois), pose `$.ui.ask`, puis appelle `action.commit` avec le jeton. Un refus ou une annulation appelle `action.cancel` et rien ne part sur MQTT. L'état est contrôlé avant `prepare` et encore après la réponse ; pour une impression, le plan AMS est recalculé après la réponse et tout écart est un refus. Le helper ne publie que `pushall` de lui-même : `action.commit` est son seul autre chemin de publication.
+
+**Mode développeur.** Les commandes LAN exigent le mode développeur sur la P1S en firmware 01.10.00.00. Sans lui, le firmware répond à la commande par un accusé sans `result`, de la forme `{"command":"pause","err_code":84033543,"sequence_id":"..."}` (84033543 = `0x05024007`). Le helper le classe `refused_by_firmware` ; le mod dit « active le mode développeur (LAN) sur l'imprimante ».
 
 - `bambu_slice` n'écrit que sous `CLAUDE_PLUGIN_DATA`, ne lit le dossier de Bambu Studio qu'en lecture seule et n'envoie rien à l'imprimante : les confirmations restent attachées aux actions d'imprimante.
 - Les outils auto-autorisés (lectures et `bambu_slice`) acceptent n'importe quel chemin absolu : la règle `Read` deny du moteur ne s'applique pas à un outil de mod, ils la **contournent**. Atténuations : le mod refuse les chemins qui passent par `.ssh`, `.gnupg` ou `.aws` (sans tenir compte de la casse), le helper impose l'extension (`.3mf`, `.stl`, `.obj`, `.step`, `.stp`), refuse les liens et borne la taille.
 - `bambu_print` n'accepte **que** un `sliceId` du registre du helper. Un 3MF externe (MakerWorld, export Studio) ne peut être imprimé que par `/bambu print <fichier>` tapé par l'utilisateur ; le récap l'affiche alors « non slicé ici, G-code non vérifié ».
 - Le récap contient le sha256 court du fichier ; l'upload re-hashe et refuse en cas d'écart.
 - La confirmation est dans le handler de l'outil, pas dans un hook externe.
-- Les boutons du panneau passent par `ui.press` du moteur ; à vérifier en M0 qu'aucun autre plugin ni le modèle ne peut les déclencher. Tant que ce n'est pas vérifié, la garantie repose sur `$.ui.ask` pour `stop`.
+- Les boutons du panneau passent par `ui.press` du moteur ; à vérifier qu'aucun autre plugin ni le modèle ne peut les déclencher. Tant que ce n'est pas vérifié, la garantie repose sur `$.ui.ask` pour `pause`, `reprise` et `stop`.
 
 ### Réponse à `$.ui.ask`
 
 - Options fixes : `["Annuler", "Imprimer"]` (ou « Arrêter », « Appliquer » selon l'action).
 - Seule l'égalité exacte avec le label d'action vaut oui. Toute autre réponse (texte libre « Other », libellé proche, rejet, pas de personne, `-p`) vaut refus, et rien n'est envoyé. Claude reçoit « refusé par l'utilisateur, rien n'a été envoyé ».
-- Question : l'action réelle d'abord (type, cible, valeurs, fichier + hash), le reste ensuite. Toutes les chaînes non fiables et les raisons d'overrides écrites par Claude passent par `sanitize.ts` et sont bornées en longueur, pour qu'elles ne puissent pas simuler une autre question ni masquer l'action.
+- Limite connue : un texte libre exactement égal au libellé de l'option vaut oui, le moteur ne distingue pas une saisie d'un clic. Le risque est qu'une personne tape le libellé, ce qui est son intention.
+- Question : l'action réelle d'abord (type, cible, valeurs, fichier + hash), le reste ensuite. Pour une impression, la première ligne ne porte que des données vérifiées (`IMPRIMER plaque N · sha256 <12> sur <modèle> (…serial4) ?`), le fichier et chaque filament suivent sur leur ligne, encadrés par `<untrusted>` et coupés à 60 caractères. Toutes les chaînes non fiables et les raisons d'overrides écrites par Claude passent par `sanitize.ts` et sont bornées en longueur, pour qu'elles ne puissent pas simuler une autre question ni masquer l'action.
 
 ### Bornes de température
 
@@ -420,7 +462,7 @@ Textes en français. Style aligné sur les mods `remind` et `flightdeck` : carte
 | `presets [machine\|filament\|process] [nom]` | liste filtrée ou détail (valeur effective + origine de chaque clé) |
 | `inspect <fichier.3mf>` | plates, objets, filaments, correspondance AMS |
 | `print <fichier.3mf> [plate]` | récap + confirmation (seul chemin pour un 3MF externe) |
-| `pause` / `resume` | direct |
+| `pause` / `resume` | confirmation |
 | `stop` | récap + confirmation |
 | `temp buse\|plateau <°C>` | bornes + confirmation |
 | `ams-slot <global> <preset filament> [couleur]` | réglage d'un slot + confirmation |
@@ -455,7 +497,7 @@ Textes en français. Style aligné sur les mods `remind` et `flightdeck` : carte
 | `bambuStudioDir` | string | détecté selon l'OS |
 | `slicerPath` | string | détecté |
 | `helperPath` | string | vide (téléchargement) |
-| `notifyClaude` | booléen | oui |
+| `notify_claude` | booléen | oui |
 
 Dossiers Bambu Studio par défaut : `~/.config/BambuStudio/` (Linux), `~/Library/Application Support/BambuStudio/` (macOS), `%APPDATA%\BambuStudio\` (Windows). Presets utilisateur dans `user/<id>/{machine,filament,process}/`, profils fournis dans `system/`.
 
@@ -498,7 +540,7 @@ M5 peut avancer en parallèle de M3/M4 une fois les noms de clés confirmés.
 
 | Point | Jalon |
 |---|---|
-| Mode développeur pour les commandes sur P1S (encore ouvert, Plan C). La capture a été faite avec le mode développeur ACTIF : la lecture est vérifiée avec, pas vérifiée sans | M1 |
+| Mode développeur pour les commandes sur P1S. ~~Encore ouvert~~ vérifié en C7 (2026-12-14, firmware 01.10.00.00) : requis, le firmware refuse la commande avec `err_code` 84033543 (`0x05024007`) et sans `result`. Encore ouvert : la lecture sans mode développeur (la capture de M1 a été faite avec), les autres modèles | M1, C7 |
 | CN et SAN du certificat, chaîne CA. Vérifié sur une vraie P1S (2026-12-13) : le CN du certificat imprimante égale le serial, pas de SAN, la chaîne se vérifie contre la CA BBL (racine 2022) de `resources/cert/printer.cer` de Bambu Studio | M1 |
 | Format de `pushall`, rythme toléré, réponses partielles sur P1 (encore ouvert : le rythme) | M1 |
 | Humidité, `tray_now`, ids AMS. Vérifié sur une vraie P1S (2026-12-13) : l'humidité envoie l'indice (`humidity`) et le pourcentage (`humidity_raw`) ; `tray_now` est l'index global (unité*4+local) pour un AMS standard ; une bobine externe vide a `tray_type` "". Encore ouvert : ids AMS lite et AMS HT | M1 |
@@ -509,9 +551,10 @@ M5 peut avancer en parallèle de M3/M4 une fois les noms de clés confirmés.
 | Mode des fichiers créés par `curl` dans le dossier de données, chmod OK sur macOS (encore ouvert) | M2 |
 | ~~`--load-settings` avec presets aplatis, noms exacts des clés de la liste blanche~~ vérifié 2026-12-13 | M3 |
 | ~~Display requis par le CLI, 3MF exporté~~ : pas de display avec `--skip-useless-pick`, 3MF exporté avec G-code de plaque ; Flatpak non vérifié (refusé en 0.2) ; impression du 3MF exporté vérifiée en M6 | M5 |
-| Format de `project_file`, `ams_mapping`, `ams_filament_setting` | M6 |
-| Reprise de session TLS exigée sur le canal de données FTPS | M6 |
-| Comportement de `$.prompt.submit` sur session occupée | M7 |
+| ~~Format de `project_file`~~ confirmé en C7 (2026-12-14, P1S) : `url` `ftp:///nom.3mf`, `bed_type` `auto`, `ams_mapping` indexé par filament, accusé de succès puis `PREPARE` et `RUNNING`. Pause, reprise et arrêt confirmés aussi (`result` `success`). Encore ouvert, à vérifier en C15 : `ams_filament_setting` (pas capturé), la valeur de `ams_mapping` pour la bobine externe (`254` ou `-1`), la `layer_num` de fin de première couche (le mod détecte à `layer_num >= 2`), l'arrêt par la commande du mod | M6 |
+| ~~Reprise de session TLS exigée sur le canal de données FTPS~~ vérifié en C7 (2026-12-14, P1S) : le téléversement marche avec la reprise ; le `226` n'arrive qu'après la fermeture complète de la connexion de données | M6 |
+| ~~Abonnement au topic `request`~~ constaté en C7 : l'imprimante coupe un client abonné à `device/<serial>/request`. Le helper n'écoute que `report` ; la preuve « seulement des `pushall` publiés » repose sur les tests du broker en mémoire | M6 |
+| Comportement de `$.prompt.submit` sur session occupée (encore ouvert : le mod ne s'y fie pas, il tient sa file et ne soumet que sur session libre ; à observer en C15, avec la valeur de `interactive` après un rechargement à chaud) | M7 |
 
 ## 12. Références
 

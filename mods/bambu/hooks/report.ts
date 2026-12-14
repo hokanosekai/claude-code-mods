@@ -18,7 +18,7 @@ export const grams = (v: number | null): string => (v === null ? '--' : `${v.toF
 const ERRORS: Record<string, string> = {
   helper_gone: 'le helper ne tourne pas (/bambu restart)',
   timeout: 'le helper ne répond pas',
-  bad_params: 'paramètres refusés',
+  bad_params: 'paramètres refusés (par exemple un slot ou un filament absent de l’AMS actuel)',
   unknown_preset: 'preset inconnu ou illisible',
   override_refused: 'réglage refusé',
   source_refused: 'fichier refusé',
@@ -34,6 +34,26 @@ const ERRORS: Record<string, string> = {
   unknown_job: 'découpe inconnue du helper (perdue à son redémarrage)',
   reply_too_large: 'réponse du helper trop volumineuse',
   internal: 'erreur interne du helper',
+  no_pending: 'aucune action n’attend de confirmation (périmée ou déjà traitée)',
+  expired: 'la confirmation a pris trop de temps : redemande',
+  action_busy: 'une autre action attend déjà sa confirmation',
+  print_busy: 'une impression est déjà en cours d’envoi',
+  out_of_bounds: 'valeur hors des bornes autorisées',
+  file_changed: 'le fichier a changé depuis la confirmation : rien n’a été envoyé',
+  plate_unsliced: 'cette plaque n’existe pas ou n’est pas slicée',
+  unknown_slice: 'découpe inconnue du helper (perdue à son redémarrage) : redécoupe',
+  external_refused: 'fichier non slicé ici : seul l’utilisateur peut l’imprimer avec /bambu print',
+  offline: 'l’imprimante n’est pas connectée',
+  send_unknown: 'commande peut-être envoyée, vérifie l’imprimante',
+  send_failed: 'la commande n’a pas pu être envoyée',
+  printer_refused: 'l’imprimante a refusé la commande',
+  refused_by_firmware: 'commandes refusées : active le mode développeur (LAN) sur l’imprimante',
+  upload_failed: 'le téléversement vers l’imprimante a échoué, rien n’a été lancé',
+  printer_busy: 'imprimante occupée',
+  printer_error: 'imprimante en erreur (HMS), règle-la avant d’imprimer',
+  state_unknown: 'état inconnu : project_file a peut-être été envoyé, vérifie l’imprimante',
+  bad_request: 'requête refusée par le helper',
+  unknown_method: 'helper trop ancien pour cette action, mets le mod à jour',
 }
 
 export function errorReport(e: RpcError, forModel: boolean): string {
@@ -59,3 +79,7 @@ export function presetDetailReport(d: PresetDetail, forModel: boolean): string {
   const tail = [d.truncated ? '… liste tronquée' : '', `réglages que la découpe accepte : ${d.allowed.join(', ')}`].filter(Boolean)
   return [head, ...rows, ...tail].join('\n')
 }
+
+// The French text of a code, or null when there is none.
+export const labelOf = (code: string): string | null => ERRORS[code] ?? null
+export const ERROR_CODES: readonly string[] = Object.keys(ERRORS)

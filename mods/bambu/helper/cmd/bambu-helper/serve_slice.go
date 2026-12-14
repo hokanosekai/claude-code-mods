@@ -22,9 +22,9 @@ func jobErr(err error) error {
 
 // registerSlice wires slice.start and slice.status. emit receives the job events (progress and end).
 // ctx is the helper's: when it ends, a running slicer is killed. The returned function waits for that to be done.
-func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*presets.Library, error), emit func(jobs.Status)) (shutdown func()) {
+func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*presets.Library, error), emit func(jobs.Status)) (mgr *jobs.Manager, shutdown func()) {
 	home, _ := os.UserHomeDir()
-	mgr := jobs.New(jobs.Config{
+	mgr = jobs.New(jobs.Config{
 		Ctx: ctx, DataDir: o.dataDir, Scan: scan, SlicerPath: o.slicerPath, Probe: slicer.DefaultProbe(home),
 		Parent: o.parentEnv, Emit: emit,
 		Log: func(msg string) {
@@ -46,7 +46,7 @@ func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*
 				Reason string `json:"reason"`
 			} `json:"overrides"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		req := jobs.Request{Path: in.Path, Machine: in.Machine, Filaments: in.Filaments, Process: in.Process, Plate: in.Plate}
@@ -70,7 +70,7 @@ func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*
 		var in struct {
 			JobID string `json:"jobId"`
 		}
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		st, err := mgr.Status(in.JobID)
@@ -79,5 +79,5 @@ func registerSlice(ctx context.Context, s *rpc.Server, o options, scan func() (*
 		}
 		return st, nil
 	})
-	return func() { mgr.Wait(10 * time.Second) }
+	return mgr, func() { mgr.Wait(10 * time.Second) }
 }

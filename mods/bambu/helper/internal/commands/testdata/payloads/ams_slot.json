@@ -1,0 +1,13 @@
+{
+  "print": {
+    "sequence_id": "2004",
+    "command": "ams_filament_setting",
+    "ams_id": 0,
+    "tray_id": 1,
+    "tray_info_idx": "GFA00",
+    "tray_color": "0A2989FF",
+    "nozzle_temp_min": 190,
+    "nozzle_temp_max": 240,
+    "tray_type": "PLA"
+  }
+}

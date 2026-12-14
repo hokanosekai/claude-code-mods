@@ -121,6 +121,9 @@ func (e *Emitter) State(id string, state any) error {
 	return e.Emit(map[string]any{"t": "state", "id": id, "state": state})
 }
 
+// Print sends the progress of a print job (upload, then project_file).
+func (e *Emitter) Print(ev any) error { return e.Emit(map[string]any{"t": "print", "print": ev}) }
+
 func (e *Emitter) Log(level, msg string) error {
 	return e.Emit(map[string]any{"t": "log", "level": level, "msg": msg})
 }

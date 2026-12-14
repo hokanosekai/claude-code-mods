@@ -1,0 +1,7 @@
+{
+  "print": {
+    "sequence_id": "2003",
+    "command": "gcode_line",
+    "param": "M140 S60\n"
+  }
+}

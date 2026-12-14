@@ -81,6 +81,30 @@ export type SliceJob = {
   result: SliceSummary | null
 }
 
+// The progress of one print sent to the printer: upload, then project_file. Written by the helper's `print` events.
+export type PrintTask = {
+  printId: string // p_<12 hex>, chosen by the helper
+  phase: 'uploading' | 'sending' | 'sent' | 'failed'
+  percent: number // 0..100, the upload
+  acked: boolean // phase sent: the printer confirmed project_file
+  error: { code: string; message: string } | null
+}
+
+// What the watcher remembers so that a wake-up is never sent twice (it survives a reload with the rest of `$.state`).
+export type WakeKind = 'first_layer' | 'error' | 'paused' | 'finish' | 'failed' | 'connection_lost' | 'print_failed'
+export type Wake = { kind: WakeKind; run: number; code: string | null; percent: number | null; layer: number | null; elapsedMin: number | null; job: string | null }
+export type WatchState = {
+  run: number // bumped at each new print
+  job: string | null // short slice id of the print the mod started, null for a print started elsewhere
+  startedAt: number | null
+  active: boolean // a print is under watch
+  fired: Record<string, number> // dedup key -> when it fired (ms)
+  ownPauseAt: number | null // the mod paused it itself at this time
+  startedSentAt: number | null // project_file sent and acknowledged at this time, the printer has not started yet
+  queue: Wake[] // wake-ups waiting for a free turn
+  recent: { kind: WakeKind; at: number }[] // the last three, for the panel
+}
+
 declare module 'claude-code' {
   interface PluginState {
     bambu: {
@@ -89,6 +113,8 @@ declare module 'claude-code' {
       tick: Shaped<number> // last ticker time (ms): redraws freshness
       gen: Shaped<number> // bumped at each session.start: only the newest supervisor acts
       slices: Shaped<Record<string, SliceJob>> // the four newest slice jobs, by job id
+      prints: Shaped<Record<string, PrintTask>> // the two newest prints sent, by print id
+      watch: Shaped<WatchState>
     }
   }
 }

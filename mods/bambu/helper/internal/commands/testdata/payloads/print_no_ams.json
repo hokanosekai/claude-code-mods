@@ -1,0 +1,22 @@
+{
+  "print": {
+    "sequence_id": "2007",
+    "command": "project_file",
+    "param": "Metadata/plate_2.gcode",
+    "project_id": "0",
+    "profile_id": "0",
+    "task_id": "0",
+    "subtask_id": "0",
+    "subtask_name": "cube",
+    "url": "ftp:///bambu-3f2a1c9d.3mf",
+    "md5": "",
+    "timelapse": false,
+    "bed_type": "auto",
+    "bed_leveling": true,
+    "flow_cali": true,
+    "vibration_cali": true,
+    "layer_inspect": true,
+    "use_ams": false,
+    "ams_mapping": []
+  }
+}

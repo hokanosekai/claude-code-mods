@@ -16,7 +16,7 @@ import (
 func registerInspect(s *rpc.Server) {
 	s.Handle("inspect", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct{ Path string }
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		if !filepath.IsAbs(in.Path) || strings.ToLower(filepath.Ext(in.Path)) != ".3mf" {
@@ -31,7 +31,7 @@ func registerInspect(s *rpc.Server) {
 
 	s.Handle("analyze", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct{ Path string }
-		if err := decode(p, &in); err != nil {
+		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
 		ext := strings.ToLower(filepath.Ext(in.Path))

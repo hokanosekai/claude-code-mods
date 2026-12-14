@@ -17,6 +17,7 @@ import (
 
 	paho "github.com/eclipse/paho.mqtt.golang"
 
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/actions"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/bridge"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/redact"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/rpc"
@@ -69,6 +70,8 @@ func main() {
 		fmt.Println(version)
 	case "run":
 		code = run(ctx, c, mask)
+	case "probe":
+		code = probeMain(ctx, c, mask, os.Args[2:])
 	case "capture":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: bambu-helper capture <out.json>")
@@ -106,7 +109,14 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 	srv.Log = func(msg string) { stderrf(mask, "%s", msg) }
 	ctx, cancel := context.WithCancel(ctx)
 	// On the way out: end the context (a running slicer is killed with its whole group), then wait for that.
-	shutdown := registerAll(ctx, srv, optionsFromEnv(c), func(job any) { _ = e.Job(job) })
+	gw := bridge.NewGateway()
+	opt := optionsFromEnv(c)
+	opt.gateway = gw
+	opt.onPrint = func(ev actions.PrintEvent) { _ = e.Print(ev) }
+	if c.printer() {
+		opt.upload = ftpsUploader(c)
+	}
+	shutdown := registerAll(ctx, srv, opt, func(job any) { _ = e.Job(job) })
 	defer func() { cancel(); shutdown() }()
 	go serveStdin(ctx, os.Stdin, srv, cancel)
 	if !c.printer() {
@@ -126,9 +136,10 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 	}
 	err = bridge.Run(ctx, bridge.Options{
 		Broker: "ssl://" + c.host + ":8883", Serial: c.serial, AccessCode: c.code, ID: c.id, Model: c.model,
-		TLS:  cfg,
-		Emit: func(s state.PrinterState) { _ = e.State(c.id, s) },
-		Log:  func(level, msg string) { _ = e.Log(level, msg) },
+		TLS:     cfg,
+		Gateway: gw,
+		Emit:    func(s state.PrinterState) { _ = e.State(c.id, s) },
+		Log:     func(level, msg string) { _ = e.Log(level, msg) },
 	})
 	if errors.Is(err, bridge.ErrAuth) || errors.Is(err, bridge.ErrSerial) {
 		// Stay alive and quiet: the mod shows auth_failed or bad_serial; a restart would only hammer the printer.

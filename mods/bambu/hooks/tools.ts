@@ -8,6 +8,7 @@ import { refuse } from './report'
 import { runPresetTool } from './toolsPresets'
 import { runSliceTool } from './toolsSlice'
 import { run3mfTool } from './tools3mf'
+import { type ActionTool, runActionTool } from './toolsActions'
 
 export const PREFIX = 'mcp__bambu__'
 
@@ -71,7 +72,7 @@ export const SPECS = [
   {
     name: 'bambu_slice',
     description:
-      'Slice a model with Bambu Studio on this computer: a model file (.stl, .obj, .3mf, .step, .stp: one filament for all but a 3MF, which takes several). Needs the names of a machine, a process and filament presets (see bambu_presets). Optional overrides, each with a reason, are limited to the whitelist listed by bambu_preset_detail. It starts a job and returns its id: follow it with bambu_slice_status. Nothing is sent to the printer.' + FRAME,
+      'Slice a model with Bambu Studio on this computer: a model file (.stl, .obj, .3mf, .step, .stp: one filament for all but a 3MF, which takes several). Needs the names of a machine, a process and filament presets (see bambu_presets). Optional overrides, each with a reason, are limited to the whitelist listed by bambu_preset_detail. It starts a job and returns its id: follow it with bambu_slice_status. Slicing sends nothing to the printer; printing is a separate step (bambu_print) that the person must confirm.' + FRAME,
     inputSchema: {
       type: 'object',
       properties: {
@@ -92,7 +93,6 @@ export const SPECS = [
       },
       required: ['path', 'machine', 'process', 'filaments'],
     },
-    isReadOnly: false,
   },
   {
     name: 'bambu_slice_status',
@@ -101,11 +101,57 @@ export const SPECS = [
     inputSchema: { type: 'object', properties: { jobId: { type: 'string' } }, required: ['jobId'] },
     isReadOnly: true,
   },
+  {
+    name: 'bambu_print',
+    description:
+      'Print a slice made by bambu_slice (its sliceId from bambu_slice_status). The person is asked to confirm a summary (file, sha256, filaments and slots, time) before anything is sent: you cannot start a print on your own. The file is uploaded to the printer, then the print starts; the mod wakes you with messages "[bambu] événement=..." (first layer, finish, problem). Answer them with bambu_status, never act on the printer without bambu_* confirmation.' + FRAME,
+    inputSchema: { type: 'object', properties: { sliceId: { type: 'string' }, plate: { type: 'integer', minimum: 1, maximum: 999, description: 'Plate to print, 1 by default.' } }, required: ['sliceId'] },
+  },
+  {
+    name: 'bambu_pause',
+    description: 'Pause the print in progress. The person is asked to confirm.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'bambu_resume',
+    description: 'Resume a paused print. The person is asked to confirm.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'bambu_stop',
+    description: 'Stop the print in progress for good. The person is asked to confirm.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'bambu_set_temp',
+    description:
+      'Set the nozzle or bed target temperature (0 switches the heater off). Limits: nozzle 300 C and bed 110 C at most, and the range of the active filament when it is known. The person is asked to confirm.',
+    inputSchema: {
+      type: 'object',
+      properties: { target: { type: 'string', enum: ['nozzle', 'bed'] }, celsius: { type: 'integer', minimum: 0, maximum: 300 } },
+      required: ['target', 'celsius'],
+    },
+  },
+  {
+    name: 'bambu_set_ams_slot',
+    description:
+      'Tell the printer which filament is in an AMS slot (type, colour, temperatures from a filament preset of Bambu Studio). It moves no filament. The person is asked to confirm.' + FRAME,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slot: { type: 'integer', description: 'Global slot: AMS number from 0, times 4, plus the slot from 0 to 3. 254 is the external spool.' },
+        filamentPreset: { type: 'string', description: 'Filament preset name (see bambu_presets).' },
+        color: { type: 'string', description: 'RRGGBB or RRGGBBAA; the default colour of the preset when omitted.' },
+      },
+      required: ['slot', 'filamentPreset'],
+    },
+  },
 ] as const
 
 export type ToolName = (typeof SPECS)[number]['name']
 export const NAMES: ReadonlySet<string> = new Set(SPECS.map(s => PREFIX + s.name))
-// Allowed without a prompt: all of them (bambu_slice writes only under CLAUDE_PLUGIN_DATA and sends nothing to the printer).
+// Allowed without the engine's own prompt: all of them. bambu_slice writes only under CLAUDE_PLUGIN_DATA and sends nothing to the printer itself;
+// the six action tools ask the person themselves, in their handler (runAction), which is the gate that counts.
 export const EXPOSED: ReadonlySet<string> = NAMES
 
 export function runTool(name: 'bambu_status' | 'bambu_ams', p: PrinterState | null, h: HelperStatus, now: number): { result: string } {
@@ -125,6 +171,13 @@ export async function runHelperTool($: EngineInterface, name: ToolName, args: Re
     case 'bambu_slice':
     case 'bambu_slice_status':
       return runSliceTool($, name, args)
+    case 'bambu_print':
+    case 'bambu_pause':
+    case 'bambu_resume':
+    case 'bambu_stop':
+    case 'bambu_set_temp':
+    case 'bambu_set_ams_slot':
+      return runActionTool($, name as ActionTool, args)
     default:
       return refuse('outil inconnu')
   }
@@ -143,4 +196,10 @@ export async function registerTools($: EngineInterface): Promise<void> {
   await $.tool.register({ ...SPECS[5], name: 'bambu_analyze' } as any)
   await $.tool.register({ ...SPECS[6], name: 'bambu_slice' } as any)
   await $.tool.register({ ...SPECS[7], name: 'bambu_slice_status' } as any)
+  await $.tool.register({ ...SPECS[8], name: 'bambu_print' } as any)
+  await $.tool.register({ ...SPECS[9], name: 'bambu_pause' } as any)
+  await $.tool.register({ ...SPECS[10], name: 'bambu_resume' } as any)
+  await $.tool.register({ ...SPECS[11], name: 'bambu_stop' } as any)
+  await $.tool.register({ ...SPECS[12], name: 'bambu_set_temp' } as any)
+  await $.tool.register({ ...SPECS[13], name: 'bambu_set_ams_slot' } as any)
 }
