@@ -93,7 +93,6 @@ export const SPECS = [
       },
       required: ['path', 'machine', 'process', 'filaments'],
     },
-    isReadOnly: false,
   },
   {
     name: 'bambu_slice_status',
@@ -107,25 +106,21 @@ export const SPECS = [
     description:
       'Print a slice made by bambu_slice (its sliceId from bambu_slice_status). The person is asked to confirm a summary (file, sha256, filaments and slots, time) before anything is sent: you cannot start a print on your own. The file is uploaded to the printer, then the print starts; the mod wakes you with messages "[bambu] événement=..." (first layer, finish, problem). Answer them with bambu_status, never act on the printer without bambu_* confirmation.' + FRAME,
     inputSchema: { type: 'object', properties: { sliceId: { type: 'string' }, plate: { type: 'integer', minimum: 1, maximum: 999, description: 'Plate to print, 1 by default.' } }, required: ['sliceId'] },
-    isReadOnly: false,
   },
   {
     name: 'bambu_pause',
     description: 'Pause the print in progress. The person is asked to confirm.',
     inputSchema: { type: 'object', properties: {} },
-    isReadOnly: false,
   },
   {
     name: 'bambu_resume',
     description: 'Resume a paused print. The person is asked to confirm.',
     inputSchema: { type: 'object', properties: {} },
-    isReadOnly: false,
   },
   {
     name: 'bambu_stop',
     description: 'Stop the print in progress for good. The person is asked to confirm.',
     inputSchema: { type: 'object', properties: {} },
-    isReadOnly: false,
   },
   {
     name: 'bambu_set_temp',
@@ -136,7 +131,6 @@ export const SPECS = [
       properties: { target: { type: 'string', enum: ['nozzle', 'bed'] }, celsius: { type: 'integer', minimum: 0, maximum: 300 } },
       required: ['target', 'celsius'],
     },
-    isReadOnly: false,
   },
   {
     name: 'bambu_set_ams_slot',
@@ -151,7 +145,6 @@ export const SPECS = [
       },
       required: ['slot', 'filamentPreset'],
     },
-    isReadOnly: false,
   },
 ] as const
 

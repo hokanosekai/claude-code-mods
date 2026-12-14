@@ -12,7 +12,8 @@ describe('tools', () => {
       'bambu_status', 'bambu_ams', 'bambu_presets', 'bambu_preset_detail', 'bambu_inspect_3mf', 'bambu_analyze', 'bambu_slice', 'bambu_slice_status',
       'bambu_print', 'bambu_pause', 'bambu_resume', 'bambu_stop', 'bambu_set_temp', 'bambu_set_ams_slot',
     ])
-    expect(SPECS.filter(s => !s.isReadOnly).map(s => s.name)).toEqual(['bambu_slice', 'bambu_print', 'bambu_pause', 'bambu_resume', 'bambu_stop', 'bambu_set_temp', 'bambu_set_ams_slot'])
+    expect(SPECS.filter(s => !('isReadOnly' in s && s.isReadOnly)).map(s => s.name)).toEqual(['bambu_slice', 'bambu_print', 'bambu_pause', 'bambu_resume', 'bambu_stop', 'bambu_set_temp', 'bambu_set_ams_slot'])
+    expect(SPECS.every(s => !('isReadOnly' in s) || s.isReadOnly === true)).toBe(true)
     expect(EXPOSED.size).toBe(14)
     expect(EXPOSED.has('mcp__bambu__bambu_slice')).toBe(true)
     expect(toolCheck(null, { tool: 'mcp__bambu__bambu_slice' }, () => 'next')).toEqual({ decision: 'allow' })
