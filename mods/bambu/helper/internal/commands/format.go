@@ -32,4 +32,8 @@ const (
 // Result words and the reason fragments that mean "the firmware refuses commands without developer mode".
 const resultOK = "success"
 
+// errCodeDevModeOff is the err_code of the ack the printer sends, without result or reason, when it refuses a command
+// because developer mode (LAN-only commands) is off: 0x05024007. Seen on P1S fw 01.10.00.00, developer mode off.
+const errCodeDevModeOff = 0x05024007
+
 var refusalMarkers = []string{"verify", "authoriz", "authentic"}

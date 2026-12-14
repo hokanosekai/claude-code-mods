@@ -233,7 +233,7 @@ func (m *Manager) Commit(ctx context.Context, token string) (Result, error) {
 		m.cfg.Log("send failed: " + err.Error())
 		return Result{}, rpc.Errf("send_failed", "the command could not be sent")
 	case out.Acked && !out.OK && out.FirmwareRefusal:
-		return Result{Sent: true, Acked: true, FirmwareRefusal: true}, rpc.Errf("refused_by_firmware", "the firmware refused the command")
+		return Result{Sent: true, Acked: true, FirmwareRefusal: true}, rpc.Errf("refused_by_firmware", "the firmware refused the command: developer mode (LAN-only commands) is probably off on the printer")
 	case out.Acked && !out.OK:
 		return Result{Sent: true, Acked: true}, rpc.Errf("printer_refused", "the printer refused the command")
 	}

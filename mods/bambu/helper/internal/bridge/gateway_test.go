@@ -180,3 +180,33 @@ func TestReadyToPrintFollowsTheSessionState(t *testing.T) {
 	send(commands.Stop)
 	waitFor(t, "error", 3*time.Second, func() bool { return errors.Is(g.ReadyToPrint(), ErrPrinterError) })
 }
+
+// With developer mode off a P1S answers with an err_code and no result: that is a refusal read at once, not a timeout.
+func TestErrCodeAckIsAFirmwareRefusalNotATimeout(t *testing.T) {
+	ca := newCA(t)
+	b := startBroker(t, ca, true)
+	b.respond = func(req string) string {
+		seq, cmd := between(req, `"sequence_id":"`), between(req, `"command":"`)
+		if seq == "" || cmd == "" || cmd == "pushall" {
+			return ""
+		}
+		return `{"print":{"command":"` + cmd + `","err_code":84033543,"param":"","sequence_id":"` + seq + `"}}`
+	}
+	r := &rec{}
+	g := NewGateway()
+	g.Timeout = 10 * time.Second
+	stop := online(t, g, r, opts(t, ca, b.addr, r))
+	defer stop()
+	cmd, _ := commands.Control(commands.Pause, g.NextSeq())
+	t0 := time.Now()
+	out, err := g.Send(context.Background(), cmd)
+	if err != nil || !out.Acked || out.OK || !out.FirmwareRefusal {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if time.Since(t0) > 5*time.Second {
+		t.Fatal("the refusal must be read from the ack, not after the timeout")
+	}
+	waitFor(t, "refused_by_firmware", 3*time.Second, func() bool {
+		return r.any(func(s state.PrinterState) bool { return s.Commands == "refused_by_firmware" })
+	})
+}

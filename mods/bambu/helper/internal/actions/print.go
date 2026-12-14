@@ -212,7 +212,7 @@ func (m *Manager) runPrint(id string, j *printJob) {
 		m.cfg.Log("send failed: " + err.Error())
 		m.fail(id, "send_failed", "the start command could not be sent: state unknown, check the printer")
 	case out.Acked && !out.OK && out.FirmwareRefusal:
-		m.fail(id, "refused_by_firmware", "the firmware refused the command")
+		m.fail(id, "refused_by_firmware", "the firmware refused the command: developer mode (LAN-only commands) is probably off on the printer")
 	case out.Acked && !out.OK:
 		m.fail(id, "printer_refused", "the printer refused to start")
 	default:

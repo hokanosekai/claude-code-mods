@@ -1,6 +1,7 @@
 package state
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -195,6 +196,20 @@ func TestNormalizeChamberOnlyForX1(t *testing.T) {
 	for _, model := range []string{"P1S", "P1P", "A1", "A1M"} {
 		if s := Normalize(fixture(t), Meta{ID: "main", Model: model}); s.Temps.Chamber != nil {
 			t.Errorf("%s chamber must be null, got %v", model, *s.Temps.Chamber)
+		}
+	}
+}
+
+// An echo of a command can carry the account id: it never reaches the mod's state.
+func TestNormalizeNeverForwardsUnknownEchoFields(t *testing.T) {
+	raw := map[string]any{"gcode_state": "RUNNING", "user_id": "1234567890", "command": "project_file", "sequence_id": "9", "err_code": 5.0, "url": "ftp://x.3mf", "unknown_field": "zzz"}
+	b, err := json.Marshal(Normalize(raw, Meta{ID: "main", Serial: "01P00A123456", Connection: "online"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"1234567890", "user_id", "unknown_field", "zzz", "ftp://"} {
+		if strings.Contains(string(b), leak) {
+			t.Fatalf("%q leaked into the state: %s", leak, b)
 		}
 	}
 }

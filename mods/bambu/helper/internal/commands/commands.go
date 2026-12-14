@@ -255,26 +255,38 @@ type Ack struct {
 	Command string
 	Result  string
 	Reason  string
+	ErrCode int64 // the numeric err_code of a refusal that carries no result, 0 when absent
 }
 
-// ParseAck reads the "print" object of a report. ok is false when it is not an answer to a command.
+// ParseAck reads the "print" object of a report. ok is false when it is not an answer to a command. An answer has a
+// sequence id, a command and either a result or a numeric non-zero err_code (a firmware refusal comes with the
+// err_code only, no result and no reason).
 func ParseAck(print map[string]any) (Ack, bool) {
 	seq, _ := print["sequence_id"].(string)
 	cmd, _ := print["command"].(string)
 	res, _ := print["result"].(string)
-	if seq == "" || cmd == "" || res == "" {
+	var code int64
+	if f, ok := print["err_code"].(float64); ok && f == float64(int64(f)) && f > 0 && f < 1<<53 {
+		code = int64(f)
+	}
+	if seq == "" || cmd == "" || (res == "" && code == 0) {
 		return Ack{}, false
 	}
 	reason, _ := print["reason"].(string)
-	return Ack{Seq: seq, Command: cmd, Result: res, Reason: reason}, true
+	return Ack{Seq: seq, Command: cmd, Result: res, Reason: reason, ErrCode: code}, true
 }
 
-func (a Ack) OK() bool { return a.Result == resultOK }
+// OK is true for a success without an error code: a non-zero err_code is a failure even next to a success result.
+func (a Ack) OK() bool { return a.Result == resultOK && a.ErrCode == 0 }
 
-// FirmwareRefusal is true for a failure that reads as "commands are refused until developer mode is on".
+// FirmwareRefusal is true for a failure that reads as "commands are refused until developer mode is on": the known
+// err_code first, the reason text as a fallback.
 func (a Ack) FirmwareRefusal() bool {
 	if a.OK() {
 		return false
+	}
+	if a.ErrCode == errCodeDevModeOff {
+		return true
 	}
 	r := strings.ToLower(a.Reason)
 	for _, m := range refusalMarkers {

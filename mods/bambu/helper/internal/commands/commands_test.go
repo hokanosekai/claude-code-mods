@@ -160,18 +160,30 @@ func TestParseAck(t *testing.T) {
 		ok      bool
 		success bool
 		refused bool
+		code    int64
 	}{
-		{`{"print":{"command":"pause","sequence_id":"2001","result":"success","reason":""}}`, true, true, false},
-		{`{"print":{"command":"pause","sequence_id":"2001","result":"fail","reason":"mqtt message verify failed"}}`, true, false, true},
-		{`{"print":{"command":"stop","sequence_id":"2002","result":"fail","reason":"busy"}}`, true, false, false},
-		{`{"print":{"command":"push_status","gcode_state":"IDLE"}}`, false, false, false},
+		{`{"print":{"command":"pause","sequence_id":"2001","result":"success","reason":""}}`, true, true, false, 0},
+		{`{"print":{"command":"pause","sequence_id":"2001","result":"fail","reason":"mqtt message verify failed"}}`, true, false, true, 0},
+		{`{"print":{"command":"stop","sequence_id":"2002","result":"fail","reason":"busy"}}`, true, false, false, 0},
+		{`{"print":{"command":"push_status","gcode_state":"IDLE"}}`, false, false, false, 0},
+		// Seen on a P1S (fw 01.10.00.00) with developer mode off: no result, no reason, only an error code.
+		{`{"print":{"command":"pause","err_code":84033543,"param":"","sequence_id":"9001"}}`, true, false, true, 84033543},
+		// A real success of the same printer.
+		{`{"print":{"command":"pause","param":"","reason":"success","result":"success","sequence_id":"9001"}}`, true, true, false, 0},
+		// An unknown non-zero error code is a failure, not a developer mode refusal.
+		{`{"print":{"command":"pause","err_code":12345,"sequence_id":"9002"}}`, true, false, false, 12345},
+		// A zero or a non-integer code with no result is not an answer.
+		{`{"print":{"command":"pause","err_code":0,"sequence_id":"9003"}}`, false, false, false, 0},
+		{`{"print":{"command":"pause","err_code":"84033543","sequence_id":"9003"}}`, false, false, false, 0},
+		// A non-zero code next to a success is still a failure.
+		{`{"print":{"command":"pause","result":"success","err_code":12345,"sequence_id":"9004"}}`, true, false, false, 12345},
 	} {
 		v.Print = nil
 		if err := json.Unmarshal([]byte(c.raw), &v); err != nil {
 			t.Fatal(err)
 		}
 		a, ok := ParseAck(v.Print)
-		if ok != c.ok || a.OK() != c.success || a.FirmwareRefusal() != c.refused {
+		if ok != c.ok || a.OK() != c.success || a.FirmwareRefusal() != c.refused || a.ErrCode != c.code {
 			t.Errorf("%s: %+v ok=%v", c.raw, a, ok)
 		}
 	}
