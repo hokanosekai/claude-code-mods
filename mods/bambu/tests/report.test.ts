@@ -8,7 +8,7 @@ const HELPER_CODES = [
   'action_busy', 'bad_params', 'bad_request', 'busy', 'cancelled', 'expired', 'external_refused', 'file_changed', 'internal',
   'no_data_dir', 'no_export', 'no_pending', 'no_slicer', 'no_studio_dir', 'offline', 'out_of_bounds', 'override_refused',
   'plate_unsliced', 'print_busy', 'printer_busy', 'printer_error', 'printer_refused', 'refused_by_firmware', 'reply_too_large',
-  'send_failed', 'send_unknown', 'slicer_failed', 'slicer_refused', 'slicer_timeout', 'source_refused', 'state_unknown',
+  'send_failed', 'send_unknown', 'slicer_failed', 'slicer_refused', 'slicer_timeout', 'source_refused', 'start_gcode_generic', 'state_unknown',
   'unknown_job', 'unknown_method', 'unknown_preset', 'unknown_slice', 'upload_failed',
 ]
 const MOD_CODES = ['helper_gone', 'timeout']

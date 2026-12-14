@@ -244,6 +244,7 @@ Codes d'erreur des actions (réponses de `action.*`, `print.*`, ou champ `error`
 | `unknown_slice` | `sliceId` inconnu (registre perdu au redémarrage) : redécouper |
 | `external_refused` | 3MF externe : seule la commande tapée peut l'imprimer |
 | `plate_unsliced` | la plaque n'existe pas ou n'est pas slicée |
+| `start_gcode_generic` | le G-code de la plaque ne charge aucun filament avant la première couche (aucune ligne `M620 S` avant le premier `;LAYER_CHANGE`) : le G-code de démarrage n'est pas celui de l'imprimante. Refusé par `print.preview` et `action.prepare` pour une découpe du helper, et pour un 3MF externe imprimé depuis l'AMS ; la découpe porte aussi l'avertissement `start_gcode_generic` : redécouper |
 | `file_changed` | le hash a changé depuis la confirmation, rien n'est envoyé |
 | `print_busy` | un envoi est déjà en cours |
 | `offline` | imprimante non connectée |
@@ -553,6 +554,7 @@ M5 peut avancer en parallèle de M3/M4 une fois les noms de clés confirmés.
 | Mode des fichiers créés par `curl` dans le dossier de données, chmod OK sur macOS (encore ouvert) | M2 |
 | ~~`--load-settings` avec presets aplatis, noms exacts des clés de la liste blanche~~ vérifié 2026-12-13 | M3 |
 | ~~Display requis par le CLI, 3MF exporté~~ : pas de display avec `--skip-useless-pick`, 3MF exporté avec G-code de plaque ; Flatpak non vérifié (refusé en 0.2) ; impression du 3MF exporté vérifiée en M6 | M5 |
+| Templates G-code séparés depuis Studio 2.x : `system/BBL/machine/<préréglage> template <clé>.json` (`machine_start_gcode`, `change_filament_gcode`, `layer_change_gcode`, `machine_end_gcode`, `time_lapse_gcode`, `wrapping_detection_gcode`), absents des préréglages eux-mêmes. Le helper les fusionne à chaque niveau de la chaîne `inherits` (la clé propre au niveau l'emporte), ignore ceux dont le `name` ou la clé ne correspond pas, et ne les liste pas comme préréglages. Sans cela, le G-code générique de `fdm_machine_common` partait à l'imprimante (constaté sur une P1S : aucun slot AMS chargé). Garde-fou : marqueur `M620 S` avant la première couche | M5 |
 | ~~Format de `project_file`~~ confirmé en C7 (2026-12-14, P1S) : `url` `ftp:///nom.3mf`, `bed_type` `auto`, `ams_mapping` indexé par filament, accusé de succès puis `PREPARE` et `RUNNING`. Pause, reprise et arrêt confirmés aussi (`result` `success`). Encore ouvert, à vérifier en C15 : `ams_filament_setting` (pas capturé), la valeur de `ams_mapping` pour la bobine externe (`254` ou `-1`), la `layer_num` de fin de première couche (le mod détecte à `layer_num >= 2`), l'arrêt par la commande du mod | M6 |
 | ~~Reprise de session TLS exigée sur le canal de données FTPS~~ vérifié en C7 (2026-12-14, P1S) : le téléversement marche avec la reprise ; le `226` n'arrive qu'après la fermeture complète de la connexion de données | M6 |
 | ~~Abonnement au topic `request`~~ constaté en C7 : l'imprimante coupe un client abonné à `device/<serial>/request`. Le helper n'écoute que `report` ; la preuve « seulement des `pushall` publiés » repose sur les tests du broker en mémoire | M6 |

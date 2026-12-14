@@ -62,6 +62,9 @@ func (m *Manager) preparePrint(params json.RawMessage) (*pending, map[string]any
 	if !sliced {
 		return nil, nil, rpc.Errf("plate_unsliced", "plate %d does not exist or has no G-code", in.Plate)
 	}
+	if err := checkStartGcode(s, in.Plate, in.UseAMS); err != nil {
+		return nil, nil, err
+	}
 	if len(insp.Filaments) > 0 && len(in.AMSMapping) > len(insp.Filaments) {
 		return nil, nil, bad("amsMapping has %d entries for %d filaments", len(in.AMSMapping), len(insp.Filaments))
 	}
@@ -253,4 +256,23 @@ func uploadKind(err error) string {
 		return s
 	}
 	return "error"
+}
+
+// checkStartGcode refuses a file that would start without loading a filament. A slice made here is always checked
+// (at slice time); a staged 3MF only when it is printed from the AMS, then by reading its G-code.
+func checkStartGcode(s jobs.Slice, plate int, useAMS bool) error {
+	if s.External && !useAMS {
+		return nil
+	}
+	ok := !s.GenericStart
+	if s.External {
+		var err error
+		if ok, err = threemf.StartLoadsFilament(s.Path, plate, threemf.DefaultLimits); err != nil {
+			return rpc.Errf("source_refused", "%s", safefile.Reason(err, s.Path))
+		}
+	}
+	if !ok {
+		return rpc.Errf("start_gcode_generic", "the G-code does not start with the printer's start G-code (no filament load): slice again")
+	}
+	return nil
 }

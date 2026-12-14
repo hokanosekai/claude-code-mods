@@ -1,6 +1,7 @@
 #!/bin/sh
 # A stand-in for the Bambu Studio CLI, driven by the first line of the model file (the last argument):
 #   ok        slice, write result.json and out.3mf, report progress on --pipe
+#   generic   like ok, but the 3MF's G-code has the generic start (no filament load)
 #   zero      like ok, but grams are 0 (a filament density the CLI could not resolve)
 #   fail      write a result.json with a failure code
 #   noresult  exit 3 with no result.json
@@ -37,5 +38,7 @@ fi
 g1=20.1; g2=5.4
 [ "$mode" = zero ] && { g1=0.0; g2=0.0; }
 printf '{"return_code": 0, "error_string": "Success.", "sliced_plates": [{"id": 1, "total_predication": 3600.4, "warning_message": "", "filaments": [{"id": 1, "total_used_g": %s}, {"id": 2, "total_used_g": %s}]}]}' "$g1" "$g2" > "$out/result.json"
-cp "$here/../../threemf/testdata/ok_two_filaments.3mf" "$out/$export3"
+fixture=ok_two_filaments.3mf
+[ "$mode" = generic ] && fixture=generic_start.3mf
+cp "$here/../../threemf/testdata/$fixture" "$out/$export3"
 exit 0

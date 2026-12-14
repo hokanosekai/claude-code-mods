@@ -567,3 +567,35 @@ func TestUploadFailureLogHasNoAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintRefusesAGenericStartGcode(t *testing.T) {
+	reg, own := registered(t)
+	bad := own
+	bad.ID, bad.GenericStart = "s_badbadbadbad", true
+	reg[bad.ID] = bad
+	raw, err := os.ReadFile("../threemf/testdata/generic_start.3mf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "generic.3mf")
+	os.WriteFile(p, raw, 0o600)
+	ext, err := jobs.New(jobs.Config{DataDir: t.TempDir()}).Stage(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg[ext.ID] = ext
+	r := newRig(t, reg, nil)
+	for c, want := range map[string]string{
+		`{"sliceId":"s_badbadbadbad","plate":1,"amsMapping":[0,1],"useAms":true}`:                      "start_gcode_generic",
+		`{"sliceId":"s_badbadbadbad","plate":1,"amsMapping":[254],"useAms":false}`:                     "start_gcode_generic",
+		`{"sliceId":"` + ext.ID + `","plate":1,"amsMapping":[0,1],"useAms":true,"allowExternal":true}`: "start_gcode_generic",
+	} {
+		if _, err := r.m.Prepare("print", json.RawMessage(c)); code(err) != want {
+			t.Errorf("%s: want %s, got %v", c, want, err)
+		}
+	}
+	// a staged file printed from the external spool is the user's call
+	if _, err := r.m.Prepare("print", json.RawMessage(`{"sliceId":"`+ext.ID+`","plate":1,"amsMapping":[254],"useAms":false,"allowExternal":true}`)); err != nil {
+		t.Errorf("external spool: %v", err)
+	}
+}
