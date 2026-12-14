@@ -4,6 +4,7 @@ package slicer
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 )
 
@@ -13,4 +14,4 @@ func killGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
 
 func mkfifo(string) error { return errors.New("no FIFO on Windows: progress is not reported") }
 
-func unblock(string) {}
+func openFIFO(string) (*os.File, error) { return nil, errors.New("no FIFO on Windows") }

@@ -8,16 +8,18 @@ import (
 	"syscall"
 )
 
-func setGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+func setGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	dieWithParent(cmd.SysProcAttr)
+}
 
 // killGroup ends the slicer and everything it started (an AppImage runtime has children).
 func killGroup(cmd *exec.Cmd) error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
 func mkfifo(path string) error { return syscall.Mkfifo(path, 0o600) }
 
-// unblock releases a reader still waiting in open() for a writer that never came.
-func unblock(path string) {
-	if f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-		f.Close()
-	}
+// openFIFO opens the progress FIFO for reading and writing without blocking: it never waits for the CLI, and
+// closing it ends a pending read.
+func openFIFO(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
 }

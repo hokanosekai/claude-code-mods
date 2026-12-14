@@ -25,7 +25,7 @@ env > "$out/env.txt"
 echo $$ > "$out/pid.txt"
 pwd > "$out/cwd.txt"
 case "$mode" in
-  hang) sleep 30; exit 0 ;;
+  hang) sleep 30 & echo $! > "$out/child.pid"; wait; exit 0 ;;
   noresult) echo "boom: cannot open display" >&2; exit 3 ;;
   fail)
     printf '{"return_code": -17, "error_string": "The selected printer is not compatible with the process preset.", "sliced_plates": []}' > "$out/result.json"

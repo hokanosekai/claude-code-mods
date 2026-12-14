@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestDetectOrder(t *testing.T) {
@@ -180,20 +179,6 @@ func TestRunFailureAndMissingResult(t *testing.T) {
 	b, p, _ = plan(t, "noresult")
 	if _, err := Run(context.Background(), b, p, nil, func(int, string) {}); err == nil || !strings.Contains(err.Error(), "cannot open display") {
 		t.Fatalf("noresult must surface the last stderr line: %v", err)
-	}
-}
-
-func TestRunCancelKillsTheWholeGroup(t *testing.T) {
-	b, p, _ := plan(t, "hang")
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := Run(ctx, b, p, []string{"PATH=/usr/bin:/bin"}, func(int, string) {})
-	if err == nil || ctx.Err() == nil {
-		t.Fatalf("a timeout must be an error: %v", err)
-	}
-	if time.Since(start) > 10*time.Second {
-		t.Fatalf("the group was not killed: %v", time.Since(start))
 	}
 }
 

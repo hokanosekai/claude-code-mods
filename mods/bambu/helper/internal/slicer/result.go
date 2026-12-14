@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/safefile"
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/untrusted"
 )
 
@@ -27,9 +27,9 @@ const maxResult = 1 << 20
 // ReadResult parses the result.json the CLI writes in --outputdir (checked on 02.08.04.57: return_code,
 // error_string, sliced_plates[].{id,total_predication,warning_message,filaments[].{id,total_used_g}}).
 func ReadResult(path string) (*Result, error) {
-	f, err := os.Open(path)
+	f, _, err := safefile.OpenRegular(path, maxResult)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("result.json: %s", safefile.Reason(err, path))
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, maxResult+1))
