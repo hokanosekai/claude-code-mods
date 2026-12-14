@@ -1,0 +1,13 @@
+{
+  "name": "Bambu Lab X1 Carbon 0.4 nozzle",
+  "type": "machine",
+  "from": "system",
+  "instantiation": "true",
+  "setting_id": "TESTM03",
+  "inherits": "fdm_machine_common",
+  "printer_model": "Bambu Lab X1 Carbon",
+  "printer_variant": "0.4",
+  "nozzle_diameter": [
+    "0.4"
+  ]
+}

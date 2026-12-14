@@ -1,0 +1,11 @@
+{
+  "name": "Test PLA @base",
+  "type": "filament",
+  "from": "system",
+  "instantiation": "false",
+  "inherits": "fdm_filament_common",
+  "filament_id": "GFTEST0",
+  "filament_vendor": [
+    "Testlab"
+  ]
+}

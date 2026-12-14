@@ -92,7 +92,7 @@ describe('supervise', () => {
     const log: string[] = []
     await supervise(port(w), { argv: ['h'], env: {} }, [], hooks(log))
     expect(w.opens.length).toBe(1)
-    expect(log).toContain('phase incompatible protocole 99, attendu 1')
+    expect(log).toContain('phase incompatible protocole 99, attendu 2')
     expect(log).not.toContain('event state')
   })
   test('hello moves to running with the version', async () => {

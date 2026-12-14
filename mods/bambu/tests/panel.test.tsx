@@ -55,6 +55,14 @@ test('offline: last state kept, marked offline', async ($, on) => {
   await ui.unmount()
 })
 
+test('bad serial: header label and config error footer', async ($, on) => {
+  seed(on, { printers: { main: printing({ connection: 'bad_serial' }) }, helper: running, tick: NOW })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /^BAMBU · P1S · numéro de série incorrect$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^numéro de série incorrect : \/plugin configure bambu$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
 test('another pane is left to the engine', async ($, on) => {
   on('ui.render', ($: any, e: any) => {
     const { Text } = $.ui.resolve(e)

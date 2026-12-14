@@ -30,7 +30,7 @@ export const jobLabel = (s: JobState): string => JOB[s]
 
 const CONN: Record<Connection, string> = {
   connecting: 'connexion…', online: 'en ligne', reconnecting: 'reconnexion', offline: 'hors ligne',
-  auth_failed: 'code refusé', stale: 'sans nouvelles',
+  auth_failed: 'code refusé', bad_serial: 'numéro de série incorrect', stale: 'sans nouvelles',
 }
 export const connLabel = (c: Connection): string => CONN[c]
 
@@ -63,7 +63,7 @@ function progress(p: PrinterState): string {
 export function statusLine(p: PrinterState | null, now: number): string {
   if (!p) return '🖨 non configuré'
   const c = shownConnection(p, now)
-  if (c === 'offline' || c === 'auth_failed') return `🖨 ${connLabel(c)}`
+  if (c === 'offline' || c === 'auth_failed' || c === 'bad_serial') return `🖨 ${connLabel(c)}`
   if (isActiveJob(p.job.state)) return `🖨 ${p.job.state === 'PAUSE' ? 'pause ' : ''}${progress(p)}`
   if (c === 'online') return p.job.state === 'IDLE' ? '🖨 idle' : `🖨 ${jobLabel(p.job.state)}`
   return `🖨 ${connLabel(c)}`

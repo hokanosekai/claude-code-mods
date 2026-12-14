@@ -2,13 +2,16 @@
 import type { ActiveSlot, Ams, Connection, JobState, PrinterState, Slot, Temp } from '../types'
 import { PRINTER_ID, asModel } from './model'
 import { clean } from './sanitize'
+import { cut, index, isObj, num, oneOf, pct, str } from './shape'
 
-export const PROTOCOL = 1
+export const PROTOCOL = 2
 
 export type HelperEvent =
   | { t: 'hello'; version: string; protocol: number }
   | { t: 'state'; id: string; state: PrinterState }
   | { t: 'log'; level: 'info' | 'warn' | 'error'; msg: string }
+  | { t: 'res'; id: string; result?: unknown; error?: unknown } // answer to a request; the payload is normalized by replies.ts
+  | { t: 'job'; job: unknown } // slice progress; normalized by replies.ts
 
 const MAX_LINE = 1_000_000
 
@@ -35,26 +38,11 @@ export function lineBuffer(max = MAX_LINE): (text: string) => string[] {
   }
 }
 
-const isObj = (v: unknown): v is Record<string, any> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const CONNECTIONS: readonly Connection[] = ['connecting', 'online', 'reconnecting', 'offline', 'auth_failed', 'stale']
+const CONNECTIONS: readonly Connection[] = ['connecting', 'online', 'reconnecting', 'offline', 'auth_failed', 'bad_serial', 'stale']
 const JOB_STATES: readonly JobState[] = ['IDLE', 'PREPARE', 'RUNNING', 'PAUSE', 'FINISH', 'FAILED', 'UNKNOWN']
 const COMMANDS = ['ok', 'refused_by_firmware', 'unknown'] as const
 
-const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
-const pct = (v: unknown): number | null => {
-  const n = num(v)
-  return n === null ? null : Math.min(100, Math.max(0, n))
-}
-// Stored strings are bounded by code point, so a cut never splits a surrogate pair.
-const MAX_STR = 200
-const cut = (v: string, max: number): string => {
-  const chars = Array.from(v)
-  return chars.length > max ? chars.slice(0, max).join('') : v
-}
-const str = (v: unknown): string | null => (typeof v === 'string' ? cut(v, MAX_STR) : null)
-const index = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null)
-const oneOf = <T extends string>(list: readonly T[], v: unknown): T | null => ((list as readonly unknown[]).includes(v) ? (v as T) : null)
 
 const toTemp = (v: unknown): Temp => (isObj(v) ? { current: num(v.current), target: num(v.target) } : { current: null, target: null })
 
@@ -153,5 +141,7 @@ export function parseLine(line: string): HelperEvent | null {
   }
   if (v.t === 'log' && (LEVELS as readonly unknown[]).includes(v.level) && typeof v.msg === 'string')
     return { t: 'log', level: v.level, msg: cut(v.msg, 500) }
+  if (v.t === 'res' && typeof v.id === 'string' && v.id.length <= 20) return { t: 'res', id: v.id, result: v.result, error: v.error }
+  if (v.t === 'job' && isObj(v.job)) return { t: 'job', job: v.job }
   return null
 }

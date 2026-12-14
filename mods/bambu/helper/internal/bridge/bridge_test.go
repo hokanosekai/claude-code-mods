@@ -408,3 +408,57 @@ func TestAuthRefusedAfterSuccessKeepsRetrying(t *testing.T) {
 		t.Fatalf("auth retry must show attempt >= 1, got %+v", l.Retry)
 	}
 }
+
+// paho 1.5.2 reads ConnectTimeout 0 as "no timeout": a hung broker would then block a connect forever.
+// The bridge must never hand it a zero.
+func TestConnectTimeoutDefaultIsNeverZero(t *testing.T) {
+	o := Options{}
+	o.defaults()
+	if o.ConnectTimeout <= 0 || o.ConnectTimeout != ConnectTimeout {
+		t.Fatalf("ConnectTimeout %v", o.ConnectTimeout)
+	}
+}
+
+// A certificate whose CN is not the configured serial must come out of paho and crypto/tls as an
+// error errors.Is can match, and the bridge must show it as bad_serial, not as a network error.
+func TestSerialMismatchSurvivesPahoWrapping(t *testing.T) {
+	ca := newCA(t)
+	b := startBroker(t, ca, true)
+	cfg, err := tlsbambu.Config("00M00A00000000", ca.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := paho.NewClient(paho.NewClientOptions().AddBroker("ssl://" + b.addr).SetClientID("probe").
+		SetUsername("bblp").SetPassword(code).SetTLSConfig(cfg).SetAutoReconnect(false).SetProtocolVersion(4))
+	tok := c.Connect()
+	if !tok.WaitTimeout(5 * time.Second) {
+		t.Fatal("connect timed out")
+	}
+	if !errors.Is(tok.Error(), tlsbambu.ErrSerialMismatch) || !isSerialMismatch(tok.Error()) {
+		t.Fatalf("errors.Is lost the sentinel: %v", tok.Error())
+	}
+	if isSerialMismatch(errors.New("network Error")) || isSerialMismatch(nil) {
+		t.Fatal("non-mismatch errors matched")
+	}
+}
+
+func TestWrongSerialIsBadSerialAndStops(t *testing.T) {
+	ca := newCA(t)
+	b := startBroker(t, ca, true)
+	r := &rec{}
+	o := opts(t, ca, b.addr, r)
+	cfg, err := tlsbambu.Config("00M00A00000000", ca.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.TLS = cfg
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = Run(ctx, o)
+	if !errors.Is(err, ErrSerial) || r.last().Connection != "bad_serial" {
+		t.Fatalf("err %v conn %s", err, r.last().Connection)
+	}
+	if r.has("reconnecting") {
+		t.Fatal("a serial mismatch must not look like a network error")
+	}
+}

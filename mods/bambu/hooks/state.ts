@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { HelperStatus, PrinterState } from '../types'
+import type { HelperStatus, PrinterState, SliceJob } from '../types'
 import { PRINTER_ID } from './model'
 import { statusLine } from './render'
 
@@ -15,6 +15,9 @@ export const helperAtom = atom(
 )
 export const tickAtom = atom({ plugin: 'bambu', key: 'tick' } as const, 0, { shape: 't1' })
 export const genAtom = atom({ plugin: 'bambu', key: 'gen' } as const, 0, { shape: 'g1' })
+
+export const slicesAtom = atom({ plugin: 'bambu', key: 'slices' } as const, {} as Record<string, SliceJob>, { shape: 's1' })
+const KEEP_SLICES = 4
 
 export async function printer($: EngineInterface): Promise<PrinterState | null> {
   return (await read($, printersAtom))[PRINTER_ID] ?? null
@@ -51,9 +54,36 @@ export function readHelper($: EngineInterface): Promise<HelperStatus> {
   return read($, helperAtom)
 }
 
-export async function snapshot($: EngineInterface): Promise<{ printers: Record<string, PrinterState>; helper: HelperStatus; tick: number }> {
-  const [printers, helper, tick] = await Promise.all([read($, printersAtom), read($, helperAtom), read($, tickAtom)])
-  return { printers, helper, tick }
+export function slices($: EngineInterface): Promise<Record<string, SliceJob>> {
+  return read($, slicesAtom)
+}
+
+// Keeps the four newest jobs: a job seen again keeps its place, a new one goes last, the oldest are dropped.
+export async function putSlice($: EngineInterface, job: SliceJob): Promise<void> {
+  await update($, slicesAtom, all => {
+    const next = { ...all, [job.jobId]: job }
+    const ids = Object.keys(next)
+    for (const id of ids.slice(0, Math.max(0, ids.length - KEEP_SLICES))) delete next[id]
+    return next
+  })
+}
+
+const LOST = { code: 'helper_gone', message: 'le helper a redémarré, la découpe est perdue' }
+
+// A job that was running when its helper went away will never report again: show it as failed.
+export function lostJob(j: SliceJob): SliceJob {
+  return { ...j, state: 'failed', error: LOST, result: null }
+}
+
+export async function failRunningSlices($: EngineInterface): Promise<void> {
+  await update($, slicesAtom, all => Object.fromEntries(Object.entries(all).map(([k, j]) => [k, j.state === 'running' ? lostJob(j) : j])))
+}
+
+export async function snapshot(
+  $: EngineInterface,
+): Promise<{ printers: Record<string, PrinterState>; helper: HelperStatus; tick: number; slices: Record<string, SliceJob> }> {
+  const [printers, helper, tick, jobs] = await Promise.all([read($, printersAtom), read($, helperAtom), read($, tickAtom), read($, slicesAtom)])
+  return { printers, helper, tick, slices: jobs }
 }
 
 export function setTick($: EngineInterface, t: number): Promise<unknown> {

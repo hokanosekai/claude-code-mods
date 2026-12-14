@@ -1,8 +1,8 @@
 # bambu
 
-Live status of a Bambu Lab printer on your LAN: job, temperatures and AMS slots, in a side panel, on the status line, and through two read-only tools for Claude.
+Live status of a Bambu Lab printer on your LAN: job, temperatures and AMS slots, in a side panel, on the status line, and through tools for Claude (reads, plus slicing that writes only under the plugin data folder). It also reads your Bambu Studio presets, inspects 3MF files, measures STL and OBJ models, and slices them with the Bambu Studio CLI.
 
-v0.1 is read-only. The mod never sends a command to the printer: no start, pause, stop, heat or move. The only message it publishes is the status request (`pushall`) that makes the printer report its full state.
+The mod never sends a command to the printer: no start, pause, stop, heat or move. The only message it publishes is the status request (`pushall`) that makes the printer report its full state. Slicing runs on your computer and sends nothing to the printer.
 
 ## Requirements
 
@@ -10,7 +10,8 @@ v0.1 is read-only. The mod never sends a command to the printer: no start, pause
 - The LAN access code from the printer screen. LAN-only mode is not required for reading: the local MQTT feed worked on a P1S that was in cloud mode.
 - Whether developer mode is needed only matters for future commands (not in v0.1), and is not confirmed yet.
 - `curl` and `sha256sum` (Linux), `shasum` (macOS) or `certutil` (Windows), unless you set `helper_path`.
-- Printer IP, serial number and access code.
+- Printer IP, serial number and access code, for the live status. Presets, 3MF inspection and slicing work without a printer.
+- Bambu Studio installed, for presets and slicing (a native build or an AppImage; the Flatpak is not supported).
 
 ## Install
 
@@ -28,7 +29,10 @@ Options:
 | `serial` | Serial number (sensitive) |
 | `access_code` | LAN access code (sensitive) |
 | `model` | `P1S`, `P1P`, `X1C`, `X1`, `A1`, `A1M` |
-| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release (bambu-helper 0.1.0) and checks its sha256 |
+| `nozzle` | Nozzle diameter used to filter presets, default `0.4` |
+| `bambu_studio_dir` | Bambu Studio settings folder. Empty: `~/.config/BambuStudio` (Linux), `~/Library/Application Support/BambuStudio` (macOS), `%APPDATA%\BambuStudio` (Windows) |
+| `slicer_path` | Bambu Studio executable. Empty: detected (`bambustudio` or `bambu-studio` in the PATH, an AppImage in `~/Applications` or `~`, the macOS and Windows install paths) |
+| `helper_path` | Path to a `bambu-helper` you built yourself. Empty: the mod downloads the pinned release (bambu-helper 0.2.0) and checks its sha256 |
 
 ## Usage
 
@@ -37,8 +41,26 @@ Options:
 | `/bambu` or `/bambu panel` | Open the panel (prints the status if the panel cannot be placed) |
 | `/bambu status` | Job, progress, temperatures, connection |
 | `/bambu ams` | AMS units and slots |
+| `/bambu presets [kind] [exact name]` | List Bambu Studio presets, or show one preset with its values |
+| `/bambu inspect <file.3mf>` | Plates, filaments and how they map onto the AMS |
+| `/bambu restart` | Restart the helper (a `/reload-plugins` that changes no file does not) |
 
-Claude gets two tools: `bambu_status` and `bambu_ams`. Both only read the last state the helper reported. Strings that come from the printer (job name, filament names) are cleaned and framed as data before they reach Claude.
+Claude gets `bambu_status` and `bambu_ams`, which only read the last state the helper reported. Strings that come from the printer (job name, filament names) are cleaned and framed as data before they reach Claude.
+
+## Presets, 3MF and slicing
+
+Four more tools read, two slice:
+
+- `bambu_presets`: lists the machine, filament and process presets of Bambu Studio (system and yours), filtered by `kind`, `query` and `machine`.
+- `bambu_preset_detail`: the effective values of one preset with its inheritance applied, and the settings a slice may override.
+- `bambu_inspect_3mf`: plates, filaments (type, colour), whether the file is already sliced, and how its filaments map onto the AMS slots loaded now. A filament with no compatible slot is a warning, not a refusal.
+- `bambu_analyze`: bounding box, triangle count and volume of an STL or OBJ, with warnings.
+- `bambu_slice`: slices a `.stl`, `.obj`, `.3mf`, `.step` or `.stp` with the Bambu Studio CLI and returns a job id. An STL, OBJ or STEP takes one filament, a 3MF takes several (up to 16). Overrides (up to 20) are limited to a whitelist, each with a reason that is shown in the result.
+- `bambu_slice_status`: progress, then time, grams per filament, warnings and a slice id. The panel shows the latest job in a card.
+
+All six pass without a prompt. `bambu_slice` writes only under the plugin data folder (`CLAUDE_PLUGIN_DATA/jobs/`) and nothing it makes goes to the printer. Bambu Studio's own folder is only read. One slice runs at a time. The last 32 finished jobs are kept, with their source copy (up to 200 MiB each) and output, so budget disk for that; job folders older than 7 days, and any beyond 32 left by an earlier run, are removed when the helper starts. Relative paths are resolved against the project folder.
+
+Without host, serial and access code the helper still starts, with the printer bridge off: the panel says the printer is not configured and keeps the slicing card.
 
 ## How it works
 
@@ -52,15 +74,18 @@ A small Go helper (`bambu-helper`) runs as a child of the mod. It connects to th
 - Releases carry no signature. Integrity rests on the sha256 hashes pinned in this repository (`hooks/pinned.ts`), not on the release page.
 - `helper_path` is your own binary and is not hashed. You trust it by choosing it.
 - A refused access code stops the helper at once and shows `auth_failed`, as long as no session has worked in this process. After a session that worked, it shows `auth_failed` and retries about once a minute.
+- A certificate whose CN is not your configured serial shows `bad_serial` ("numéro de série incorrect"), with the same rules as `auth_failed`: the helper stops when no session has worked in this process, and retries about once a minute after one that did. Fix the serial with `/plugin configure bambu`.
 
 ## Build the helper yourself
 
 ```
 cd mods/bambu/helper
-make dist VERSION=0.1.0
+make dist VERSION=0.2.0
 ```
 
-Binaries and `checksums.txt` land in `dist/`. Builds are reproducible for the same Go toolchain (pinned in `go.mod`, and the Makefile sets `GOTOOLCHAIN=local`, so install that exact Go): same source and same toolchain give the same bytes. Then point `helper_path` at the binary for your platform. Releases are cut by CI on a `bambu-helper-v*` tag, and `scripts/pin-bambu-helper.sh` writes the pinned hashes into the mod.
+The helper needs Go 1.25 or later to build (paho 1.5.2); releases use Go 1.27.5.
+
+Binaries and `checksums.txt` land in `dist/`. Builds are reproducible for the same Go toolchain (pinned in `go.mod`, and the Makefile sets `GOTOOLCHAIN=local`, so install that exact Go; local builds use `mods/bambu/helper/mise.toml`, run `mise install` there and prefix commands with `mise exec --`): same source and same toolchain give the same bytes. Then point `helper_path` at the binary for your platform. Releases are cut by CI on a `bambu-helper-v*` tag, and `scripts/pin-bambu-helper.sh` writes the pinned hashes into the mod.
 
 ## Helper tools
 
@@ -78,7 +103,13 @@ Two things for debugging and development, both run on the helper directly:
 
 ## Limits
 
-- Read-only. Actions (pause, stop, light, speed) are not in v0.1.
+- No printer actions yet (pause, stop, print, light, speed), and slices are not sent to the printer.
+- A `/reload-plugins` that changes no file does not restart the helper: use `/bambu restart`.
+- Flatpak Bambu Studio is not supported in 0.2: set `slicer_path` to a native build or an AppImage.
+- Slicing was checked on Linux with an AppImage only. macOS and Windows are not verified.
+- The registry of slice ids lives in the helper's memory and is lost when it restarts.
+- The slicer is **not** sandboxed. The helper starts it (the engine cannot confine a helper's child), so it keeps your network and disk access. What is done: an environment reduced to an allow-list (no printer secrets), a throwaway `HOME` and an empty `--datadir` in the job folder, the job folder as working directory, and a process group killed on timeout or when the helper stops. On Linux the kernel also kills the slicer if the helper itself gets a SIGKILL (Pdeathsig); that is the only case it covers, a normal shutdown kills the whole slicer group.
+- The read and slice tools are allowed without a prompt and accept any absolute path, so they **bypass your `Read` deny rules**. The mod refuses paths through `.ssh`, `.gnupg` and `.aws`; the helper enforces the extension (`.3mf`, `.stl`, `.obj`, `.step`, `.stp`), refuses links and caps the size.
 - One printer.
 - Checked on one real P1S (firmware 01.10.00.00, developer mode on), read side only. Other models and firmwares, reading with developer mode off, AMS lite and AMS HT ids, and the developer mode need for commands are unconfirmed.
 - The chamber temperature is shown for X1 and X1C only: the P1S reports a bogus value.

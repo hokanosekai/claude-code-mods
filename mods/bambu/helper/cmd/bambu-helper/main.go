@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +27,11 @@ import (
 var version = "dev" // set by -ldflags "-X main.version=..."
 
 type config struct{ host, serial, code, model, id string }
+
+// printer reports whether a printer is configured: all three of host, serial and access code.
+func (c config) printer() bool { return c.host != "" && c.serial != "" && c.code != "" }
+
+func osName() string { return runtime.GOOS }
 
 func env() config {
 	c := config{
@@ -78,6 +85,12 @@ func main() {
 	os.Exit(code)
 }
 
+// serveStdin serves requests until r ends, then calls cancel: the helper stops with its parent, auth_failed mode included.
+func serveStdin(ctx context.Context, r io.Reader, srv *rpc.Server, cancel func()) {
+	defer cancel()
+	_ = srv.Serve(ctx, r)
+}
+
 func run(ctx context.Context, c config, mask func(string) string) int {
 	e := rpc.New(os.Stdout, mask, c.serial, c.code)
 	_ = e.Hello(version)
@@ -88,9 +101,18 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 		}
 		return 0
 	}
-	if c.host == "" || c.serial == "" || c.code == "" {
-		stderrf(mask, "BAMBU_HOST, BAMBU_SERIAL and BAMBU_ACCESS_CODE are required")
-		return 2
+	// Requests arrive on stdin. When the parent closes it (or dies), Serve returns and the helper stops: no orphan.
+	srv := rpc.NewServer(e)
+	srv.Log = func(msg string) { stderrf(mask, "%s", msg) }
+	ctx, cancel := context.WithCancel(ctx)
+	// On the way out: end the context (a running slicer is killed with its whole group), then wait for that.
+	shutdown := registerAll(ctx, srv, optionsFromEnv(c), func(job any) { _ = e.Job(job) })
+	defer func() { cancel(); shutdown() }()
+	go serveStdin(ctx, os.Stdin, srv, cancel)
+	if !c.printer() {
+		// No printer configured: presets, 3MF inspection and slicing still work, the MQTT bridge just never starts.
+		<-ctx.Done()
+		return 0
 	}
 	pool, err := tlsbambu.BambuPool()
 	if err != nil {
@@ -108,8 +130,8 @@ func run(ctx context.Context, c config, mask func(string) string) int {
 		Emit: func(s state.PrinterState) { _ = e.State(c.id, s) },
 		Log:  func(level, msg string) { _ = e.Log(level, msg) },
 	})
-	if errors.Is(err, bridge.ErrAuth) {
-		// Stay alive and quiet: the mod shows auth_failed; a restart would only hammer the printer.
+	if errors.Is(err, bridge.ErrAuth) || errors.Is(err, bridge.ErrSerial) {
+		// Stay alive and quiet: the mod shows auth_failed or bad_serial; a restart would only hammer the printer.
 		<-ctx.Done()
 	}
 	return 0

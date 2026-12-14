@@ -2,14 +2,14 @@
 import type { Platform } from './bootstrap'
 
 export const HELPER = {
-  version: '0.1.0',
-  tag: 'bambu-helper-v0.1.0',
+  version: '0.2.0',
+  tag: 'bambu-helper-v0.2.0',
   base: 'https://github.com/hokanosekai/claude-code-mods/releases/download',
   assets: {
-    'linux-amd64': { file: 'bambu-helper_linux_amd64', sha256: '03ef2125bf3be47af201f161c8ae9ec6e78062994a34d344fc3a1ad47f958dc1' },
-    'linux-arm64': { file: 'bambu-helper_linux_arm64', sha256: '8d36de45338d5959857b2569d07f5689550ed57c4b438012be1c6886feacf02a' },
-    'darwin-amd64': { file: 'bambu-helper_darwin_amd64', sha256: 'c6004e2e32b0ba5bbe6cf3f10e28fac9fe5babff23e4f34b00ef856e566cf6a9' },
-    'darwin-arm64': { file: 'bambu-helper_darwin_arm64', sha256: '32475ebb72ffb37c3f1f220b8a965398db34c5926d451e226d3b9ce90a3c47e3' },
-    'windows-amd64': { file: 'bambu-helper_windows_amd64.exe', sha256: '2672e262d0fa325259269de508b214025320a188d86ff9f54a381f5b46f206da' },
+    'linux-amd64': { file: 'bambu-helper_linux_amd64', sha256: '9423ed5a62348db29055d94a18144ce3272cf363bc4dea2195e766a28d91de33' },
+    'linux-arm64': { file: 'bambu-helper_linux_arm64', sha256: 'a53de0a646686113039f23fbf55e7459cb51f12f38ffd4beeaa987c36b01b4b2' },
+    'darwin-amd64': { file: 'bambu-helper_darwin_amd64', sha256: '727cde9368c166fb733e2bec1d8ecd23ae470a63206f97e358041f4aa7aacc33' },
+    'darwin-arm64': { file: 'bambu-helper_darwin_arm64', sha256: '8c946b659ab775f4fb4c303ec86dd6c89448cfba206dfd71079b5ae6dba8ab1a' },
+    'windows-amd64': { file: 'bambu-helper_windows_amd64.exe', sha256: '5574b98b2a35738ea0723115e097fceb6a5be5413160d5105995dca208247cd3' },
   } as Partial<Record<Platform, { file: string; sha256: string }>>,
 }

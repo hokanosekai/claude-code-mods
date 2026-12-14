@@ -1,0 +1,5 @@
+{
+  "from": "User",
+  "inherits": "Loop A",
+  "name": "Loop B"
+}

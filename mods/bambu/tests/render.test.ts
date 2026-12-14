@@ -35,6 +35,7 @@ describe('statusLine', () => {
   test('offline', () => expect(statusLine(printing({ connection: 'offline' }), NOW)).toBe('🖨 hors ligne'))
   test('stale while printing still shows progress', () =>
     expect(statusLine(printing({ lastMessageAt: NOW - 100_000 }), NOW)).toBe('🖨 62% · 1h14 · c87/140'))
+  test('bad serial', () => expect(statusLine(printing({ connection: 'bad_serial' }), NOW)).toBe('🖨 numéro de série incorrect'))
   test('no printer', () => expect(statusLine(null, NOW)).toBe('🖨 non configuré'))
 })
 

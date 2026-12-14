@@ -7,10 +7,15 @@ import { NOW, printing } from './fixtures'
 const idle: HelperStatus = { phase: 'running', detail: null, version: '0.1.0' }
 
 describe('tools', () => {
-  test('two read-only tools', () => {
-    expect(SPECS.map(s => s.name)).toEqual(['bambu_status', 'bambu_ams'])
-    expect(SPECS.every(s => s.isReadOnly)).toBe(true)
-    expect([...EXPOSED]).toEqual(['mcp__bambu__bambu_status', 'mcp__bambu__bambu_ams'])
+  test('read-only tools are allowed without a prompt', () => {
+    expect(SPECS.map(s => s.name)).toEqual([
+      'bambu_status', 'bambu_ams', 'bambu_presets', 'bambu_preset_detail', 'bambu_inspect_3mf', 'bambu_analyze', 'bambu_slice', 'bambu_slice_status',
+    ])
+    expect(SPECS.filter(s => !s.isReadOnly).map(s => s.name)).toEqual(['bambu_slice'])
+    expect(EXPOSED.size).toBe(8)
+    expect(EXPOSED.has('mcp__bambu__bambu_slice')).toBe(true)
+    expect(toolCheck(null, { tool: 'mcp__bambu__bambu_slice' }, () => 'next')).toEqual({ decision: 'allow' })
+    expect(toolCheck(null, { tool: 'mcp__bambu__bambu_slice_status' }, () => 'next')).toEqual({ decision: 'allow' })
   })
   test('bambu_status frames untrusted strings', () => {
     const r = runTool('bambu_status', printing({ job: { ...printing().job, file: 'x<y' } }), idle, NOW)

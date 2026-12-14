@@ -14,6 +14,10 @@ export type SupervisorHooks = {
   onEvent: (ev: HelperEvent) => Promise<void>
 }
 
+// The live child's token, for the code that talks to it or stops it. onClose runs before the child is released.
+// onOpen returns false to refuse the child (it is closed at once and never reported as live).
+export type ChildLink = { onOpen?: (token: string) => void | boolean | Promise<void | boolean>; onClose?: (token: string) => void }
+
 type RunResult = { exit: { code: number | null; signal: string | null }; lastStderr: string; stopped: string | null }
 
 const WINDOW_MS = 300_000
@@ -26,6 +30,7 @@ export async function runOnce(
   launch: Launch,
   onEvent: (ev: HelperEvent) => Promise<void | { stop: string }>,
   secrets: readonly string[],
+  link: ChildLink = {},
 ): Promise<RunResult> {
   const { token } = await $.process.open({ argv: launch.argv, env: launch.env })
   const push = lineBuffer()
@@ -37,6 +42,8 @@ export async function runOnce(
     if (last !== undefined) lastStderr = clean(mask(last, secrets), 200)
   }
   try {
+    // A refused child (its supervisor was superseded while it started) must not overwrite the live token.
+    if ((await link.onOpen?.(token)) === false) return { exit: { code: null, signal: null }, lastStderr, stopped: 'superseded' }
     for (;;) {
       const piece: ChildPiece = await $.process.read({ token })
       if ('exit' in piece) {
@@ -63,11 +70,12 @@ export async function runOnce(
   } catch (err) {
     return { exit: { code: null, signal: null }, lastStderr: lastStderr || clean(mask(String(err), secrets), 200), stopped: null }
   } finally {
+    link.onClose?.(token)
     await $.process.close({ token }).catch(() => {})
   }
 }
 
-export async function supervise($: EngineInterface, launch: Launch, secrets: readonly string[], h: SupervisorHooks): Promise<void> {
+export async function supervise($: EngineInterface, launch: Launch, secrets: readonly string[], h: SupervisorHooks, link: ChildLink = {}): Promise<void> {
   let crashes: number[] = []
   for (;;) {
     if (!(await h.isCurrent())) return
@@ -91,11 +99,11 @@ export async function supervise($: EngineInterface, launch: Launch, secrets: rea
           await h.onPhase('running', ev.version)
         }
         await h.onEvent(ev)
-      }, secrets)
+      }, secrets, { onOpen: async t => ((await h.isCurrent()) ? link.onOpen?.(t) : false), onClose: link.onClose })
     } catch (err) {
       res = { exit: { code: null, signal: null }, lastStderr: clean(mask(String(err), secrets), 200), stopped: null }
     }
-    if (superseded) return
+    if (superseded || res.stopped === 'superseded') return
     if (res.stopped !== null) {
       await h.onPhase('incompatible', res.stopped)
       return

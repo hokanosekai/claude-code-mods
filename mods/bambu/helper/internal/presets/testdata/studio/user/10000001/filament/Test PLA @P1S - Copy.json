@@ -1,0 +1,13 @@
+{
+  "from": "User",
+  "inherits": "Test PLA @P1S",
+  "name": "Test PLA @P1S - Copy",
+  "version": "1.0.0.0",
+  "nozzle_temperature": [
+    "220",
+    "220"
+  ],
+  "filament_settings_id": [
+    "Test PLA @P1S - Copy"
+  ]
+}

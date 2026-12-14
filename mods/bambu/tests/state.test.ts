@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { read } from 'claude-code'
-import { armTicker, helperAtom, markStale, newGeneration, printer, putPrinter, setHelper, setTick, snapshot } from '../hooks/state'
+import { failRunningSlices, putSlice, slices, armTicker, helperAtom, markStale, newGeneration, printer, putPrinter, setHelper, setTick, snapshot } from '../hooks/state'
 import { NOW, printing } from './fixtures'
 import { memoryState } from './memstate'
 
@@ -91,4 +91,15 @@ test('armTicker cancels the previous interval before arming another', async () =
   for (let i = 0; i < 50; i++) await Promise.resolve() // let the tick's async body settle
   expect((await snapshot($)).tick).toBe(NOW)
   expect(seen.status).toBe('🖨 non configuré')
+})
+
+test('failRunningSlices turns running jobs into failed and leaves finished ones', async () => {
+  const { $ } = bare()
+  const job = (id: string, state: 'running' | 'done') => ({ jobId: id, state, percent: 50, message: '', error: null, result: null })
+  await putSlice($, job('0000000000000001', 'running'))
+  await putSlice($, job('0000000000000002', 'done'))
+  await failRunningSlices($)
+  const all = await slices($)
+  expect(all['0000000000000001']).toMatchObject({ state: 'failed', error: { code: 'helper_gone' } })
+  expect(all['0000000000000002']!.state).toBe('done')
 })

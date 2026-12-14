@@ -18,6 +18,9 @@ import (
 	"fmt"
 )
 
+// ErrSerialMismatch: the printer certificate CN is not the configured serial. The text never carries either.
+var ErrSerialMismatch = errors.New("printer certificate CN does not match the configured serial")
+
 //go:embed bambu_ca.crt
 var caPEM []byte
 
@@ -70,7 +73,7 @@ func Config(serial string, roots *x509.CertPool) (*tls.Config, error) {
 				return fmt.Errorf("printer certificate chain: %w", err)
 			}
 			if leaf.Subject.CommonName != serial {
-				return errors.New("printer certificate CN does not match the configured serial")
+				return ErrSerialMismatch
 			}
 			return nil
 		},

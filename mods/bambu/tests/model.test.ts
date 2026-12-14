@@ -22,6 +22,7 @@ describe('model', () => {
   test('other connections are shown as they are', () => {
     expect(shownConnection(printing({ connection: 'offline', lastMessageAt: null }), NOW)).toBe('offline')
     expect(shownConnection(printing({ connection: 'auth_failed' }), NOW)).toBe('auth_failed')
+    expect(shownConnection(printing({ connection: 'bad_serial' }), NOW)).toBe('bad_serial')
   })
 })
 

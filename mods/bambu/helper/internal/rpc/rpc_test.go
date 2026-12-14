@@ -23,7 +23,7 @@ func TestEmitsRedactedJSONLines(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
 	want := []string{
-		`{"protocol":1,"t":"hello","version":"0.1.0"}`,
+		`{"protocol":2,"t":"hello","version":"0.1.0"}`,
 		`{"level":"warn","msg":"bad ***","t":"log"}`,
 		`{"id":"main","state":{"id":"main"},"t":"state"}`,
 	}
@@ -97,5 +97,17 @@ func TestMaskJSONKeepsNumbersAndMasksStringsAndKeys(t *testing.T) {
 	}
 	if _, err := MaskJSON([]byte(`{`), nil, true); err == nil {
 		t.Fatal("invalid JSON must fail")
+	}
+}
+
+func TestOversizedResultBecomesAnError(t *testing.T) {
+	var b bytes.Buffer
+	e := New(&b, nil)
+	if err := e.Result("r1", map[string]string{"x": strings.Repeat("a", MaxReply+1)}); err != nil {
+		t.Fatal(err)
+	}
+	line := b.String()
+	if len(line) > 1<<10 || !strings.Contains(line, `"reply_too_large"`) || !strings.Contains(line, `"id":"r1"`) {
+		t.Fatalf("%.200s", line)
 	}
 }

@@ -2,10 +2,11 @@
 // NOTE: the JSX factory is `h`: never name a variable `h` in this file.
 import type { EngineInterface, RenderElement } from 'claude-code'
 
-import type { Ams, HelperStatus, PrinterState, Slot } from '../types'
+import type { Ams, HelperStatus, PrinterState, SliceJob, Slot } from '../types'
 import { notReady } from './command'
 import { PRINTER_ID, shownConnection } from './model'
 import { ago, connLabel, duration, hexColor, humidityText, jobLabel, remainText, tempsLine } from './render'
+import { duration as secDuration } from './report'
 import { clean } from './sanitize'
 import { STALE_TICK_MS, snapshot } from './state'
 
@@ -27,16 +28,40 @@ const hhmm = (ms: number) => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, helper: HelperStatus, now: number): RenderElement {
+export function renderPanel(
+  $: EngineInterface, e: any, p: PrinterState | null, helper: HelperStatus, now: number, jobs: Record<string, SliceJob> = {},
+): RenderElement {
   const els: any = $.ui.resolve(e)
   const { Box, Text } = els
   const width = Math.max(1, (e.props?.bodyColumns ?? 46) - 4)
+
+  // The slicing card shows the newest job only. It is built before the early return: it needs no printer.
+  const job = Object.values(jobs).at(-1)
+  const sliceCard = !job ? null : (() => {
+    const color = job.state === 'failed' ? C.error : job.state === 'done' ? C.done : C.run
+    const plate = job.result?.plates[0]
+    const barWidth = Math.max(8, Math.min(24, width - 8))
+    const filled = Math.round((job.percent / 100) * barWidth)
+    const title = job.state === 'running' ? clean(job.message, 40) || 'en cours' : job.state === 'done' ? 'terminée' : 'échec'
+    return (
+      <Box key="slice" flexDirection="column" borderStyle="round" borderColor={color} paddingX={1}>
+        <Text bold color={color} wrap="truncate">{`DÉCOUPE · ${title}`}</Text>
+        {job.state === 'running' ? <Text wrap="truncate">{`${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)} ${job.percent}%`}</Text> : null}
+        {job.state === 'done' && plate
+          ? <Text wrap="truncate">{`${secDuration(plate.timeSec)} · ${plate.grams.map(g => `${g.toFixed(1)} g`).join(' + ') || '--'}`}</Text>
+          : null}
+        {job.state === 'done' && job.result ? <Text dimColor wrap="truncate">{job.result.sliceId}</Text> : null}
+        {job.state === 'failed' ? <Text color="error" wrap="truncate">{clean(job.error?.message ?? job.error?.code ?? 'erreur', 60)}</Text> : null}
+      </Box>
+    )
+  })()
 
   if (!p) {
     return (
       <Box flexDirection="column">
         <Box justifyContent="center"><Text bold>BAMBU</Text></Box>
         <Text color={helper.phase === 'failed' || helper.phase === 'incompatible' ? 'error' : undefined} wrap="wrap">{notReady(helper)}</Text>
+        {sliceCard}
       </Box>
     ) as unknown as RenderElement
   }
@@ -80,7 +105,9 @@ export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, 
       ? <Text color="warning" wrap="truncate">{`${connLabel(conn)}${p.lastMessageAt !== null ? ` depuis ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
       : conn === 'auth_failed'
         ? <Text color="error" wrap="truncate">code d’accès refusé : /plugin configure bambu</Text>
-        : <Text dimColor wrap="truncate">{`✓ màj ${hhmm(now)}${p.lastMessageAt !== null ? ` · il y a ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
+        : conn === 'bad_serial'
+          ? <Text color="error" wrap="truncate">numéro de série incorrect : /plugin configure bambu</Text>
+          : <Text dimColor wrap="truncate">{`✓ màj ${hhmm(now)}${p.lastMessageAt !== null ? ` · il y a ${ago(now - p.lastMessageAt)}` : ''}`}</Text>
 
   return (
     <Box flexDirection="column">
@@ -106,6 +133,7 @@ export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, 
           {slotRow(p.external, 'ext', p.activeSlot.kind === 'external')}
         </Box>
       ) : null}
+      {sliceCard}
       {footer}
     </Box>
   ) as unknown as RenderElement
@@ -114,10 +142,10 @@ export function renderPanel($: EngineInterface, e: any, p: PrinterState | null, 
 export async function onPaneRender($: EngineInterface, e: any, next: (e: any) => Promise<unknown>): Promise<RenderElement> {
   if (e.requestId !== PANE_ID) return (await next(e)) as RenderElement
   try {
-    const { printers: all, helper: hs, tick } = await snapshot($)
+    const { printers: all, helper: hs, tick, slices: jobs } = await snapshot($)
     const real = await $.clock.now()
     const now = tick > 0 && real - tick <= STALE_TICK_MS ? tick : real
-    return renderPanel($, e, all[PRINTER_ID] ?? null, hs, now)
+    return renderPanel($, e, all[PRINTER_ID] ?? null, hs, now, jobs)
   } catch (err) {
     const { Text } = $.ui.resolve(e)
     return (<Text color="error">bambu : le panneau n’a pas pu être dessiné</Text>) as unknown as RenderElement

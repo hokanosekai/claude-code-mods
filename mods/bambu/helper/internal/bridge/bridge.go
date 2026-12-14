@@ -15,9 +15,13 @@ import (
 	"github.com/eclipse/paho.mqtt.golang/packets"
 
 	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/state"
+	"github.com/hokanosekai/claude-code-mods/mods/bambu/helper/internal/tlsbambu"
 )
 
 var ErrAuth = errors.New("access code refused by the printer")
+
+// ErrSerial: the printer certificate CN is not the configured serial, before any session ever worked.
+var ErrSerial = errors.New("printer certificate does not match the configured serial")
 
 var errTimeout = errors.New("timed out")
 
@@ -128,6 +132,9 @@ func isAuthRefusal(err error) bool {
 	return errors.Is(err, packets.ErrorRefusedBadUsernameOrPassword) || errors.Is(err, packets.ErrorRefusedNotAuthorised)
 }
 
+// isSerialMismatch is true when the connect error carries the tlsbambu sentinel.
+func isSerialMismatch(err error) bool { return errors.Is(err, tlsbambu.ErrSerialMismatch) }
+
 // Run blocks until ctx ends (nil) or the printer refuses the access code before any session ever
 // worked (ErrAuth). After a past success a refusal shows auth_failed and is retried every minute.
 func Run(ctx context.Context, o Options) error {
@@ -171,6 +178,17 @@ func Run(ctx context.Context, o Options) error {
 		case ctx.Err() != nil:
 			c.Disconnect(0)
 			return nil
+		case isSerialMismatch(err):
+			c.Disconnect(0)
+			if !s.everReported {
+				s.setConn("bad_serial", nil)
+				return ErrSerial
+			}
+			s.setConn("bad_serial", &state.Retry{Attempt: s.attempt, NextRetryAt: o.Now().Add(OfflineRetry).UnixMilli()})
+			if !o.Wait(ctx, OfflineRetry) {
+				return nil
+			}
+			continue
 		case isAuthRefusal(err):
 			c.Disconnect(0)
 			if !s.everReported {

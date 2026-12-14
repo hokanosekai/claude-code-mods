@@ -24,14 +24,44 @@ function bare(over: { failState?: boolean } = {}) {
   }
   return { $, w, seen }
 }
-const cfg = { host: '', serial: '', accessCode: '', model: '', helperPath: '' }
+const cfg = { host: '', serial: '', accessCode: '', model: '', helperPath: '', nozzle: '', studioDir: '', slicerPath: '' }
 const E = (args: string) => ({ command: 'bambu', args, origin: { kind: 'composer' } }) as any
 
-test('unconfigured boot sets the phase and starts nothing', async () => {
+const HELLO = { stream: 'stdout' as const, text: '{"t":"hello","version":"0.2.0","protocol":2}\n' }
+
+// The phases a boot writes, in order. The scripted helper says hello and then dies, so boot ends in failed:
+// what matters is the phase reached on hello.
+async function phases($: any, run: () => Promise<void>) {
+  const seen: string[] = []
+  const set = $.state.set
+  $.state.set = async (ref: any, value: any, o?: any) => {
+    const v = value?.value
+    if (v && typeof v === 'object' && 'phase' in v) seen.push(v.phase)
+    return set(ref, value, o)
+  }
+  await run()
+  return seen
+}
+
+test('no printer: the helper still starts, with no printer variables, and the phase says no_printer', async () => {
   const { $, w } = bare()
-  await boot($, cfg)
-  expect((await read($, helperAtom)).phase).toBe('unconfigured')
-  expect(w.opens.length).toBe(0)
+  w.files.add('/h/bambu-helper')
+  w.children.push([HELLO])
+  const seen = await phases($, () => boot($, { ...cfg, helperPath: '/h/bambu-helper', host: '192.0.2.9', studioDir: '/s' }))
+  expect(w.opens[0]!.env).toMatchObject({ BAMBU_HOST: '', BAMBU_SERIAL: '', BAMBU_ACCESS_CODE: '', BAMBU_STUDIO_DIR: '/s' })
+  expect(seen).toContain('no_printer')
+  expect(seen).not.toContain('running')
+  expect(notReady({ phase: 'no_printer', detail: null, version: '0.2.0' })).toContain('Presets, 3MF et découpe restent disponibles')
+})
+
+test('with a printer the running phase is kept and the printer variables are passed', async () => {
+  const { $, w } = bare()
+  w.files.add('/h/bambu-helper')
+  w.children.push([HELLO])
+  const seen = await phases($, () => boot($, { ...cfg, helperPath: '/h/bambu-helper', host: '192.0.2.9', serial: 'SERIAL01', accessCode: 'code1234' }))
+  expect(w.opens[0]!.env).toMatchObject({ BAMBU_HOST: '192.0.2.9', BAMBU_SERIAL: 'SERIAL01' })
+  expect(seen).toContain('running')
+  expect(seen).not.toContain('no_printer')
 })
 
 test('/bambu status with no printer answers the not-ready text, whatever the case', async () => {
@@ -40,7 +70,7 @@ test('/bambu status with no printer answers the not-ready text, whatever the cas
   const h = await read($, helperAtom)
   expect(((await onCommand($, E('status'))) as any).text).toBe(notReady(h))
   expect(((await onCommand($, E('  STATUS '))) as any).text).toBe(notReady(h))
-  expect(((await onCommand($, E('foo'))) as any).text).toBe('usage : /bambu [status|ams|panel]')
+  expect(((await onCommand($, E('foo'))) as any).text).toBe('usage : /bambu [status|ams|panel|presets|inspect|restart]')
 })
 
 test('/bambu panel opens the pane', async () => {

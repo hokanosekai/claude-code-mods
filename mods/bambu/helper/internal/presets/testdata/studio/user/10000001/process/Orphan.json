@@ -1,0 +1,5 @@
+{
+  "from": "User",
+  "inherits": "No Such Parent",
+  "name": "Orphan"
+}
