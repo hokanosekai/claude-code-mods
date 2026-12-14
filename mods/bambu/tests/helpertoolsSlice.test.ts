@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { runHelperTool } from '../hooks/tools'
+import { SPECS, runHelperTool } from '../hooks/tools'
 import { onEvent } from '../hooks/register'
 import { slices } from '../hooks/state'
 import { JOB, wired } from './wired'
@@ -61,5 +61,23 @@ describe('helper tools: slicing', () => {
     expect((await runHelperTool($, 'bambu_slice', { ...base, overrides: many })).result).toContain('20 au plus')
     expect((await runHelperTool($, 'bambu_slice', { ...base, filaments: Array(17).fill('F') })).result).toContain('1 à 16')
     expect(asked.length).toBe(0)
+  })
+
+  test('names and keys that are too long are refused, not cut', async () => {
+    const { $, asked } = wired(() => ({ result: { jobId: JOB } }))
+    const base = { path: '/m/a.stl', machine: 'M', process: 'P', filaments: ['F'] }
+    const long = (n: number) => 'x'.repeat(n)
+    for (const a of [
+      { ...base, machine: long(201) },
+      { ...base, process: long(201) },
+      { ...base, filaments: [long(201)] },
+      { ...base, overrides: { [long(61)]: { value: 1 } } },
+    ]) expect((await runHelperTool($, 'bambu_slice', a)).result).toContain('trop long')
+    expect(asked.length).toBe(0)
+    expect((await runHelperTool($, 'bambu_slice', { ...base, machine: long(200), overrides: { [long(60)]: { value: 1 } } })).result).toContain(JOB)
+  })
+  test('the description names every source extension', () => {
+    const d = SPECS.find(s => s.name === 'bambu_slice')!.description
+    for (const ext of ['.stl', '.obj', '.3mf', '.step', '.stp']) expect(d).toContain(ext)
   })
 })

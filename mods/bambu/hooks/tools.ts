@@ -71,11 +71,11 @@ export const SPECS = [
   {
     name: 'bambu_slice',
     description:
-      'Slice a model with Bambu Studio on this computer: STL, OBJ or 3MF (one filament for STL and OBJ, several for a 3MF). Needs the names of a machine, a process and filament presets (see bambu_presets). Optional overrides, each with a reason, are limited to the whitelist listed by bambu_preset_detail. It starts a job and returns its id: follow it with bambu_slice_status. Nothing is sent to the printer.' + FRAME,
+      'Slice a model with Bambu Studio on this computer: a model file (.stl, .obj, .3mf, .step, .stp: one filament for all but a 3MF, which takes several). Needs the names of a machine, a process and filament presets (see bambu_presets). Optional overrides, each with a reason, are limited to the whitelist listed by bambu_preset_detail. It starts a job and returns its id: follow it with bambu_slice_status. Nothing is sent to the printer.' + FRAME,
     inputSchema: {
       type: 'object',
       properties: {
-        path: { type: 'string', description: 'Model file (.stl, .obj, .3mf, .step). Relative paths are resolved against the project folder.' },
+        path: { type: 'string', description: 'Model file (.stl, .obj, .3mf, .step, .stp). Relative paths are resolved against the project folder.' },
         machine: { type: 'string', description: 'Machine preset name.' },
         process: { type: 'string', description: 'Process preset name.' },
         filaments: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 16, description: 'Filament preset names, one per filament of the project.' },
