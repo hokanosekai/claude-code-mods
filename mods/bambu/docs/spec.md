@@ -209,6 +209,23 @@ Le hash n'existe qu'après le build, donc deux versions séparées :
 - Requêtes mod → helper : timeout 10 s. Upload et slicing sont asynchrones : la requête rend un id tout de suite, la progression arrive en événements.
 - Commandes imprimante : le helper attend l'accusé sur `report` avec le même `sequence_id` (5 s). Sans accusé : « envoyé, pas de confirmation de l'imprimante ».
 
+## 5b. Protocole helper <-> mod, version 2
+
+Le helper annonce `{"t":"hello","version":"0.2.0","protocol":2}` ; le mod refuse un autre protocole (phase `incompatible`). Requêtes : une ligne JSON `{id, method, params}` sur le stdin du helper (1 Mio max par ligne, 8 en vol, id de 64 octets au plus). Réponses sur stdout, dans n'importe quel ordre : `{"t":"res","id":..,"result":{..}}` ou `{"t":"res","id":..,"error":{"code":..,"message":..}}` (une réponse de plus de 900 Kio devient `reply_too_large`). Les événements de découpe sont `{"t":"job","job":{jobId,state,percent,message,error,result}}`, au plus un par seconde, plus un à la fin. Le helper sort à la fermeture de son stdin.
+
+| Méthode | Paramètres | Résultat |
+|---|---|---|
+| `presets.list` | `kind?`, `text?`, `machine?`, `all?` | `{items[{kind,name,origin,inherits,compatible}], total, truncated}` (200 max) |
+| `presets.detail` | `kind`, `name` | `{kind,name,origin,chain[],entries[{key,value,from}],truncated,allowedOverrides[]}` (500 clés, valeurs coupées à 200) |
+| `inspect` | `path` (.3mf, absolu) | `{title,designer,application,sliced,plates[],filaments[],model,nozzle,warnings[]}` |
+| `analyze` | `path` (.stl ou .obj, absolu) | `{format,triangles,min,max,size,volumeMm3,warnings[]}` |
+| `slice.start` | `path`, `machine`, `process`, `filaments[]`, `plate?`, `overrides?{clé:{value,reason}}` | `{jobId}` |
+| `slice.status` | `jobId` | `{jobId,state,percent,message,error,result}` |
+
+`state` vaut `running`, `done` ou `failed`. `result` d'une découpe terminée : `{sliceId, sha256, plates[{index,timeSec,grams[],warnings[]}], machine, process, filaments[], overrides[{key,value,reason}], warnings[]}`.
+
+Codes d'erreur : `bad_params`, `unknown_preset`, `override_refused`, `source_refused`, `busy`, `no_slicer`, `no_studio_dir`, `no_data_dir`, `unknown_job`, `unknown_method`, `bad_request`, `reply_too_large`, `internal` (message fixe `internal error`, le détail va sur stderr), `slicer_timeout` (le slicer a dépassé son délai de 10 minutes), `slicer_refused`, `slicer_failed`, `no_export`, `cancelled`. Côté mod, `timeout` et `helper_gone` sont ses propres codes (pas de réponse du helper, helper arrêté) : un job `running` dont le helper a disparu est affiché `failed` avec `helper_gone`.
+
 ## 6. Pipeline d'impression de bout en bout
 
 ```

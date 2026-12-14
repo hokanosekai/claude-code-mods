@@ -1,6 +1,6 @@
 # bambu
 
-Live status of a Bambu Lab printer on your LAN: job, temperatures and AMS slots, in a side panel, on the status line, and through read-only tools for Claude. It also reads your Bambu Studio presets, inspects 3MF files, measures STL and OBJ models, and slices them with the Bambu Studio CLI.
+Live status of a Bambu Lab printer on your LAN: job, temperatures and AMS slots, in a side panel, on the status line, and through tools for Claude (reads, plus slicing that writes only under the plugin data folder). It also reads your Bambu Studio presets, inspects 3MF files, measures STL and OBJ models, and slices them with the Bambu Studio CLI.
 
 The mod never sends a command to the printer: no start, pause, stop, heat or move. The only message it publishes is the status request (`pushall`) that makes the printer report its full state. Slicing runs on your computer and sends nothing to the printer.
 
@@ -107,7 +107,7 @@ Two things for debugging and development, both run on the helper directly:
 - Flatpak Bambu Studio is not supported in 0.2: set `slicer_path` to a native build or an AppImage.
 - Slicing was checked on Linux with an AppImage only. macOS and Windows are not verified.
 - The registry of slice ids lives in the helper's memory and is lost when it restarts.
-- The slicer is **not** sandboxed. The helper starts it (the engine cannot confine a helper's child), so it keeps your network and disk access. What is done: an environment reduced to an allow-list (no printer secrets), a throwaway `HOME` and an empty `--datadir` in the job folder, the job folder as working directory, and a process group killed on timeout or when the helper stops.
+- The slicer is **not** sandboxed. The helper starts it (the engine cannot confine a helper's child), so it keeps your network and disk access. What is done: an environment reduced to an allow-list (no printer secrets), a throwaway `HOME` and an empty `--datadir` in the job folder, the job folder as working directory, and a process group killed on timeout or when the helper stops. On Linux the kernel also kills the slicer if the helper itself gets a SIGKILL (Pdeathsig); that is the only case it covers, a normal shutdown kills the whole slicer group.
 - The read and slice tools are allowed without a prompt and accept any absolute path, so they **bypass your `Read` deny rules**. The mod refuses paths through `.ssh`, `.gnupg` and `.aws`; the helper enforces the extension (`.3mf`, `.stl`, `.obj`, `.step`, `.stp`), refuses links and caps the size.
 - One printer.
 - Checked on one real P1S (firmware 01.10.00.00, developer mode on), read side only. Other models and firmwares, reading with developer mode off, AMS lite and AMS HT ids, and the developer mode need for commands are unconfirmed.
