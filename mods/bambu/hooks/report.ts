@@ -49,6 +49,11 @@ const ERRORS: Record<string, string> = {
   printer_refused: 'l’imprimante a refusé la commande',
   refused_by_firmware: 'commandes refusées : active le mode développeur (LAN) sur l’imprimante',
   upload_failed: 'le téléversement vers l’imprimante a échoué, rien n’a été lancé',
+  printer_busy: 'imprimante occupée',
+  printer_error: 'imprimante en erreur (HMS), règle-la avant d’imprimer',
+  state_unknown: 'état inconnu : project_file a peut-être été envoyé, vérifie l’imprimante',
+  bad_request: 'requête refusée par le helper',
+  unknown_method: 'helper trop ancien pour cette action, mets le mod à jour',
 }
 
 export function errorReport(e: RpcError, forModel: boolean): string {
@@ -74,3 +79,7 @@ export function presetDetailReport(d: PresetDetail, forModel: boolean): string {
   const tail = [d.truncated ? '… liste tronquée' : '', `réglages que la découpe accepte : ${d.allowed.join(', ')}`].filter(Boolean)
   return [head, ...rows, ...tail].join('\n')
 }
+
+// The French text of a code, or null when there is none.
+export const labelOf = (code: string): string | null => ERRORS[code] ?? null
+export const ERROR_CODES: readonly string[] = Object.keys(ERRORS)

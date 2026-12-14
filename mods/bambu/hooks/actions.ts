@@ -147,13 +147,14 @@ async function runActionLocked($: EngineInterface, spec: ActionSpec, source: Sou
     if (!changed && spec.kind === 'temp' && spec.target === 'nozzle' && p2 && activeFilamentId(p2) !== activeFilamentId(p)) changed = 'le filament actif a changé'
     if (!changed && spec.kind === 'ams_slot' && p2 && slotContent(p2, spec.slot) !== slotContent(p, spec.slot)) changed = 'le contenu du slot a changé'
     if (changed) return refuse(`l’état a changé depuis le récapitulatif (${changed}), rien n’a été envoyé`)
+    // Our own pause is not news: noted before the command goes out (the report can arrive first), undone if it failed.
+    // Inside the guarded block: if noting it throws, the token is cancelled, not left held.
+    if (spec.kind === 'pause') await noteOwnPause($)
     committed = true
   } finally {
     if (!committed) await cancel($, token)
   }
 
-  // Our own pause is not news: noted before the command goes out (the report can arrive first), undone if it failed.
-  if (spec.kind === 'pause') await noteOwnPause($)
   const res = await rpcCall($, 'action.commit', { token }, 20_000)
   if (!res.ok) {
     if (spec.kind === 'pause') await clearOwnPause($)

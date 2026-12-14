@@ -91,7 +91,7 @@ export type PrintTask = {
 }
 
 // What the watcher remembers so that a wake-up is never sent twice (it survives a reload with the rest of `$.state`).
-export type WakeKind = 'first_layer' | 'error' | 'paused' | 'finish' | 'failed' | 'connection_lost'
+export type WakeKind = 'first_layer' | 'error' | 'paused' | 'finish' | 'failed' | 'connection_lost' | 'print_failed'
 export type Wake = { kind: WakeKind; run: number; code: string | null; percent: number | null; layer: number | null; elapsedMin: number | null; job: string | null }
 export type WatchState = {
   run: number // bumped at each new print

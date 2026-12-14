@@ -13,8 +13,10 @@ import type { HelperEvent } from './proto'
 import { clean, mask } from './sanitize'
 import { toSliceJob } from './repliesSlice'
 import { toPrintTask } from './repliesActions'
-import { armTicker, failRunningPrints, failRunningSlices, markStale, newGeneration, printer, putPrint, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
-import { env as watchEnv, flush, noteSent, watchStep, watchTick } from './watch'
+import { prints, armTicker, failRunningPrints, failRunningSlices, markStale, newGeneration, printer, putPrint, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
+import { flush, noteSent, notePrintFailed, turnEvent, watchStep, watchTick } from './watch'
+import { env as watchEnv } from './watch'
+import { labelOf } from './report'
 import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
 
@@ -48,8 +50,16 @@ export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: read
   else if (ev.t === 'print') {
     const t = toPrintTask(ev.print)
     if (t) {
+      const was = (await prints($))[t.printId]?.phase
       await putPrint($, t)
       if (t.phase === 'sent') await noteSent($).catch(() => {})
+      // A failure after the send started: the panel card is easy to miss, so say it once, and wake Claude with fixed text.
+      if (t.phase === 'failed' && was !== 'failed') {
+        const code = t.error?.code ?? 'inconnu'
+        const detail = t.error?.message ? ` : ${clean(mask(t.error.message, secrets), 200)}` : ''
+        try { $.ui.toast(`Échec de l’impression : ${labelOf(code) ?? `erreur ${clean(code, 40)}`}${detail}`) } catch {}
+        await notePrintFailed($, code).catch(() => {})
+      }
     }
   }
   else if (ev.t === 'job') {
@@ -208,13 +218,13 @@ export const register: Register = (on, options) => {
 
   // A model turn is running: no wake-up is submitted until it completes.
   on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) watchEnv.busy = true
+    if (e.agentId === undefined) turnEvent(true)
     return next(e)
   })
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId === undefined) {
-      watchEnv.busy = false
+      turnEvent(false)
       void flush($).catch(() => {})
     }
     return r

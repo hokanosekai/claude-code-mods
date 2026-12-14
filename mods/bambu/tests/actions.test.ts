@@ -404,3 +404,17 @@ describe('the tools that act', () => {
 })
 
 void NOW
+
+describe('runAction: the token is never left held', () => {
+  test('noting our own pause throws: the prepared token is cancelled and nothing is committed', async () => {
+    const w = world(printing(), helper(), () => 'Mettre en pause')
+    await w.ready()
+    const set = w.$.state.set
+    w.$.state.set = async (ref: any, value: any, o?: any) => {
+      if (value?.value && typeof value.value === 'object' && typeof value.value.ownPauseAt === 'number') throw new Error('state down')
+      return set(ref, value, o)
+    }
+    await expect(runAction(w.$, { kind: 'pause' }, 'tool')).rejects.toThrow()
+    expect(methods(w.asked)).toEqual(['action.prepare', 'action.cancel'])
+  })
+})

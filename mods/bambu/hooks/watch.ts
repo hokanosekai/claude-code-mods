@@ -14,6 +14,8 @@ export const FIRST_LAYER_AT = 2
 export const HMS_WINDOW_MS = 5 * 60_000
 export const START_TIMEOUT_MS = 60_000
 export const OWN_PAUSE_MS = 60_000
+// A wake-up submitted but followed by no turn.start or turn.complete: the session is not really busy.
+export const TURN_TIMEOUT_MS = 60_000
 
 const FREE = ['IDLE', 'FINISH', 'FAILED', 'UNKNOWN']
 const STARTED = ['PREPARE', 'RUNNING']
@@ -74,6 +76,7 @@ export function detect(w: WatchState, prev: PrinterState | null, cur: PrinterSta
 
 const NAME: Record<WakeKind, string> = {
   first_layer: 'PREMIERE_COUCHE', error: 'ERREUR', paused: 'PAUSE', finish: 'FINISH', failed: 'FAILED', connection_lost: 'CONNEXION_PERDUE',
+  print_failed: 'ECHEC_AVANT_DEMARRAGE',
 }
 const num = (v: number) => String(Math.max(0, Math.min(100_000, Math.trunc(v))))
 const hm = (min: number) => `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}`
@@ -82,6 +85,7 @@ const hm = (min: number) => `${Math.floor(min / 60)}h${String(min % 60).padStart
 export function render(w: Wake): string {
   const parts = [`[bambu] événement=${NAME[w.kind]}`]
   if (w.kind === 'error') parts.push(`code=${w.code !== null && /^[0-9A-F_]{4,24}$/.test(w.code) ? w.code : 'inconnu'}`)
+  if (w.kind === 'print_failed') parts.push(`code=${w.code !== null && /^[a-z_]{3,24}$/.test(w.code) ? w.code : 'inconnu'}`)
   parts.push(`job=${shortJob(w.job) ?? '-'}`)
   if (w.percent !== null) parts.push(`progression=${num(Math.min(100, w.percent))}`)
   if (w.kind === 'first_layer' && w.layer !== null) parts.push(`couche=${num(w.layer)}`)
@@ -98,6 +102,14 @@ export const env = { notify: true, interactive: true, busy: false }
 // can never carry two wake-ups.
 let flushing = false
 
+// Bumped by every turn.start and turn.complete: a busy flag set by a submission is only cleared by the timeout when
+// no turn event came since.
+let busyEpoch = 0
+export function turnEvent(busy: boolean): void {
+  busyEpoch++
+  env.busy = busy
+}
+
 // Submits the first waiting wake-up when the session is free. One per call: the next goes out when its turn completes.
 export async function flush($: EngineInterface): Promise<void> {
   if (flushing || !env.notify || !env.interactive || env.busy) return
@@ -112,6 +124,14 @@ export async function flush($: EngineInterface): Promise<void> {
     const msg = render(next)
     if (!FIXED.test(msg)) return // never reached: render only builds fixed text; the check is the last line of defense
     env.busy = true // the turn this starts; turn.complete frees it
+    const epoch = ++busyEpoch
+    // No turn event in time (the prompt was swallowed): free the flag so the next wake-up is not stuck behind it.
+    void $.clock.sleep(TURN_TIMEOUT_MS).then(() => {
+      if (env.busy && busyEpoch === epoch) {
+        env.busy = false
+        return flush($)
+      }
+    }).catch(() => {})
     const sent = next
     const putBack = async () => {
       env.busy = false
@@ -166,4 +186,16 @@ export async function noteOwnPause($: EngineInterface): Promise<void> {
 // The pause was not sent after all: forget it.
 export async function clearOwnPause($: EngineInterface): Promise<void> {
   await updateWatch($, w => ({ ...w, ownPauseAt: null }))
+}
+
+// A print that failed after the send started (upload, firmware, unknown state): a fixed wake-up, code only. The
+// code is checked again by `render`; anything else reads as `inconnu`.
+export async function notePrintFailed($: EngineInterface, code: string): Promise<void> {
+  if (!env.notify || !env.interactive) return
+  const now = await $.clock.now()
+  const w: Wake = { kind: 'print_failed', run: 0, code, percent: null, layer: null, elapsedMin: null, job: null }
+  await updateWatch($, s => ({
+    ...s, queue: [...s.queue, { ...w, run: s.run, job: s.job }], recent: [...s.recent, { kind: 'print_failed' as const, at: now }].slice(-KEEP_RECENT),
+  }))
+  await flush($)
 }
