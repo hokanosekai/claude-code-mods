@@ -10,7 +10,8 @@ import { PANE_ID, onPaneRender } from './panel'
 import { HELPER } from './pinned'
 import type { HelperEvent } from './proto'
 import { clean, mask } from './sanitize'
-import { armTicker, markStale, newGeneration, printer, putPrinter, readHelper, refreshStatus, setHelper } from './state'
+import { toSliceJob } from './repliesSlice'
+import { armTicker, markStale, newGeneration, printer, putPrinter, putSlice, readHelper, refreshStatus, setHelper } from './state'
 import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
 
@@ -35,6 +36,10 @@ export async function onEvent($: EngineInterface, ev: HelperEvent, secrets: read
   if (ev.t === 'state' && ev.state.id === PRINTER_ID) await putPrinter($, ev.state)
   else if (ev.t === 'log' && ev.level !== 'info') $.ui.log(`bambu-helper: ${clean(mask(ev.msg, secrets), 300)}`, { to: 'debug' })
   else if (ev.t === 'res') rpcOnResult(ev)
+  else if (ev.t === 'job') {
+    const j = toSliceJob(ev.job)
+    if (j) await putSlice($, j)
+  }
 }
 
 // Ends the live helper child, if any: closing its stdin makes it exit, the signal is the backstop. A reload
@@ -147,6 +152,8 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__bambu__bambu_preset_detail' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_inspect_3mf' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_analyze' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_slice' }, ($, e, next) => runToolHook($, e, next) as any)
+  on('tool.run', { tool: 'mcp__bambu__bambu_slice_status' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_presets' }, toolCheck as any)
@@ -154,6 +161,8 @@ export const register: Register = (on, options) => {
 
   on('tool.check', { tool: 'mcp__bambu__bambu_inspect_3mf' }, toolCheck as any)
   on('tool.check', { tool: 'mcp__bambu__bambu_analyze' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_slice' }, toolCheck as any)
+  on('tool.check', { tool: 'mcp__bambu__bambu_slice_status' }, toolCheck as any)
 
   on('ui.render', { component: 'Pane' }, onPaneRender as any)
 }

@@ -61,6 +61,26 @@ export type HelperStatus = {
   version: string | null
 }
 
+export type SliceSummary = {
+  sliceId: string
+  sha256: string
+  plates: { index: number; timeSec: number | null; grams: number[]; warnings: string[] }[]
+  machine: string // preset names: untrusted, framed before Claude reads them
+  process: string
+  filaments: string[]
+  overrides: { key: string; value: string; reason: string }[]
+  warnings: string[]
+}
+
+export type SliceJob = {
+  jobId: string
+  state: 'running' | 'done' | 'failed'
+  percent: number // 0..100
+  message: string
+  error: { code: string; message: string } | null
+  result: SliceSummary | null
+}
+
 declare module 'claude-code' {
   interface PluginState {
     bambu: {
@@ -68,6 +88,7 @@ declare module 'claude-code' {
       helper: Shaped<HelperStatus>
       tick: Shaped<number> // last ticker time (ms): redraws freshness
       gen: Shaped<number> // bumped at each session.start: only the newest supervisor acts
+      slices: Shaped<Record<string, SliceJob>> // the four newest slice jobs, by job id
     }
   }
 }

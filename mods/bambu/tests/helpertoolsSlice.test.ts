@@ -1,0 +1,65 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { runHelperTool } from '../hooks/tools'
+import { onEvent } from '../hooks/register'
+import { slices } from '../hooks/state'
+import { JOB, wired } from './wired'
+
+describe('helper tools: slicing', () => {
+  test('a helper refusal reaches Claude with a plain reason', async () => {
+    const { $ } = wired(() => ({ error: { code: 'override_refused', message: 'machine_start_gcode: not allowed' } }))
+    const r = (await runHelperTool($, 'bambu_slice', {
+      path: '/m/a.stl', machine: 'M', process: 'P', filaments: ['F'], overrides: { machine_start_gcode: { value: 'M104 S300', reason: 'x' } },
+    })).result
+    expect(r).toContain('réglage refusé')
+    expect(r).toContain('<untrusted field="helper">machine_start_gcode: not allowed</untrusted>')
+  })
+  test('bambu_slice checks its own input before asking the helper', async () => {
+    const { $, asked } = wired(() => ({ result: { jobId: JOB } }))
+    const bad = [
+      { path: '/m/a.stl', machine: 'M', process: 'P', filaments: [] },
+      { path: '/m/a.stl', machine: 'M', process: 'P', filaments: [1] },
+      { path: '/m/a.stl', machine: 5, process: 'P', filaments: ['F'] },
+      { path: '/m/a.stl', machine: 'M', process: 'P', filaments: ['F'], overrides: { layer_height: { value: { a: 1 } } } },
+    ]
+    for (const a of bad) expect((await runHelperTool($, 'bambu_slice', a)).result).toContain('bambu:')
+    expect(asked.length).toBe(0)
+  })
+  test('bambu_slice starts, bambu_slice_status reports and the panel atom follows', async () => {
+    const done = { jobId: JOB, state: 'done', percent: 100, message: 'done', error: null,
+      result: { sliceId: 's_0123456789ab', sha256: 'a'.repeat(64), plates: [{ index: 1, timeSec: 3720, grams: [20.1], warnings: [] }], machine: 'M', process: 'P', filaments: ['F'], overrides: [{ key: 'layer_height', value: '0.12', reason: 'detail' }], warnings: [] } }
+    const { $, asked } = wired(m => (m === 'slice.start' ? { result: { jobId: JOB } } : { result: done }))
+    const s = (await runHelperTool($, 'bambu_slice', { path: '/m/a.stl', machine: 'M', process: 'P', filaments: ['F'], overrides: { layer_height: { value: 0.12, reason: 'detail' } } })).result
+    expect(s).toContain(JOB)
+    expect(asked[0]!.params.overrides.layer_height).toEqual({ value: 0.12, reason: 'detail' })
+    expect((await slices($))[JOB]!.state).toBe('running')
+    const r = (await runHelperTool($, 'bambu_slice_status', { jobId: JOB })).result
+    expect(r).toContain('1h02')
+    expect(r).toContain('20.1 g')
+    expect(r).toContain('s_0123456789ab')
+    expect((await slices($))[JOB]!.state).toBe('done')
+    expect((await runHelperTool($, 'bambu_slice_status', { jobId: '../x' })).result).toContain('jobId invalide')
+  })
+  test('a job event from the helper updates the stored job', async () => {
+    const { $ } = wired(() => ({ result: {} }))
+    await onEvent($, { t: 'job', job: { jobId: JOB, state: 'running', percent: 42, message: 'Generating G-code', error: null, result: null } }, [])
+    expect((await slices($))[JOB]).toMatchObject({ percent: 42 })
+    await onEvent($, { t: 'job', job: { jobId: 'bad' } }, [])
+    expect(Object.keys(await slices($))).toEqual([JOB])
+  })
+  test('only the four newest jobs are kept', async () => {
+    const { $ } = wired(() => ({ result: {} }))
+    for (let i = 0; i < 6; i++) await onEvent($, { t: 'job', job: { jobId: `000000000000000${i}`, state: 'running', percent: i } }, [])
+    expect(Object.keys(await slices($))).toEqual(['0000000000000002', '0000000000000003', '0000000000000004', '0000000000000005'])
+  })
+
+  test('more than 20 overrides or 16 filaments are refused, not cut', async () => {
+    const { $, asked } = wired(() => ({ result: { jobId: JOB } }))
+    const many: Record<string, unknown> = {}
+    for (let i = 0; i < 21; i++) many[`k${i}`] = { value: 1 }
+    const base = { path: '/m/a.stl', machine: 'M', process: 'P', filaments: ['F'] }
+    expect((await runHelperTool($, 'bambu_slice', { ...base, overrides: many })).result).toContain('20 au plus')
+    expect((await runHelperTool($, 'bambu_slice', { ...base, filaments: Array(17).fill('F') })).result).toContain('1 à 16')
+    expect(asked.length).toBe(0)
+  })
+})
