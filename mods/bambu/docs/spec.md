@@ -225,15 +225,17 @@ modèle (STL / STEP / OBJ / 3MF)
 
 ### Slicing
 
-- Exécutable : `userConfig.slicerPath`, sinon détection (`bambustudio`, `bambu-studio` dans le PATH, AppImage, Flatpak). Jamais fourni par Claude.
-- Entrée : Claude donne un chemin source. Le helper refuse les liens symboliques, borne la taille (200 Mo), copie la source dans le job et ne travaille que sur la copie.
-- Presets : uniquement des noms, résolus par le helper dans `bambuStudioDir` (user puis system), aplatis (héritage résolu) avant d'être écrits dans le job. Aucun chemin de preset fourni par Claude.
-- Le helper construit l'argv : `--slice <plate|0>`, `--load-settings "machine.json;process.json"`, `--load-filaments "f1.json;f2.json"`, `--load-filament-ids "1,2"`, `--export-3mf <job>/out.3mf`, `--outputdir <job>`, `--pipe <nom>`. Sortie imposée dans le job. Claude ne passe que des valeurs structurées.
-- Env du slicer : minimal et explicite (`PATH`, `HOME`, `DISPLAY`/`WAYLAND_DISPLAY` si requis), **sans** les variables du code d'accès et du serial.
-- `sandbox: true` sur le spawn du slicer quand la session en a un ; sinon il tourne avec les droits de l'utilisateur (risque résiduel documenté : un gros binaire C++ qui parse un fichier non fiable).
-- Dossier de job : `<plugin data>/jobs/<jobId>/`. Purge des jobs de plus de 7 jours.
+- Exécutable : `userConfig.slicerPath`, sinon détection (`bambustudio`, `bambu-studio` dans le PATH, AppImage, emplacements macOS et Windows). Jamais fourni par Claude. **Pas de Flatpak en 0.2** : il ignore l'environnement minimal et le `HOME` jetable et s'accorde des dossiers ; la détection le reconnaît et refuse avec un message qui demande `slicerPath`.
+- Entrée : Claude donne un chemin source (`.stl`, `.obj`, `.3mf`, `.step` ou `.stp`). Un STL, un OBJ ou un STEP prend un seul filament en 0.2 (plusieurs filaments exigent un 3MF, dont les ids de filament viennent du projet) ; au plus 16 filaments et 20 overrides, refusés au-delà. Le helper refuse les liens symboliques, borne la taille (200 Mo), copie la source dans le job et ne travaille que sur la copie.
+- Presets : uniquement des noms, résolus par le helper dans `bambuStudioDir` (user puis system), aplatis (héritage résolu) avant d'être écrits dans le job, avec `from:"system"`, `instantiation:"true"` et sans `inherits` (le slicer refuse un preset aplati `from:"User"` avec -17). Un preset brut non aplati est chargé sans résolution d'héritage. Aucun chemin de preset fourni par Claude.
+- Le helper construit l'argv : `--datadir <job>/datadir` (dossier vide, isole la config du slicer), `--slice <plate|0>` (0 pour un STL ou un OBJ), `--skip-useless-pick`, `--load-settings "machine.json;process.json"` et `--load-filaments "f1.json;f2.json"` en **noms relatifs** au dossier du job (cwd du slicer, aucun `;` ne peut venir d'un nom de dossier), `--export-3mf out.3mf` (**relatif** à `--outputdir`, un chemin absolu y est concaténé et échoue), `--outputdir <job>/out`, `--pipe <fifo>`. `--load-filament-ids` n'est pas utilisé en 0.2. Sortie imposée dans le job. Claude ne passe que des valeurs structurées. Le résultat vient de `result.json` (le code de sortie du process n'est pas fiable seul).
+- Une valeur d'énumération inconnue n'est pas refusée par le slicer : il la remplace en silence par le défaut. Le helper valide donc lui-même chaque énumération de la liste blanche avant l'argv (28 valeurs vérifiées contre le CLI réel).
+- Env du slicer : liste blanche (`PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`) et un `HOME` jetable dans le dossier du job, **sans** les variables du code d'accès et du serial, ni `DISPLAY` ni `WAYLAND_DISPLAY` : avec `--skip-useless-pick` le CLI n'a besoin d'aucun display (le xvfb envisagé est inutile).
+- **Pas de `sandbox: true`** (écart assumé) : c'est le helper qui lance le slicer, et le moteur ne confine que ce qu'il lance lui-même. Le slicer garde les droits, le réseau et le disque de l'utilisateur (risque résiduel documenté : un gros binaire C++ qui parse un fichier non fiable). Compensé par l'environnement réduit, le `HOME` et le `--datadir` jetables, le dossier de job comme répertoire courant, un groupe de process tué à l'échéance, à l'arrêt du helper et (Linux) si le helper meurt. Aucune sortie hors de `CLAUDE_PLUGIN_DATA`, le dossier de Bambu Studio n'est que lu.
+- Dossier de job : `<plugin data>/jobs/<jobId>/`. Les 32 derniers jobs terminés sont gardés (mémoire et disque, avec leur copie de source jusqu'à 200 Mo), les dossiers de plus de 7 jours ou au-delà de 32 sont purgés au démarrage du helper. Un seul job à la fois (`busy` sinon). Les `sliceId` vivent en mémoire du helper et sont perdus au redémarrage.
+- `slice.start` est bon marché : il valide les paramètres, les plafonds, l'extension, le slicer et la liste blanche, et rend le `jobId`. La lecture du dossier Studio, la copie bornée avec son sha256 et l'ouverture du 3MF se font dans le job : leurs échecs (`unknown_preset`, `source_refused`, `override_refused` sur la plage de buse) arrivent par `slice.status`.
 - Timeout 10 min, asynchrone : `bambu_slice` rend `jobId`, `bambu_slice_status(jobId)` rend la progression puis `{ sliceId, sha256, plates, time, grams[], warnings[] }`.
-- À tester en M5 : l'AppImage peut exiger un display (xvfb), le Flatpak ne voit pas le dossier de données sans permission, `--export-3mf` produit-il un 3MF imprimable (gcode de plate inclus).
+- Vérifié en M5 sur l'AppImage 2.8.4 : pas de display requis avec `--skip-useless-pick`, le 3MF exporté contient le G-code de plaque. Flatpak non vérifié. L'impression du 3MF exporté se vérifie en M6.
 
 ### Liste blanche des overrides (v1)
 
@@ -248,13 +250,15 @@ modèle (STL / STEP / OBJ / 3MF)
 | Finition | `ironing_type` |
 | Températures | `nozzle_temperature`, `hot_plate_temp` (et variantes de plaque), dans les bornes du §7 |
 
-Clé hors liste : refus. Les noms exacts sont confirmés contre les presets réels en M3, avant M5.
+Clé hors liste : refus. Les noms exacts sont confirmés contre les presets réels (M3). Extension : les variantes `_initial_layer` de `nozzle_temperature` et des plaques font partie de la liste (lecture large de « variantes de plaque »). `brim_type` n'est dans aucun preset système mais est une vraie clé du CLI. Les presets exposent 17 clés de process et 10 de filament.
 
 ### `project_file` et `ams_mapping`
 
 À confirmer en M6 sur la P1S (souvenir de la doc communautaire) :
 - `param` : `Metadata/plate_<n>.gcode` ; `url` : `ftp:///<fichier>.3mf` (variante `file:///sdcard/...` sur X1) ; `subtask_name` ; `use_ams` ; `ams_mapping`.
 - `ams_mapping` : tableau indexé par l'id de filament du 3MF, valeur = `Slot.global` (bobine externe : `254`, selon firmware). Produit par `match.ts` à partir de la correspondance validée, affiché dans le récap.
+
+Le désaccord entre les filaments d'un 3MF et l'AMS chargé est un **avertissement** à l'inspection (`bambu_inspect_3mf`) et un **refus** à l'impression (Plan C).
 
 ### Vérifications avant impression
 
@@ -293,7 +297,7 @@ Claude peut diagnostiquer avec les outils de lecture. Toute action qu'il propose
 | Source | Action | Confirmation |
 |---|---|---|
 | Outil Claude | lecture (`status`, `ams`, `presets`, `preset_detail`, `inspect_3mf`, `analyze`, `slice_status`) | non |
-| Outil Claude | `bambu_slice` (copie et sortie imposées dans le job) | non |
+| Outil Claude | `bambu_slice` (copie et sortie imposées dans le job) | non (auto-autorisé, comme les lectures) |
 | Outil Claude | `bambu_print(sliceId)`, `bambu_stop`, `bambu_set_temp`, `bambu_set_ams_slot` | **toujours** |
 | Outil Claude | `bambu_pause`, `bambu_resume` | **toujours** (réversibles, mais venant du modèle) |
 | Commande tapée | `/bambu pause`, `/bambu resume` | non |
@@ -301,6 +305,8 @@ Claude peut diagnostiquer avec les outils de lecture. Toute action qu'il propose
 | Bouton du panneau | `pause` | non |
 | Bouton du panneau | `stop` | **oui** (`$.ui.ask`, jamais une simple pression) |
 
+- `bambu_slice` n'écrit que sous `CLAUDE_PLUGIN_DATA`, ne lit le dossier de Bambu Studio qu'en lecture seule et n'envoie rien à l'imprimante : les confirmations restent attachées aux actions d'imprimante.
+- Les outils auto-autorisés (lectures et `bambu_slice`) acceptent n'importe quel chemin absolu : la règle `Read` deny du moteur ne s'applique pas à un outil de mod, ils la **contournent**. Atténuations : le mod refuse les chemins qui passent par `.ssh`, `.gnupg` ou `.aws` (sans tenir compte de la casse), le helper impose l'extension (`.3mf`, `.stl`, `.obj`, `.step`, `.stp`), refuse les liens et borne la taille.
 - `bambu_print` n'accepte **que** un `sliceId` du registre du helper. Un 3MF externe (MakerWorld, export Studio) ne peut être imprimé que par `/bambu print <fichier>` tapé par l'utilisateur ; le récap l'affiche alors « non slicé ici, G-code non vérifié ».
 - Le récap contient le sha256 court du fichier ; l'upload re-hashe et refuse en cas d'écart.
 - La confirmation est dans le handler de l'outil, pas dans un hook externe.
@@ -337,6 +343,10 @@ Sources : métadonnées 3MF (titre, designer, description), noms de fichiers, pl
 - Le certificat de l'imprimante a CN = serial, sans SAN (à confirmer en M1). Go ignore le CN pour la vérification d'hôte depuis 1.15 : la vérification standard échoue.
 - Donc : `InsecureSkipVerify: true` **obligatoirement accompagné** de `VerifyConnection`, qui fait la vérification de chaîne contre la CA Bambu embarquée (`x509.Verify` avec un pool dédié) et la comparaison du CN avec le serial. Aucun chemin de code sans cette vérification. Même config pour MQTT et FTPS (`tlsbambu`).
 - Tests : faux serveur avec mauvaise CA, faux serveur avec bon CA et mauvais CN, les deux refusés.
+
+### Mode sans imprimante
+
+Le helper démarre même sans `host`, `serial` ni `access_code` : le pont MQTT ne démarre pas (le helper ne sort plus avec le code 2), le serveur de requêtes tourne, la phase du mod est `no_printer` et le panneau affiche « Imprimante non configurée » en gardant la carte de découpe. Presets, inspection 3MF et découpe marchent. Sans `model`, une découpe nomme le preset de machine (paramètre requis de `slice.start`).
 
 ### Réseau et fichiers
 
@@ -403,7 +413,7 @@ Textes en français. Style aligné sur les mods `remind` et `flightdeck` : carte
 | Outil | Entrée | Type |
 |---|---|---|
 | `bambu_status`, `bambu_ams` | aucune | lecture |
-| `bambu_presets` | `kind?`, `query?` | lecture |
+| `bambu_presets` | `kind?`, `query?`, `machine?`, `all?` | lecture |
 | `bambu_preset_detail` | `kind`, `name` | lecture |
 | `bambu_inspect_3mf`, `bambu_analyze` | `path` | lecture |
 | `bambu_slice` | `path`, `machine`, `filaments[]`, `process`, `overrides{}`, `plate?` | job asynchrone, sans confirmation |
@@ -477,9 +487,10 @@ M5 peut avancer en parallèle de M3/M4 une fois les noms de clés confirmés.
 | Température de chambre. Vérifié sur une vraie P1S (2026-12-13) : `chamber_temper` vaut 5 en impression (pas de capteur), donc la chambre n'est affichée que pour X1/X1C, `null` ailleurs | M1 |
 | Lecture MQTT locale en mode cloud. Vérifié sur une vraie P1S (2026-12-13) : la lecture marche alors que l'imprimante est en mode cloud (`print_type` "cloud"), le mode LAN seul n'est pas requis pour lire | M1 |
 | Version du firmware. La P1S vérifiée tourne en 01.10.00.00 (lu sur l'écran de l'imprimante, absent du rapport MQTT : `upgrade_state.module` est vide) | M1 |
+| Toolchain du helper : Go 1.27.5 (`go 1.25.0` dans `go.mod`, paho 1.5.2) ; les builds locaux passent par `helper/mise.toml` et `mise exec --`, le Makefile impose `GOTOOLCHAIN=local` | B1 |
 | Mode des fichiers créés par `curl` dans le dossier de données, chmod OK sur macOS (encore ouvert) | M2 |
-| `--load-settings` avec presets aplatis, noms exacts des clés de la liste blanche | M3 |
-| Display requis par le CLI (xvfb), accès Flatpak au dossier de données, 3MF exporté imprimable | M5 |
+| ~~`--load-settings` avec presets aplatis, noms exacts des clés de la liste blanche~~ vérifié 2026-12-13 | M3 |
+| ~~Display requis par le CLI, 3MF exporté~~ : pas de display avec `--skip-useless-pick`, 3MF exporté avec G-code de plaque ; Flatpak non vérifié (refusé en 0.2) ; impression du 3MF exporté vérifiée en M6 | M5 |
 | Format de `project_file`, `ams_mapping`, `ams_filament_setting` | M6 |
 | Reprise de session TLS exigée sur le canal de données FTPS | M6 |
 | Comportement de `$.prompt.submit` sur session occupée | M7 |
