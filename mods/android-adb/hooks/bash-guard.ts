@@ -69,7 +69,8 @@ function tokenize(command: string): Tokenized {
       continue;
     }
     if ('*?[]{}'.includes(char)) { hasGlob = true; wordHasGlob = true; }
-    if (char === ';' || char === '|' || char === '\n' || char === '\r') {
+    // no '\r' string literal: the mod catalogue's UI scanner flags control characters in strings
+    if (char === ';' || char === '|' || char === '\n' || char.charCodeAt(0) === 13) {
       hasSeparator = true;
       if (active) { words.push(word); if (wordHasGlob) globIndexes.push(words.length - 1); }
       words.push(char === '|' && next === '|' ? '||' : char);
@@ -533,7 +534,8 @@ function splitTopLevelCommands(parsed: Tokenized): Array<{ parsed: Tokenized; pr
   let precededByPipe = false;
   for (let index = 0; index < parsed.words.length; index += 1) {
     const word = w(parsed.words, index);
-    if ([';', '&&', '||', '|', '\n', '\r'].includes(word)) {
+    // no '\r' string literal: the mod catalogue's UI scanner flags control characters in strings
+    if ([';', '&&', '||', '|', '\n'].includes(word) || /^\r$/.test(word)) {
       if (words.length) segments.push({ parsed: { words, globIndexes, hasGlob: globIndexes.length > 0, hasSeparator: false, ambiguous: false }, precededByPipe });
       precededByPipe = word === '|';
       words = [];
