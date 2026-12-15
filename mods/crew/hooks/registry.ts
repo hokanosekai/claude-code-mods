@@ -19,7 +19,23 @@ export type Entry = {
 }
 export type Lead = { owner: Owner; since: number }
 
-export const KEY = { entry: (s: string) => `crew/s/${s}`, lead: 'crew/lead', prefix: 'crew/s/' }
+export const KEY = {
+  entry: (s: string) => `crew/s/${s}`,
+  lead: 'crew/lead',
+  prefix: 'crew/s/',
+  pair: (from: string, to: string) => `crew/pair/${from}:${to}`,
+  pairPrefix: 'crew/pair/',
+  wakes: 'crew/wakes',
+}
+export type PairRec = { stamps: number[]; notified?: boolean }
+const HOUR_MS = 3_600_000
+
+// When a pair over its limit may talk again (ms epoch), or null when it is not paused.
+export function pausedUntil(rec: unknown, now: number, limit: number): number | null {
+  const stamps = Array.isArray((rec as PairRec | undefined)?.stamps) ? (rec as PairRec).stamps.filter((t) => typeof t === 'number' && now - t < HOUR_MS) : []
+  if (stamps.length < limit) return null
+  return [...stamps].sort((a, b) => a - b)[stamps.length - limit] + HOUR_MS
+}
 export const PENDING_TTL_MS = 90_000
 export const TRUST_TTL_MS = 600_000
 

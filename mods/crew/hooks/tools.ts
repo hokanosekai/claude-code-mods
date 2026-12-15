@@ -1,6 +1,6 @@
 // The model-facing tools: crew_spawn, crew_close, crew_list. Strict input checks; registry text comes back inside <data>.
 import { close } from './close'
-import { durableReq, lsRows, myScope } from './command'
+import { durableReq, expandGroups, lsRows, myScope } from './command'
 import { EPHEMERAL, SLUG, type Config } from './config'
 import { me } from './identity'
 import { leadOf } from './lead'
@@ -15,11 +15,11 @@ export const TOOLS: { name: string; description: string; inputSchema: object }[]
   {
     name: 'crew_spawn',
     description:
-      'Lead only. Start a crew session. A configured scope (see "configured" in crew_list) is started by name alone, with an optional brief appended to its configured one; its cwd, agent and model come from crew.toml and cannot be set here. An ephemeral session (scope name starting with x-) needs cwd, a trusted git checkout under the configured roots, and a brief, handed to the new session as its first prompt.',
+      'Lead only. Start a crew session. `@group` starts every configured scope of that group. A configured scope (see "configured" in crew_list) is started by name alone, with an optional brief appended to its configured one; its cwd, agent and model come from crew.toml and cannot be set here. An ephemeral session (scope name starting with x-) needs cwd, a trusted git checkout under the configured roots, and a brief, handed to the new session as its first prompt.',
     inputSchema: {
       type: 'object',
       properties: {
-        scope: { type: 'string', description: 'a configured scope name, or an ephemeral name x-<slug>', maxLength: 32 },
+        scope: { type: 'string', description: 'a configured scope name, @<group>, or an ephemeral name x-<slug>', maxLength: 32 },
         cwd: { type: 'string', description: 'required for x- names, forbidden for configured scopes: absolute path of a git checkout', maxLength: 4096 },
         brief: { type: 'string', description: 'required for x- names (first prompt of the new session); optional for configured scopes (appended to the configured brief)', maxLength: 8000 },
         agent: { type: 'string', description: 'x- names only' },
@@ -66,8 +66,11 @@ function fields(input: unknown, allowed: string[], required: string[], max: Reco
 async function toolSpawn($: any, input: unknown, ctx: Ctx & { cfg: Config }): Promise<Out> {
   const f = fields(input, ['scope', 'cwd', 'brief', 'agent', 'model'], ['scope'], { scope: 32, cwd: 4096, brief: 8000 })
   if (typeof f === 'string') return err(f)
+  const isGroup = f.scope.startsWith('@')
   const configured = Object.hasOwn(ctx.cfg.scopes, f.scope)
-  if (configured) {
+  if (isGroup) {
+    if (Object.keys(f).length > 1) return err('a @group start takes the group alone, no cwd, brief, agent or model')
+  } else if (configured) {
     if (f.cwd !== undefined || f.agent !== undefined || f.model !== undefined) return err(`${f.scope} is configured in crew.toml: cwd, agent and model come from there`)
   } else if (!EPHEMERAL.test(f.scope)) {
     return err(`unknown scope ${f.scope} (configured: ${Object.keys(ctx.cfg.scopes).join(', ')}; ephemeral names start with x-)`)
@@ -86,6 +89,20 @@ async function toolSpawn($: any, input: unknown, ctx: Ctx & { cfg: Config }): Pr
   if (!lead || !isMine(lead, owner)) return err('only the lead can start sessions')
   const entries = await listEntries($, ctx.now)
   const mine = myScope(owner, entries)
+  if (isGroup) {
+    const ex = expandGroups(ctx.cfg, [f.scope])
+    if (ex.errors.length) return err(wrap(ex.errors[0]))
+    const spawner = mine !== undefined ? { pid: owner.pid, procStart: owner.procStart } : undefined
+    const lines: string[] = []
+    let started = 0
+    for (const n of ex.names) {
+      const r = await spawn($, ctx.cfg, durableReq(ctx.cfg, n, undefined, mine ?? 'user', spawner, 'tool'), { dryRun: false, now: ctx.now })
+      if (!r.ok) lines.push(`${n}: ${r.message}`)
+      else if ('dryRun' in r) lines.push(`${n}: unexpected dry run`)
+      else (started++, lines.push(`${n}: started (${r.backend})${r.trustWait ? ', waiting for trust confirmation in its tab' : ''}`))
+    }
+    return started === 0 ? err(wrap(lines.join('\n'))) : { text: wrap(lines.join('\n')) }
+  }
   if (configured) {
     const spawner = mine !== undefined ? { pid: owner.pid, procStart: owner.procStart } : undefined
     const r = await spawn($, ctx.cfg, durableReq(ctx.cfg, f.scope, f.brief, mine ?? 'user', spawner, 'tool'), { dryRun: false, now: ctx.now })

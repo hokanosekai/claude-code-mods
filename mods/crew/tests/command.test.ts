@@ -215,3 +215,53 @@ describe('lead', () => {
     expect(await run(w, 'lead --take')).toBe('you are the lead')
   })
 })
+
+describe('@group', () => {
+  const grouped = () => {
+    const c = cfg()
+    c.scopes.infra.group = 'ostra'
+    c.scopes.web.group = 'ostra'
+    c.scopes.tools.group = 'other'
+    return c
+  }
+  test('up @group starts every scope of the group, once', async () => {
+    const w = setup()
+    put(w, live('infra', 2000))
+    const t = await run(w, 'up @ostra web', grouped())
+    expect(t.split('\n')).toEqual(['infra: already running', 'web: started (kitty)'])
+  })
+  test('unknown group lists the groups', async () => {
+    expect(await run(setup(), 'up @nope', grouped())).toBe('@nope: unknown group (groups: ostra, other)')
+  })
+  test('unknown group next to a good scope still starts the good one', async () => {
+    const t = await run(setup(), 'up @nope web', grouped())
+    expect(t.split('\n')).toEqual(['@nope: unknown group (groups: ostra, other)', 'web: started (kitty)'])
+  })
+})
+
+describe('paused pairs', () => {
+  const pair = (w: any, from: string, to: string, stamps: number[]) => void w.store.set(KEY.pair(from, to), { value: { stamps }, version: ++w.versions })
+  test('ls shows a pair over its limit and when it resumes', async () => {
+    const w = setup()
+    put(w, live('infra', 2000))
+    pair(w, 'web', 'infra', [NOW - 600_000, NOW - 500_000, NOW - 400_000])
+    const t = await run(w, 'ls', cfg({ pairLimit: 3 }))
+    expect(t).toContain('paused pairs:\n  web -> infra (resumes in 50m)')
+  })
+  test('a pair under its limit or past the hour is not listed', async () => {
+    const w = setup()
+    put(w, live('infra', 2000))
+    pair(w, 'web', 'infra', [NOW - 600_000, NOW - 500_000])
+    pair(w, 'infra', 'web', [NOW - 4_000_000, NOW - 4_000_001, NOW - 4_000_002])
+    expect(await run(w, 'ls', cfg({ pairLimit: 3 }))).not.toContain('paused')
+  })
+  test('down clears the pairs of that scope only', async () => {
+    const w = setup()
+    put(w, live('infra', 2000))
+    pair(w, 'web', 'infra', [1])
+    pair(w, 'infra', 'tools', [1])
+    pair(w, 'web', 'tools', [1])
+    await run(w, 'down infra')
+    expect([...w.store.keys()].filter((k) => k.startsWith(KEY.pairPrefix))).toEqual([KEY.pair('web', 'tools')])
+  })
+})

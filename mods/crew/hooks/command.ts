@@ -5,7 +5,7 @@ import { doctor } from './doctor'
 import { me } from './identity'
 import { leadOf, takeLead } from './lead'
 import { quote, shellKind } from './quote'
-import { isMine, type Entry, type Owner } from './registry'
+import { isMine, KEY, pausedUntil, type Entry, type Owner } from './registry'
 import { spawn, type SpawnReq } from './spawn'
 import { listEntries } from './store'
 
@@ -14,7 +14,7 @@ type Flags = { dryRun?: boolean; all?: boolean; take?: boolean; cwd?: string; br
 export type Parsed = { cmd: Cmd; scopes: string[]; flags: Flags } | { error: string }
 
 const USAGE = [
-  '/crew up [scope...] [--dry-run]',
+  '/crew up [scope|@group...] [--dry-run]',
   '/crew spawn <scope> [--cwd <path>] [--brief <text...>] [--dry-run]',
   '/crew down [scope...|--all]',
   '/crew ls',
@@ -137,14 +137,31 @@ async function callerOf($: any, entries: Entry[]): Promise<{ owner: Owner; scope
   }
 }
 
+// `@group` stands for every configured scope of that group; plain names pass through. An unknown group is an error line.
+export function expandGroups(cfg: Config, tokens: string[]): { names: string[]; errors: string[] } {
+  const names: string[] = []
+  const errors: string[] = []
+  const groups = [...new Set(Object.values(cfg.scopes).map((s) => s.group))].sort()
+  for (const t of tokens) {
+    if (!t.startsWith('@')) names.push(t)
+    else {
+      const members = Object.values(cfg.scopes).filter((s) => s.group === t.slice(1)).map((s) => s.name)
+      if (members.length === 0) errors.push(`${t}: unknown group (groups: ${groups.join(', ') || 'none'})`)
+      else names.push(...members)
+    }
+  }
+  return { names: [...new Set(names)], errors }
+}
+
 async function doUp($: any, cfg: Config, p: { scopes: string[]; flags: Flags }, now: number): Promise<string> {
   const entries = await listEntries($, now)
   const who = await callerOf($, entries)
   const by = typeof who === 'string' ? 'user' : (who.scope ?? 'user')
   const spawner = typeof who === 'string' || who.scope === undefined ? undefined : { pid: who.owner.pid, procStart: who.owner.procStart }
-  const names = p.scopes.length ? [...new Set(p.scopes)] : Object.values(cfg.scopes).filter((s) => s.autostart).map((s) => s.name)
-  if (names.length === 0) return 'no scope with autostart in crew.toml'
-  const lines: string[] = []
+  const ex = p.scopes.length ? expandGroups(cfg, p.scopes) : { names: Object.values(cfg.scopes).filter((s) => s.autostart).map((s) => s.name), errors: [] }
+  const names = ex.names
+  if (names.length === 0 && ex.errors.length === 0) return 'no scope with autostart in crew.toml'
+  const lines: string[] = [...ex.errors]
   for (const n of names) {
     if (!Object.hasOwn(cfg.scopes, n)) lines.push(`${n}: unknown scope`)
     else lines.push(await startOne($, cfg, n, undefined, p.flags.dryRun === true, by, spawner, now))
@@ -177,6 +194,29 @@ async function doSpawn($: any, cfg: Config, name: string, f: Flags, now: number)
   return out.trustWait ? `${name}: waits for your trust confirmation in its tab` : `${name}: started (${out.backend})`
 }
 
+// A closed scope starts clean: the pairs it was part of are forgotten.
+async function clearPairs($: any, scope: string): Promise<void> {
+  try {
+    const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.pairPrefix))
+    for (const k of keys) {
+      const [from, to] = k.slice(KEY.pairPrefix.length).split(':')
+      if (from === scope || to === scope) await $.store.delete(k)
+    }
+  } catch (e) {
+    await $.ui.log(`crew: could not clear the pairs of ${scope} (${msgOf(e)})`)
+  }
+}
+
+async function pausedPairs($: any, cfg: Config, now: number): Promise<string[]> {
+  const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.pairPrefix))
+  const out: string[] = []
+  for (const k of keys.sort()) {
+    const until = pausedUntil(await $.store.get(k), now, cfg.pairLimit)
+    if (until !== null) out.push(`${k.slice(KEY.pairPrefix.length).replace(':', ' -> ')} (resumes in ${since(until - now)})`)
+  }
+  return out
+}
+
 const TWO_PHASE = 'close is two-phase: this run asks each session to exit, run it again after 30 s to force (SIGTERM).'
 
 async function doDown($: any, cfg: Config, p: { scopes: string[]; flags: Flags }, now: number): Promise<string> {
@@ -205,6 +245,7 @@ async function doDown($: any, cfg: Config, p: { scopes: string[]; flags: Flags }
       } catch (e) {
         lines.push(`${n}: ${msgOf(e)}`)
       }
+      await clearPairs($, n)
     }
   }
   return `${lines.join('\n')}\n${TWO_PHASE}`
@@ -220,9 +261,11 @@ export async function lsRows($: any, cfg: Config, now: number): Promise<{ header
 
 async function doLs($: any, cfg: Config, now: number): Promise<string> {
   const { header, rows } = await lsRows($, cfg, now)
-  if (rows.length === 0) return 'no crew sessions'
+  const paused = await pausedPairs($, cfg, now)
+  if (rows.length === 0 && paused.length === 0) return 'no crew sessions'
   const table = [['scope', 'state', 'backend', 'group', 'since', 'note'], ...rows]
-  return [header, ...table.map((r) => r.join(' | ').trimEnd())].join('\n')
+  const block = paused.length ? ['paused pairs:', ...paused.map((x) => `  ${x}`)] : []
+  return [header, ...(rows.length ? table.map((r) => r.join(' | ').trimEnd()) : []), ...block].join('\n')
 }
 
 async function doLead($: any, take: boolean, now: number): Promise<string> {

@@ -4,7 +4,7 @@ import { durableReq } from './command'
 import { EPHEMERAL, type Config, type ScopeConf } from './config'
 import { me } from './identity'
 import { getStarted } from './lifecycle'
-import { isExpired, isMine, KEY, type Entry, type Lead, type Owner } from './registry'
+import { isExpired, isMine, KEY, type Entry, type Lead, type Owner, type PairRec } from './registry'
 import { spawn } from './spawn'
 import { cas, SKIP } from './store'
 
@@ -73,10 +73,6 @@ export function checkHeader(text: string): { ok: true; type: string } | { ok: fa
 
 // ---- shell ----
 
-export const PAIR_PREFIX = 'crew/pair/'
-export type PairRec = { stamps: number[]; notified?: boolean }
-const WAKES_KEY = 'crew/wakes'
-const pairKey = (from: string, to: string) => `${PAIR_PREFIX}${from}:${to}`
 const RESEND = (scope: string) => `${scope} is starting, resend in ~20 s`
 
 type SendEvent = { to: string; text: string; origin?: { kind: string } }
@@ -116,7 +112,7 @@ async function wake($: any, cfg: Config, scope: string, sender: Sender, now: num
   const conf = cfg.scopes[scope]
   if (conf.wake !== 'auto') return `ask the person to start ${scope} (/crew up ${scope})`
   let decision: ReturnType<typeof wakeDecision> = 'wake'
-  const r = await cas<number[]>($, WAKES_KEY, (cur) => {
+  const r = await cas<number[]>($, KEY.wakes, (cur) => {
     const kept = recentMinute(Array.isArray(cur) ? cur : [], now)
     decision = wakeDecision(conf, kept.length, cfg)
     return decision === 'wake' ? [...kept, now] : SKIP
@@ -133,7 +129,7 @@ async function wake($: any, cfg: Config, scope: string, sender: Sender, now: num
 async function countPair($: any, cfg: Config, from: string, to: string, now: number): Promise<{ ok: boolean; notify: boolean }> {
   let over = false
   let notify = false
-  const r = await cas<PairRec>($, pairKey(from, to), (cur) => {
+  const r = await cas<PairRec>($, KEY.pair(from, to), (cur) => {
     over = false
     notify = false
     const stamps = Array.isArray(cur?.stamps) ? cur!.stamps : []
