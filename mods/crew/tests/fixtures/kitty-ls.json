@@ -1,0 +1,216 @@
+[
+  {
+    "active_tab_history": [],
+    "background_opacity": 1.0,
+    "id": 1,
+    "is_active": false,
+    "is_focused": false,
+    "last_focused": false,
+    "platform_window_id": null,
+    "tabs": [
+      {
+        "active_window_history": [
+          55,
+          57
+        ],
+        "enabled_layouts": [
+          "fat",
+          "grid",
+          "horizontal",
+          "splits",
+          "stack",
+          "tall",
+          "vertical"
+        ],
+        "groups": [
+          {
+            "id": 55,
+            "windows": [
+              55
+            ]
+          },
+          {
+            "id": 57,
+            "windows": [
+              57
+            ]
+          }
+        ],
+        "id": 33,
+        "is_active": true,
+        "is_focused": false,
+        "layout": "grid",
+        "layout_opts": {},
+        "layout_state": {
+          "all_windows": {
+            "active_group_history": [
+              55,
+              57
+            ],
+            "active_group_idx": 0,
+            "window_groups": [
+              {
+                "id": 55,
+                "window_ids": [
+                  55
+                ]
+              },
+              {
+                "id": 57,
+                "window_ids": [
+                  57
+                ]
+              }
+            ]
+          },
+          "biased_cols": {
+            "1": -0.17187500000000003
+          },
+          "biased_rows": {},
+          "class": "Grid",
+          "opts": {}
+        },
+        "title": "alpha",
+        "title_overridden": false,
+        "windows": [
+          {
+            "at_prompt": false,
+            "cmdline": [
+              "<cmdline>"
+            ],
+            "columns": 140,
+            "created_at": 1797004155166556579,
+            "cwd": "<cwd>",
+            "env": {},
+            "foreground_processes": [],
+            "has_activity_since_last_focus": false,
+            "id": 55,
+            "in_alternate_screen": true,
+            "is_active": true,
+            "is_focused": false,
+            "is_self": false,
+            "last_cmd_exit_status": 0,
+            "last_focused_at": 1271173.364851595,
+            "last_reported_cmdline": "<cmdline>",
+            "lines": 51,
+            "needs_attention": false,
+            "neighbors": {
+              "right": [
+                57
+              ]
+            },
+            "pid": 3325004,
+            "program_status": [],
+            "session_name": "",
+            "title": "<title>",
+            "title_overridden": false,
+            "user_vars": {}
+          },
+          {
+            "at_prompt": false,
+            "cmdline": [
+              "<cmdline>"
+            ],
+            "columns": 140,
+            "created_at": 1797004155166556579,
+            "cwd": "<cwd>",
+            "env": {},
+            "foreground_processes": [],
+            "has_activity_since_last_focus": false,
+            "id": 56,
+            "in_alternate_screen": true,
+            "is_active": true,
+            "is_focused": false,
+            "is_self": false,
+            "last_cmd_exit_status": 0,
+            "last_focused_at": 1271173.364851595,
+            "last_reported_cmdline": "<cmdline>",
+            "lines": 51,
+            "needs_attention": false,
+            "neighbors": {
+              "right": [
+                57
+              ]
+            },
+            "pid": 3325004,
+            "program_status": [],
+            "session_name": "",
+            "title": "<title>",
+            "title_overridden": false,
+            "user_vars": {}
+          }
+        ]
+      },
+      {
+        "active_window_history": [
+          55,
+          57
+        ],
+        "enabled_layouts": [
+          "fat",
+          "grid",
+          "horizontal",
+          "splits",
+          "stack",
+          "tall",
+          "vertical"
+        ],
+        "groups": [
+          {
+            "id": 55,
+            "windows": [
+              55
+            ]
+          },
+          {
+            "id": 57,
+            "windows": [
+              57
+            ]
+          }
+        ],
+        "id": 33,
+        "is_active": true,
+        "is_focused": false,
+        "layout": "grid",
+        "layout_opts": {},
+        "layout_state": {
+          "all_windows": {
+            "active_group_history": [
+              55,
+              57
+            ],
+            "active_group_idx": 0,
+            "window_groups": [
+              {
+                "id": 55,
+                "window_ids": [
+                  55
+                ]
+              },
+              {
+                "id": 57,
+                "window_ids": [
+                  57
+                ]
+              }
+            ]
+          },
+          "biased_cols": {
+            "1": -0.17187500000000003
+          },
+          "biased_rows": {},
+          "class": "Grid",
+          "opts": {}
+        },
+        "title": "beta",
+        "title_overridden": false,
+        "windows": [
+          57
+        ]
+      }
+    ],
+    "wm_class": "kitty",
+    "wm_name": "kitty"
+  }
+]

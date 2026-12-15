@@ -1,0 +1,92 @@
+// Session start claims the pending entry of a CREW_SCOPE session; a hand-started one may take the lead.
+// Session end releases what the process held. Interactivity comes from SessionStartInput.isInteractive.
+import type { Config } from './config'
+import { EPHEMERAL, SLUG } from './config'
+import { me, sessionFile } from './identity'
+import { dropLeadIfMine, takeLead } from './lead'
+import { claim, isMine, KEY, type Entry, type Owner } from './registry'
+import { cas, SKIP } from './store'
+
+// Identity taken at session start, reused at end: ps may not fit in the end budget.
+let started: Owner | null = null
+export const resetStarted = () => void (started = null)
+
+export async function onSessionStart($: any, e: { isInteractive?: boolean }, cfg: Config | null, now: number): Promise<void> {
+  if (e.isInteractive === false) return
+  const scope = await $.env.get('CREW_SCOPE')
+  const o = await me($)
+  started = o
+  if (scope && (SLUG.test(scope) || EPHEMERAL.test(scope))) {
+    let reason = ''
+    let brief = ''
+    // The launch line carries a nonce in the env and the entry holds it: a session that merely inherited CREW_SCOPE does not match.
+    const nonce = (await $.env.get('CREW_NONCE')) as string | undefined
+    let cwd = ''
+    try {
+      cwd = String((await $.fs.stat(String(await $.session.cwd()), { resolve: true })).realPath ?? '')
+    } catch {
+      cwd = ''
+    }
+    const r = await cas<Entry>($, KEY.entry(scope), (cur) => {
+      if (cur && cur.state === 'pending' && (!cur.nonce || cur.nonce !== nonce || cwd === '' || cur.cwd !== cwd)) return (reason = 'bad-nonce'), SKIP
+      const c = claim(cur, o, true, now)
+      if (!c.ok) return (reason = c.reason), SKIP
+      reason = ''
+      brief = c.entry.brief
+      const { nonce: _used, ...rest } = c.entry
+      return { ...rest, brief: '', trustWait: false }
+    })
+    if (!r.ok) {
+      // A write that landed but reported the lock leaves the entry live with brief '' (rare, accepted).
+      await $.ui.log(`crew: could not claim scope ${scope} (${r.reason})`)
+      return
+    }
+    if (reason === '') {
+      if (brief !== '') {
+        try {
+          await $.prompt.submit({ text: brief })
+        } catch (err) {
+          await $.ui.log(`crew: brief of ${scope} not submitted (${(err as Error)?.message ?? err})`)
+          await cas<Entry>($, KEY.entry(scope), (c) => (c && c.state === 'live' && isMine(c, o) && c.brief === '' ? { ...c, brief } : SKIP))
+        }
+      }
+      return
+    }
+    if (reason === 'already-mine') return
+    await $.ui.log(`crew: scope ${scope} not claimed (${reason}), treated as hand-started`)
+  }
+  if (cfg?.autoLead) await takeLead($, o, false, now)
+}
+
+export async function onSessionEnd($: any, e: { reason: string }, _now: number): Promise<void> {
+  if (e.reason === 'clear' || e.reason === 'unload') return
+  const t0 = await $.clock.now()
+  const o = await endIdentity($)
+  if (!o) {
+    await $.ui.log('crew: session end without a usable identity, registry left as is')
+    return
+  }
+  await dropLeadIfMine($, o, { attempts: 1 })
+  const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.prefix))
+  for (const k of keys) {
+    if ((await $.clock.now()) - t0 > 1000) {
+      await $.ui.log('crew: end cleanup cut short')
+      return
+    }
+    const cur = (await $.store.get(k)) as Entry | undefined
+    if (cur && cur.state === 'live' && isMine(cur, o)) {
+      await cas<Entry>($, k, (c) => (c && c.state === 'live' && isMine(c, o) ? undefined : SKIP), { attempts: 1 })
+    }
+  }
+}
+
+// No ps here: the start identity when it is this process, else the session file's start time alone.
+async function endIdentity($: any): Promise<Owner | null> {
+  const raw = String((await $.process.hookEnv()).CLAUDE_PID ?? '')
+  if (!/^[1-9]\d*$/.test(raw)) return null
+  const pid = Number(raw)
+  if (started && started.pid === pid) return started
+  const f = await sessionFile($, pid)
+  if (!f?.procStart) return null
+  return { pid, procStart: `file:${f.procStart}`, sessionId: '', address: '' }
+}

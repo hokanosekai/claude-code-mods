@@ -33,6 +33,12 @@
       "source": "./mods/bambu",
       "description": "Live status of a Bambu Lab printer on your LAN: job, temperatures, AMS slots, in a side panel, the status line and read-only tools for Claude.",
       "category": "development"
+    },
+    {
+      "name": "crew",
+      "source": "./mods/crew",
+      "description": "Launch Claude Code sessions per scope in terminal tabs, with a shared registry of who holds which scope and one lead that can start more.",
+      "category": "development"
     }
   ]
 }
