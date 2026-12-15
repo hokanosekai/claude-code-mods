@@ -34,28 +34,37 @@ async function loadCrew($: any): Promise<Loaded> {
   }
 }
 
+async function logQuiet($: any, text: string): Promise<void> {
+  try {
+    await $.ui.log(text)
+  } catch {
+    // a log that fails is not worth a second failure
+  }
+}
+
+// The registrations are started together and awaited last: a slow one (the engine can hold a register while the
+// session's tools settle) must never delay the claim, and the claim must land inside session.start's budget.
+function registerAll($: any): Promise<unknown>[] {
+  const note = (what: string) => (err: unknown) => logQuiet($, `crew: ${what} not registered (${err instanceof Error ? err.message : err})`)
+  return [
+    $.command.register({ name: 'crew', description: 'Launch and manage Claude Code sessions by scope', argumentHint: '[up|spawn|down|ls|lead|doctor] ...' }).catch(note('command')),
+    ...TOOLS.map((t) =>
+      $.tool.register({ name: t.name, description: t.description, inputSchema: t.inputSchema, ...(t.name === 'crew_list' ? { isReadOnly: true } : {}) }).catch(note(`tool ${t.name}`)),
+    ),
+  ]
+}
+
 async function startHook($: any, e: any, next: any): Promise<unknown> {
   const result = await next(e)
-  try {
-    await $.command.register({ name: 'crew', description: 'Launch and manage Claude Code sessions by scope', argumentHint: '[up|spawn|down|ls|lead|doctor] ...' })
-  } catch (err) {
-    await $.ui.log(`crew: command not registered (${err instanceof Error ? err.message : err})`).catch(() => {})
-  }
-  for (const t of TOOLS) {
-    try {
-      await $.tool.register({ name: t.name, description: t.description, inputSchema: t.inputSchema, ...(t.name === 'crew_list' ? { isReadOnly: true } : {}) })
-    } catch (err) {
-      await $.ui.log(`crew: tool ${t.name} not registered (${err instanceof Error ? err.message : err})`).catch(() => {})
-    }
-  }
   try {
     const c = await loadCrew($)
     await onSessionStart($, e, c.cfg, c.now)
     if (e.isInteractive !== false) armTicker($)
   } catch (err) {
-    await $.ui.log(`crew: session start failed (${err instanceof Error ? err.message : err})`).catch(() => {})
+    await logQuiet($, `crew: session start failed (${err instanceof Error ? err.message : err})`)
   }
   await refreshStatus($)
+  await Promise.allSettled(registerAll($))
   return result
 }
 

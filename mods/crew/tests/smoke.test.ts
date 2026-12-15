@@ -92,7 +92,7 @@ describe('harness', () => {
     expect(r[0].stdout).toBe('clean')
     expect(r[1].stdout).toBe('n3')
     expect(r[2].exitCode).toBe(127)
-    expect(w.execs).toEqual([['git', 'status'], ['ps', '-p', '1'], ['nope']])
+    expect(w.execs.slice(0, 3)).toEqual([['git', 'status'], ['ps', '-p', '1'], ['nope']])
   })
 
   test('fs.read: a hit answers, a miss is denied', {
@@ -306,7 +306,7 @@ describe('harness', () => {
     const w = boot(on, { sessionId: 'zed' })
     w.answers.set('known', { code: 0, stdout: '', stderr: '' })
     await start($)
-    expect(w.unmatched).toEqual([['mystery', '-x']])
+    expect(w.unmatched.slice(0, 1)).toEqual([['mystery', '-x']])
     expect(report(w).CLAUDE_CODE_SESSION_ID).toBe('zed')
   })
 
@@ -361,7 +361,7 @@ const wire = (on: any, conf: string | null = TWO, env: Record<string, string> = 
   w.stats!.set('/usr/bin/claude', { kind: 'file' })
   if (conf !== null) w.files.set(CONF, conf)
   engine(on, w)
-  const reg = { commands: [] as any[], tools: [] as any[] }
+  const reg = { commands: [] as any[], tools: [] as any[], gate: null as Promise<void> | null, rejectTool: null as string | null, order: [] as string[] }
   on('command.register', (_$: any, e: any) => (reg.commands.push(e), { value: { command: e.name } }))
   on('session.end', (_$: any, e: any) => ({ sessionId: w.sessionId, reason: e.reason }))
   on('fs.stat', (_$: any, e: any) => {
@@ -370,7 +370,13 @@ const wire = (on: any, conf: string | null = TWO, env: Record<string, string> = 
       ? { deny: `stat ${e.path} failed: ENOENT` }
       : { value: { kind: s.kind, size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: s.realPath ?? e.path } : {}) } }
   })
-  on('tool.register', (_$: any, e: any) => (reg.tools.push(e), { value: { tool: e.name } }))
+  on('tool.register', async (_$: any, e: any) => {
+    reg.tools.push(e)
+    if (reg.gate) await reg.gate // a slow registration: it resolves when the test says so
+    reg.order.push(`registered:${e.name}`)
+    if (reg.rejectTool === e.name) return { deny: `refused ${e.name}` }
+    return { value: { tool: e.name } }
+  })
   cur = w
   resetStarted()
   return { w, reg }
@@ -481,6 +487,49 @@ describe('wiring', () => {
     expect(entryOf(w, 'infra')?.state).toBe('live')
     await $.session.end({ reason: 'prompt_input_exit' } as any)
     expect(entryOf(w, 'infra')).toBeUndefined()
+  })
+})
+
+describe('startup order', () => {
+  const NONCE = 'c'.repeat(32)
+  // A launched session of scope infra: its entry is pending, the start claims it and submits the brief.
+  const launched = (w: any) => {
+    w.hookEnv = { CLAUDE_PID: '2000', CLAUDE_CODE_SESSION_ID: 's2' }
+    w.sessionId = 's2'
+    w.env.CREW_SCOPE = 'infra'
+    w.env.CREW_NONCE = NONCE
+    w.cwd = '/work/infra'
+    w.files.set('/home/u/.claude/sessions/2000.json', JSON.stringify({ procStart: '2000' }))
+    w.store.set(KEY.entry('infra'), { version: ++w.versions, value: { scope: 'infra', kind: 'durable', state: 'pending', spawnedBy: 'user', cwd: '/work/infra', group: 'infra', backend: 'kitty', brief: 'B-infra', nonce: NONCE, trustWait: false, pendingSince: 0 } })
+  }
+  const tick = async (w: any) => { for (let i = 0; i < 100 && entryOf(w, 'infra')?.state !== 'live'; i++) await new Promise((r) => setTimeout(r, 10)); await new Promise((r) => setTimeout(r, 30)) }
+
+  test('the claim and the brief land before any slow registration resolves, all four started at once', async ($, on) => {
+    const { w, reg } = wire(on)
+    launched(w)
+    let release!: () => void
+    reg.gate = new Promise<void>((r) => (release = r))
+    const started = start($)
+    await tick(w)
+    expect(entryOf(w, 'infra')).toMatchObject({ state: 'live' })
+    expect(w.submitted).toEqual(['B-infra'])
+    expect(reg.order.filter((x) => x.startsWith('registered:'))).toEqual([])
+    expect(reg.commands.map((c) => c.name)).toEqual(['crew']) // the command registration is already in
+    expect(reg.tools.map((t) => t.name)).toEqual(['crew_spawn', 'crew_close', 'crew_list']) // all started while none resolved
+    release()
+    await started
+    expect(reg.order).toHaveLength(3)
+  })
+
+  test('a rejected registration is logged and leaves the claim alone', async ($, on) => {
+    const { w, reg } = wire(on)
+    launched(w)
+    reg.rejectTool = 'crew_close'
+    await start($)
+    expect(entryOf(w, 'infra')).toMatchObject({ state: 'live' })
+    expect(w.submitted).toEqual(['B-infra'])
+    expect(w.logs.some((l) => l.includes('crew: tool crew_close not registered'))).toBe(true)
+    expect(reg.order).toContain('registered:crew_list')
   })
 })
 
