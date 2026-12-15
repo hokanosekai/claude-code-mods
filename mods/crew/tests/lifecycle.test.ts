@@ -78,6 +78,18 @@ describe('onSessionStart', () => {
     await onSessionStart($, { isInteractive: true }, cfg(false), 10)
     expect(w.submitted).toEqual(['B'])
   })
+  test('the peers block lists only the scopes that accept this one', async () => {
+    const w = setup({ scope: 'infra', entry: pending() })
+    const c = cfg(false)
+    const sc = (name: string, acceptFrom: string[]) => ({ name, cwd: `/home/u/${name}`, brief: `B-${name}`, group: name, args: [], env: {}, acceptFrom, wake: 'ask' as const, autostart: false })
+    c.scopes = { infra: sc('infra', ['lead']), notes: sc('notes', ['infra']), secret: sc('secret', ['lead']) }
+    await start(w, c)
+    const t = w.submitted[0]
+    expect(t).toContain('- notes (stopped) - B-notes')
+    expect(t).not.toContain('- infra (')
+    expect(t).not.toContain('- secret (')
+    expect(t).toContain('- lead (none)')
+  })
   test('the nonce is cleared at claim', async () => {
     const w = setup({ scope: 'infra', entry: pending() })
     await start(w, cfg(false))

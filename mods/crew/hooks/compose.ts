@@ -13,7 +13,7 @@ export type Who = { scope: string | null; isLead: boolean }
 export function directorySection(entries: Entry[], lead: Lead | undefined, cfg: Config, who: Who, protocolText: string | null, now: number): string {
   const intro = who.scope && who.isLead ? `You are crew scope ${who.scope} and the crew lead.` : who.scope ? `You are crew scope ${who.scope}.` : 'You are the crew lead.'
   const protocol = protocolText !== null && cfg.protocol?.mode === 'replace' ? protocolText : protocolText !== null ? `${POINTER}\n\n${protocolText}` : POINTER
-  const dir = directoryLines(entries, lead, cfg, now)
+  const dir = directoryLines(entries, lead, cfg, now, who.isLead ? undefined : who)
   return [intro, protocol, ['Crew directory:', ...dir].join('\n')].join('\n\n')
 }
 

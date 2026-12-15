@@ -1,4 +1,5 @@
 // The crew directory as rows and lines, shared by the prompt section (compose.ts), the launch brief and crew_list.
+import { mayReach, type Sender } from './access'
 import type { Config } from './config'
 import { isExpired, KEY, type Entry, type Lead } from './registry'
 
@@ -36,9 +37,13 @@ export const leadState = (lead: Lead | undefined): 'live' | 'none' => (lead?.own
 export const leadLine = (lead: Lead | undefined): string => `- lead (${leadState(lead)}) - coordinates the crew and talks to the person`
 
 // Lead line first, then every row.
-export const directoryLines = (entries: Entry[], lead: Lead | undefined, cfg: Config, now: number): string[] => [
+// With a sender, only the scopes its accept_from lets it reach are listed (the lead line always is).
+export const reachable = (rows: Row[], sender: Pick<Sender, 'scope' | 'isLead'> | undefined, cfg: Config): Row[] =>
+  sender ? rows.filter((r) => mayReach(sender, r.name, cfg) === true) : rows
+
+export const directoryLines = (entries: Entry[], lead: Lead | undefined, cfg: Config, now: number, sender?: Pick<Sender, 'scope' | 'isLead'>): string[] => [
   leadLine(lead),
-  ...directoryRows(entries, cfg, now).map(rowLine),
+  ...reachable(directoryRows(entries, cfg, now), sender, cfg).map(rowLine),
 ]
 
 export const LAUNCH_BUDGET = 1500

@@ -1,5 +1,6 @@
 // Routing between sessions: address translation, access control, wake, anti-loop and protocol check.
 // The pure rules come first, each over (sender, target, counts); the `$` shell is onSend further down.
+import { mayReach, type Sender } from './access'
 import { durableReq } from './command'
 import { EPHEMERAL, SLUG, type Config, type ScopeConf } from './config'
 import { ownerOf } from './lifecycle'
@@ -7,7 +8,8 @@ import { isExpired, isMine, KEY, type Entry, type Lead, type Owner, type PairRec
 import { spawn } from './spawn'
 import { cas, SKIP } from './store'
 
-export type Sender = { owner: Owner; scope: string | null; isLead: boolean }
+export type { Sender } from './access'
+export { mayReach } from './access'
 export type Target =
   | { kind: 'live'; scope: string | 'lead'; address: string }
   | { kind: 'stopped'; scope: string }
@@ -31,25 +33,6 @@ export function resolveTarget(to: string, entries: Entry[], lead: Lead | undefin
   if (entry?.state === 'pending') return { kind: 'pending', scope: to }
   if (entry?.state === 'live') return entry.owner?.address ? { kind: 'live', scope: to, address: entry.owner.address } : { kind: 'unaddressable', scope: to }
   return configured ? { kind: 'stopped', scope: to } : { kind: 'foreign' }
-}
-
-const globMatch = (pattern: string, name: string): boolean => {
-  const i = pattern.indexOf('*')
-  if (i < 0) return pattern === name
-  const head = pattern.slice(0, i)
-  const tail = pattern.slice(i + 1)
-  return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail)
-}
-
-// true, or the refusal text. A session crew did not start and that is not the lead is `user-session`: only `*` matches it.
-export function mayReach(sender: Sender, target: string, cfg: Config): true | string {
-  if (target === 'lead') return true
-  const conf: ScopeConf | undefined = Object.hasOwn(cfg.scopes, target) ? cfg.scopes[target] : undefined
-  const accept = conf ? conf.acceptFrom : ['lead']
-  const names = [...(sender.scope ? [sender.scope] : []), ...(sender.isLead ? ['lead'] : [])]
-  if (names.length === 0) names.push('user-session')
-  const ok = accept.some((a) => a === '*' || names.some((n) => (n === 'user-session' ? false : globMatch(a, n))))
-  return ok ? true : `${target} does not accept messages from ${names[0]} (accept_from: ${accept.join(', ') || 'nobody'}); ask the lead or the person`
 }
 
 export function wakeDecision(conf: ScopeConf, wakesInLastMinute: number, cfg: Config): 'wake' | 'ask' | 'rate-limited' {

@@ -189,23 +189,27 @@ describe('tools', () => {
 
 describe('crew_list for crew sessions', () => {
   const OTHER = { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' }
-  test('a scope session gets the restricted view: lead, state, group, first brief line, nothing internal', async () => {
+  test('a scope session lists only the scopes that accept it, with lead, state, group, first brief line, nothing internal', async () => {
     const w = setup()
     putLead(w, OTHER)
     put(w, live('web', 1000, { owner: ME, cwd: '/secret/cwd' }))
     put(w, live('x-a', 4000, { kind: 'ephemeral', group: 'x', brief: 'SECRET BRIEF' }))
-    const r = await call(w, 'crew_list', {})
+    const c = cfg()
+    c.scopes.infra.acceptFrom = ['*']
+    c.scopes.tools.acceptFrom = ['web']
+    c.scopes.web.acceptFrom = ['lead']
+    const nobody = cfg().scopes.tools
+    c.scopes.hidden = { ...nobody, name: 'hidden', acceptFrom: ['lead'] }
+    const r = await call(w, 'crew_list', {}, c)
     expect(r.isError).toBeUndefined()
     expect(JSON.parse(r.text.slice(6, -7))).toEqual({
       lead: 'live',
       scopes: [
         { scope: 'infra', state: 'stopped', group: 'g', brief: 'brief of infra' },
         { scope: 'tools', state: 'stopped', group: 'g', brief: 'brief of tools' },
-        { scope: 'web', state: 'live', group: 'g', brief: 'brief of web' },
-        { scope: 'x-a', state: 'live', group: 'x' },
       ],
     })
-    for (const bad of ['/secret', 'SECRET BRIEF', 'pid', 'backend', 'max', 'configured']) expect(r.text).not.toContain(bad)
+    for (const bad of ['/secret', 'SECRET BRIEF', 'pid', 'backend', 'max', 'configured', 'hidden', 'x-a']) expect(r.text).not.toContain(bad)
   })
   test('a session that is neither lead nor a scope is refused', async () => {
     const w = setup()

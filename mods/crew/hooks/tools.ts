@@ -2,7 +2,7 @@
 import { close } from './close'
 import { durableReq, expandGroups, lsRows, myScope } from './command'
 import { EPHEMERAL, SLUG, type Config } from './config'
-import { directoryRows, leadState } from './directory'
+import { directoryRows, leadState, reachable } from './directory'
 import { me } from './identity'
 import { leadOf } from './lead'
 import { isMine, type Owner } from './registry'
@@ -158,7 +158,7 @@ async function toolList($: any, ctx: Ctx & { cfg: Config }): Promise<Out> {
   const lead = await leadOf($, ctx.now)
   if (!(lead && isMine(lead, owner))) {
     if (myScope(owner, entries) === undefined) return err('only crew sessions can list the crew')
-    const scopes = directoryRows(entries, ctx.cfg, ctx.now).map((r) => ({ scope: r.name, state: r.state, group: r.group, ...(r.brief ? { brief: r.brief } : {}) }))
+    const scopes = reachable(directoryRows(entries, ctx.cfg, ctx.now), { scope: myScope(owner, entries) ?? null, isLead: false }, ctx.cfg).map((r) => ({ scope: r.name, state: r.state, group: r.group, ...(r.brief ? { brief: r.brief } : {}) }))
     return { text: wrap(JSON.stringify({ lead: leadState(lead), scopes })) }
   }
   const { rows, header } = await lsRows($, ctx.cfg, ctx.now)
