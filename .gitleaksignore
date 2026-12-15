@@ -1,3 +1,5 @@
 # Test fixture '0123456789abcdef' named TOKEN in branch history (fake confirmation token, not a secret)
 159ed209c5b4d0883d08c9f99fb37b6410eeeee8:mods/bambu/tests/actions.test.ts:generic-api-key:11
 14626181cc68a7f5013b74c28b71db2cb3da9e40:mods/bambu/docs/plans/2026-12-14-plan-c.md:generic-api-key:4729
+# crew launch-line test: the env var name ANTHROPIC_API_KEY passed to env -u, no value (not a secret)
+22f5c7020dcc06990623c2f5056f4735da983aef:mods/crew/tests/line.test.ts:generic-api-key:15
