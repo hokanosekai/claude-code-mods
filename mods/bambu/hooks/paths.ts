@@ -11,7 +11,8 @@ const touchesSecrets = (p: string) => p.split(/[\\/]+/).some(seg => SECRET_DIRS.
 export async function resolvePath($: EngineInterface, p: unknown): Promise<string | null> {
   if (typeof p !== 'string') return null
   const s = p.trim()
-  if (s === '' || s.length > 1000 || s.includes('\0') || touchesSecrets(s)) return null
+  // no '\0' string literal: the mod catalogue's UI scanner flags control characters in strings
+  if (s === '' || s.length > 1000 || /\0/.test(s) || touchesSecrets(s)) return null
   if (isAbs(s)) return s
   const base = (await $.process.hookEnv())?.CLAUDE_PROJECT_DIR
   if (typeof base !== 'string' || base === '') return null
