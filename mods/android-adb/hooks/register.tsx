@@ -441,14 +441,26 @@ async function adbScrcpyRecordStartHook($: EngineInterface, event: unknown) { re
 async function adbScrcpyRecordStopHook($: EngineInterface, event: unknown) { return executeToolCall($, 'adb_scrcpy_record_stop', event); }
 async function adbDemoModeHook($: EngineInterface, event: unknown) { return executeToolCall($, 'adb_demo_mode', event); }
 
+// Registrations are fired together and never awaited: an agent that filters out our tools makes the engine hold each
+// register until its timeout, and awaiting them would stall session.start (and every later mod's) for minutes.
+function registerAll($: EngineInterface): void {
+  const note = (what: string) => (err: unknown) => {
+    try { $.ui.log(`android-adb: ${what} not registered (${err instanceof Error ? err.message : String(err)})`); } catch { /* a failed log is not worth a second failure */ }
+  };
+  const fire = (what: string, start: () => Promise<unknown>) => {
+    try { start().catch(note(what)); } catch (err) { note(what)(err); }
+  };
+  for (const tool of schemas) fire(`tool ${tool.name}`, () => $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema as Parameters<typeof $.tool.register>[0]['inputSchema'] }));
+  fire('command adb', () => $.command.register({ name: 'adb', description: 'Opens the Android ADB inspection pane.' }));
+}
+
 export const register: Register = (on, options) => {
   configOptions = options as Record<string, unknown>;
   setAdbDefaults({ adb_path: String(apiConfig('adb_path', 'adb')), output_max_chars: Number(apiConfig('output_max_chars', 8000)) });
   installBashGuard(on);
 
   on('session.start', async ($, event, next) => {
-    for (const tool of schemas) await $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema as Parameters<typeof $.tool.register>[0]['inputSchema'] });
-    await $.command.register({ name: 'adb', description: 'Opens the Android ADB inspection pane.' });
+    registerAll($);
     return next(event);
   });
 
