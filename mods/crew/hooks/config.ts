@@ -206,7 +206,7 @@ function buildProtocol(c: Ctx, t: Table, roots: string[], home: string): Config[
 function buildScope(c: Ctx, name: string, t: Table, roots: string[], home: string): ScopeConf | null {
   const P = `scope.${name}`
   const before = c.errors.length
-  if (name === 'lead' || name === 'user') c.err(`${P}: ${name} is reserved`)
+  if (name === 'lead' || name === 'user' || name === 'user-session') c.err(`${P}: ${name} is reserved`)
   else if (!SLUG.test(name) || name.startsWith('x-')) c.err(`${P}: invalid scope name ${JSON.stringify(name)} (x- is reserved for ephemerals)`)
   c.unknown(t, P, ['cwd', 'brief', 'group', 'agent', 'model', 'args', 'env', 'accept_from', 'wake', 'autostart'])
   const agent = c.str(t, 'agent', P)

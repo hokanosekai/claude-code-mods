@@ -121,6 +121,7 @@ describe('hardening', () => {
     expect(c.scopes.nothere).toBeUndefined()
   })
   test('user is a reserved scope name', () => has(scope('', 'user'), 'user is reserved'))
+  test('user-session is a reserved scope name', () => has(scope('', 'user-session'), 'user-session is reserved'))
   test('lead is a reserved scope name', () => has(scope('', 'lead'), 'lead is reserved'))
   test('root / is refused and relative roots never match', () => {
     has('[defaults]\nroots = ["/"]', 'roots')

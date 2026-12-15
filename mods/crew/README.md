@@ -179,6 +179,8 @@ Sessions use the normal SendMessage tool. On top of it, crew hooks every model s
 4. Anti-loop. Each ordered pair (sender to target) may send `pair_limit` messages per sliding hour. Over it, the send is refused and the lead is told once. `/crew ls` shows paused pairs; `/crew down` clears them.
 5. Protocol. The first line should be `[crew:TYPE]` or `[crew:TYPE re=N]` (ASK, ANSWER, INFO, DONE, BLOCKED, HANDOFF, VERDICT). `protocol_check` decides: `off` ignores, `warn` logs, `strict` refuses.
 
+Sends made by other plugins (origin `plugin`) are not routed or policed by crew: only the model's own SendMessage calls are.
+
 Every registered session (and the lead) also gets one prompt section: who it is, a pointer to the shipped skill `/crew:crew-protocol`, and a directory of the lead, the configured scopes and live `x-` sessions with their state and the first line of their brief. It changes only when the crew changes.
 
 ## Terminal backends

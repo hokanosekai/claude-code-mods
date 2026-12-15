@@ -1,6 +1,6 @@
 // The prompt section a registered crew session gets: who it is, the protocol, and the directory of its peers.
 // Text only changes when the crew itself changes (no timestamps, sorted names).
-import type { Config } from './config'
+import { underRoots, type Config } from './config'
 import { ownerOf } from './lifecycle'
 import { isExpired, isMine, KEY, type Entry, type Lead, type Owner } from './registry'
 
@@ -23,8 +23,8 @@ export function directorySection(entries: Entry[], lead: Lead | undefined, cfg: 
   const lines = names.map((n) => {
     const e = byScope.get(n)
     const state = e ? (e.state === 'live' ? 'live' : 'starting') : 'stopped'
-    const brief = cfg.scopes[n]?.brief ?? e?.brief ?? ''
-    const text = brief !== '' ? firstLine(brief) : e?.kind === 'ephemeral' ? 'ephemeral session' : ''
+    const ephemeral = !Object.hasOwn(cfg.scopes, n)
+    const text = ephemeral ? 'ephemeral' : firstLine(cfg.scopes[n].brief)
     return `- ${n} (${state})${text ? ` - ${text}` : ''}`
   })
   const leadLine = `- lead (${lead?.owner?.address ? 'live' : 'none'}) - coordinates the crew and talks to the person`
@@ -33,15 +33,25 @@ export function directorySection(entries: Entry[], lead: Lead | undefined, cfg: 
 
 const warned = new Set<string>()
 
+export const MAX_PROTOCOL_BYTES = 8192
+
+// The file is checked on its resolved path (a symlink out of roots and ~/.config is refused) and capped.
 async function readProtocol($: any, cfg: Config): Promise<string | null> {
   if (!cfg.protocol) return null
+  const file = cfg.protocol.file
   try {
-    const t = String(await $.fs.read(cfg.protocol.file)).trim()
+    const st = await $.fs.stat(file, { resolve: true })
+    const home = String((await $.env.get('HOME')) ?? '').replace(/\/+$/, '')
+    if (!st.realPath || !underRoots(st.realPath, [...cfg.roots, ...(home ? [`${home}/.config`] : [])])) throw new Error('resolves outside roots and ~/.config')
+    if (typeof st.size === 'number' && st.size > MAX_PROTOCOL_BYTES) throw new Error(`larger than ${MAX_PROTOCOL_BYTES} bytes`)
+    const text = String(await $.fs.read(st.realPath))
+    if (text.length > MAX_PROTOCOL_BYTES) throw new Error(`larger than ${MAX_PROTOCOL_BYTES} bytes`)
+    const t = text.trim()
     return t === '' ? null : t
   } catch (e) {
-    if (!warned.has(cfg.protocol.file)) {
-      warned.add(cfg.protocol.file)
-      await $.ui.log(`crew: protocol file ${cfg.protocol.file} not readable, using the default (${e instanceof Error ? e.message : e})`)
+    if (!warned.has(file)) {
+      warned.add(file)
+      await $.ui.log(`crew: protocol file ${file} not used, default pointer instead (${e instanceof Error ? e.message : e})`)
     }
     return null
   }

@@ -101,7 +101,23 @@ export async function listEntries($: any, now: number): Promise<Entry[]> {
     }
     kept.push(e)
   }
+  await purgeStalePairs($, now)
   return kept.sort((a, b) => (a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0))
+}
+
+// A pair whose messages are all older than an hour counts for nothing: its key goes with the sweep.
+async function purgeStalePairs($: any, now: number): Promise<void> {
+  try {
+    const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.pairPrefix))
+    for (const key of keys) {
+      const rec = await $.store.get(key)
+      const stamps: unknown[] = Array.isArray(rec?.stamps) ? rec.stamps : []
+      if (stamps.some((t) => typeof t === 'number' && now - t < 3_600_000)) continue
+      await cas<unknown>($, key, (cur) => (JSON.stringify(cur) === JSON.stringify(rec) ? undefined : SKIP), { attempts: 1 })
+    }
+  } catch {
+    // housekeeping only
+  }
 }
 
 // Same verdict as listEntries gives one live owner: one ps for its pid, session file when ps is unusable.

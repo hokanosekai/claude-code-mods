@@ -162,3 +162,14 @@ describe('listEntries', () => {
     expect([...w.store.keys()]).toEqual([])
   })
 })
+
+describe('stale pair sweep', () => {
+  test('listEntries drops pair keys with no message in the last hour and keeps recent ones', async () => {
+    const w = world()
+    const set = (k: string, stamps: number[]) => w.store.set(k, { value: { stamps, notified: true }, version: ++w.versions })
+    set('crew/pair/a:b', [0, 1])
+    set('crew/pair/c:d', [3_600_000 + 5_000])
+    await listEntries(port(w), 3_600_000 + 10_000)
+    expect([...w.store.keys()]).toEqual(['crew/pair/c:d'])
+  })
+})
