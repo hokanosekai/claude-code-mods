@@ -139,13 +139,27 @@ async function canonical($: any, to: string, cfg: Config | null): Promise<string
     if (e && typeof e === 'object') entries.push(e as Entry)
   }
   if (entries.some((e) => e.scope === lower) && (EPHEMERAL.test(lower) || !cfg)) return lower
-  const want = normAddr(t)
-  const same = (o?: Owner) => !!o && ((!!o.address && normAddr(o.address) === want) || (!!o.sessionId && o.sessionId === t))
   const known = (n: string) => !cfg || Object.hasOwn(cfg.scopes, n) || EPHEMERAL.test(n)
-  const hit = entries.find((e) => e.state === 'live' && same(e.owner) && known(e.scope))
-  if (hit) return hit.scope
   const leadRaw = (await $.store.get(KEY.lead)) as Lead | undefined
-  return leadRaw && typeof leadRaw === 'object' && same(leadRaw.owner) ? 'lead' : null
+  const leadOwner = leadRaw && typeof leadRaw === 'object' ? leadRaw.owner : undefined
+  const find = (addr: string): string | null => {
+    const same = (o?: Owner) => !!o && !!o.address && normAddr(o.address) === addr
+    const hit = entries.find((e) => same(e.owner) && known(e.scope))
+    return hit ? hit.scope : same(leadOwner) ? 'lead' : null
+  }
+  // Entries in any state come first, by address or session id; the caller then applies that scope's own rules.
+  const byId = entries.find((e) => e.owner?.sessionId === t && known(e.scope))
+  if (byId) return byId.scope
+  if (leadOwner?.sessionId === t) return 'lead'
+  const lexical = find(normAddr(t))
+  if (lexical !== null || !/^uds:/i.test(t)) return lexical
+  // One stat, only for a socket path not matched as spelled: a symlink to a crew socket is that session.
+  try {
+    const real = (await $.fs.stat(t.slice(4), { resolve: true })).realPath
+    return typeof real === 'string' && real !== '' ? find(normAddr(`uds:${real}`)) : null
+  } catch {
+    return null
+  }
 }
 
 async function targetOf($: any, name: string, cfg: Config, now: number): Promise<Target> {

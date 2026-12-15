@@ -181,6 +181,8 @@ Sessions use the normal SendMessage tool. On top of it, crew hooks every model s
 
 The lead is subject to the target's `accept_from` like any session: list `lead` in it to let the lead write to that scope.
 
+If routing itself fails (store error), a send to anything slug-shaped, `lead`, a `uds:` address or a session id is refused even when it is not a crew name: crew fails closed there.
+
 Sends made by other plugins (origin `plugin`) are not routed or policed by crew: only the model's own SendMessage calls are.
 
 Every registered session (and the lead) also gets one prompt section: who it is, a pointer to the shipped skill `/crew:crew-protocol`, and a directory of the lead, the configured scopes and live `x-` sessions with their state and the first line of their brief. It changes only when the crew changes.

@@ -423,3 +423,40 @@ describe('onSend second review', () => {
     resetStarted()
   })
 })
+
+describe('onSend every state, symlinked sockets', () => {
+  const scopeOf = (name: string, over: object = {}) => ({ ...cfg().scopes.infra, name, cwd: `/work/${name}`, acceptFrom: ['lead'], wake: 'auto' as const, ...over })
+  const c = () => cfg({ scopes: { infra: scopeOf('infra'), tools: scopeOf('tools') }, protocolCheck: 'off' })
+  const ev = (to: string) => ({ to, text: 'hi', origin: { kind: 'model' } })
+  const send = async (w: any, e: any) => {
+    const seen: any[] = []
+    const r = (await onSend(port(w), e, async (x: any) => (seen.push(x), { isDelivered: true }), { cfg: c(), now: NOW })) as any
+    return { r, seen }
+  }
+  test('an entry that is not live is matched by session id and gets that scope\'s rules', async () => {
+    const w = setup()
+    putLead(w, { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' })
+    put(w, live('tools', 1000, { owner: ME }))
+    put(w, live('infra', 2000, { state: 'pending' }))
+    const r = await send(w, ev('s2000'))
+    expect(r.r.reason).toContain('does not accept')
+  })
+  test('a symlink to a crew socket is that scope, one stat only', async () => {
+    const w = setup()
+    putLead(w, { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' })
+    put(w, live('tools', 1000, { owner: ME }))
+    put(w, live('infra', 2000))
+    w.stats!.set('/tmp/alias.sock', { kind: 'other', realPath: '/run/2000.sock' })
+    expect((await send(w, ev('uds:/tmp/alias.sock'))).r.reason).toContain('does not accept')
+  })
+  test('an unresolvable or unknown uds path is foreign and passes', async () => {
+    const w = setup()
+    putLead(w, { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' })
+    put(w, live('infra', 2000))
+    const gone = ev('uds:/tmp/gone.sock')
+    expect((await send(w, gone)).seen).toEqual([gone])
+    w.stats!.set('/tmp/other.sock', { kind: 'other', realPath: '/run/other.sock' })
+    const other = ev('uds:/tmp/other.sock')
+    expect((await send(w, other)).seen).toEqual([other])
+  })
+})
