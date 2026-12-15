@@ -528,6 +528,7 @@ describe('startup order', () => {
     await start($)
     expect(entryOf(w, 'infra')).toMatchObject({ state: 'live' })
     expect(w.submitted).toEqual(['B-infra'])
+    await new Promise((r) => setTimeout(r, 20)) // registrations are no longer awaited by session.start
     expect(w.logs.some((l) => l.includes('crew: tool crew_close not registered'))).toBe(true)
     expect(reg.order).toContain('registered:crew_list')
   })

@@ -42,8 +42,8 @@ async function logQuiet($: any, text: string): Promise<void> {
   }
 }
 
-// The registrations are started together and awaited last: a slow one (the engine can hold a register while the
-// session's tools settle) must never delay the claim, and the claim must land inside session.start's budget.
+// The registrations are started together and never awaited: a slow one (the engine holds a register while it waits for
+// the tool to show in the session, which never happens when an agent filters it out) must not hold session.start.
 function registerAll($: any): Promise<unknown>[] {
   const note = (what: string) => (err: unknown) => logQuiet($, `crew: ${what} not registered (${err instanceof Error ? err.message : err})`)
   return [
@@ -64,7 +64,7 @@ async function startHook($: any, e: any, next: any): Promise<unknown> {
     await logQuiet($, `crew: session start failed (${err instanceof Error ? err.message : err})`)
   }
   await refreshStatus($)
-  await Promise.allSettled(registerAll($))
+  registerAll($)
   return result
 }
 
