@@ -52,6 +52,32 @@ describe('onSessionStart', () => {
     await start(w2, null)
     expect(w2.submitted).toEqual(['B'])
   })
+  test('a registry read that throws still submits the plain brief once', async () => {
+    const w = setup({ scope: 'infra', entry: pending() })
+    const $: any = port(w)
+    const keys = $.store.keys
+    let calls = 0
+    $.store.keys = async () => {
+      // the claim reads keys through cas (get/set); the peers read is the first keys() after the claim
+      calls++
+      if (calls >= 1) throw new Error('keys down')
+      return keys()
+    }
+    await onSessionStart($, { isInteractive: true }, cfg(false), 10)
+    expect(w.submitted).toEqual(['B'])
+  })
+  test('a log that throws in that path does not lose the brief', async () => {
+    const w = setup({ scope: 'infra', entry: pending() })
+    const $: any = port(w)
+    $.store.keys = async () => {
+      throw new Error('keys down')
+    }
+    $.ui.log = async () => {
+      throw new Error('log down')
+    }
+    await onSessionStart($, { isInteractive: true }, cfg(false), 10)
+    expect(w.submitted).toEqual(['B'])
+  })
   test('the nonce is cleared at claim', async () => {
     const w = setup({ scope: 'infra', entry: pending() })
     await start(w, cfg(false))

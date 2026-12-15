@@ -32,7 +32,11 @@ async function withPeers($: any, brief: string, scope: string, cfg: Config | nul
     const { entries, lead } = await readRegistry($)
     return `${brief}\n\n${launchBlock(scope, directoryLines(entries, lead, cfg, now))}`
   } catch (err) {
-    await $.ui.log(`crew: peers not added to the brief of ${scope} (${(err as Error)?.message ?? err})`)
+    try {
+      await $.ui.log(`crew: peers not added to the brief of ${scope} (${(err as Error)?.message ?? err})`)
+    } catch {
+      // the brief matters more than its log line
+    }
     return brief
   }
 }
