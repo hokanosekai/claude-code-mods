@@ -12,8 +12,8 @@ export type ScopeConf = {
   model?: string
   args: string[]
   env: Record<string, string>
-  acceptFrom: string[] // v0.2: parsed and stored, nothing enforces it yet
-  wake: Wake // v0.2: parsed and stored, nothing enforces it yet
+  acceptFrom: string[]
+  wake: Wake
   autostart: boolean
 }
 export type Config = {
@@ -21,7 +21,10 @@ export type Config = {
   backend: 'auto' | 'kitty' | 'tmux' | 'window'
   roots: string[]
   maxSessions: number
-  maxWakesPerMin: number // v0.2: parsed and stored, nothing enforces it yet
+  maxWakesPerMin: number
+  pairLimit: number // messages per ordered pair per sliding hour
+  protocolCheck: 'off' | 'warn' | 'strict'
+  protocol: { file: string; mode: 'extend' | 'replace' } | null
   autoLead: boolean
   envDrop: string[]
   scopes: Record<string, ScopeConf>
@@ -32,6 +35,9 @@ type Table = Record<string, TomlValue>
 
 export const FORBIDDEN_ARGS = ['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--permission-mode', '--settings', '--setting-sources', '--permission-prompt-tool']
 export const DEFAULTS: Omit<Config, 'scopes' | 'roots'> = {
+  pairLimit: 30,
+  protocolCheck: 'warn',
+  protocol: null,
   command: ['claude'],
   backend: 'auto',
   maxSessions: 8,
@@ -44,6 +50,7 @@ export const EPHEMERAL = /^x-[a-z0-9][a-z0-9-]{0,29}$/
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 const FUTURE_BACKENDS = ['ptyxis', 'wezterm', 'zellij', 'gnome-terminal', 'konsole', 'xfce4', 'wt', 'iterm', 'terminal-app', 'ghostty']
 const BACKENDS = ['auto', 'kitty', 'tmux', 'window']
+const PROTOCOL_CHECKS = ['off', 'warn', 'strict']
 
 const own = (t: object, k: string) => Object.prototype.hasOwnProperty.call(t, k)
 const isTable = (v: unknown): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -132,7 +139,7 @@ class Ctx {
 
 function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
   const P = 'defaults'
-  c.unknown(d, P, ['command', 'backend', 'roots', 'max_sessions', 'max_wakes_per_min', 'auto_lead', 'env_drop'])
+  c.unknown(d, P, ['command', 'backend', 'roots', 'max_sessions', 'max_wakes_per_min', 'pair_limit', 'protocol_check', 'auto_lead', 'env_drop'])
   const out: Omit<Config, 'scopes'> = { ...DEFAULTS, roots: [home] }
   const command = c.strs(d, 'command', P)
   if (command) {
@@ -159,6 +166,12 @@ function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
   }
   out.maxSessions = c.int(d, 'max_sessions', P, 1, 64) ?? out.maxSessions
   out.maxWakesPerMin = c.int(d, 'max_wakes_per_min', P, 0, 60) ?? out.maxWakesPerMin
+  out.pairLimit = c.int(d, 'pair_limit', P, 1, 1000) ?? out.pairLimit
+  const check = c.str(d, 'protocol_check', P)
+  if (check !== undefined) {
+    if (PROTOCOL_CHECKS.includes(check)) out.protocolCheck = check as Config['protocolCheck']
+    else c.err(`${P}.protocol_check must be "off", "warn" or "strict"`)
+  }
   out.autoLead = c.bool(d, 'auto_lead', P) ?? out.autoLead
   const drop = c.strs(d, 'env_drop', P)
   if (drop) {
@@ -166,6 +179,28 @@ function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
     out.envDrop = drop
   }
   return out
+}
+
+function buildProtocol(c: Ctx, t: Table, roots: string[], home: string): Config['protocol'] {
+  const P = 'protocol'
+  c.unknown(t, P, ['file', 'mode'])
+  const raw = c.str(t, 'file', P)
+  const mode = c.str(t, 'mode', P) ?? 'extend'
+  if (mode !== 'extend' && mode !== 'replace') c.err(`${P}.mode must be "extend" or "replace"`)
+  if (raw === undefined) {
+    if (own(t, 'mode')) c.err(`${P}.mode needs ${P}.file`)
+    return null
+  }
+  const file = expandHome(raw, home)
+  if (!file.startsWith('/')) {
+    c.err(`${P}.file must be an absolute path`)
+    return null
+  }
+  if (!underRoots(file, [...roots, `${home.replace(/\/+$/, '')}/.config`])) {
+    c.err(`${P}.file is outside roots and ~/.config`)
+    return null
+  }
+  return { file: normalize(file), mode: mode === 'replace' ? 'replace' : 'extend' }
 }
 
 function buildScope(c: Ctx, name: string, t: Table, roots: string[], home: string): ScopeConf | null {
@@ -241,6 +276,7 @@ export function buildConfig(raw: Record<string, TomlValue>, file: string, home: 
       if (s) scopes[name] = s
     }
   }
+  base.protocol = buildProtocol(c, sect('protocol'), base.roots, home)
   return c.errors.length ? { ok: false, errors: c.errors } : { ok: true, config: { ...base, scopes } }
 }
 

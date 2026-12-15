@@ -32,7 +32,13 @@ describe('loadConfig defaults', () => {
     const s = good(scope('')).scopes.infra
     expect(s).toMatchObject({ cwd: '/home/u/i', group: 'infra', acceptFrom: ['lead'], wake: 'ask', autostart: false, args: [], env: {} })
   })
-  test('[protocol] is ignored', () => expect(good('[protocol]\nx = 1').scopes).toEqual({}))
+  test('v0.2 defaults', () => {
+    const c = good(null)
+    expect(c.pairLimit).toBe(30)
+    expect(c.protocolCheck).toBe('warn')
+    expect(c.protocol).toBeNull()
+    expect(good('[protocol]').protocol).toBeNull()
+  })
 })
 
 describe('loadConfig errors', () => {
@@ -145,5 +151,29 @@ describe('helpers', () => {
     expect(checkArgs(['--model', 'x'])).toBeNull()
     expect(checkArgs(['--permission-mode', 'x'])).toContain('--permission-mode')
     expect(checkArgs(['--allow-dangerously-skip-permissions'])).not.toBeNull()
+  })
+})
+
+describe('loadConfig v0.2 keys', () => {
+  test('pair_limit and protocol_check', () => {
+    const c = good('[defaults]\npair_limit = 5\nprotocol_check = "strict"')
+    expect(c.pairLimit).toBe(5)
+    expect(c.protocolCheck).toBe('strict')
+    has('[defaults]\npair_limit = 0', 'pair_limit must be 1..1000')
+    has('[defaults]\npair_limit = 1001', 'pair_limit must be 1..1000')
+    has('[defaults]\npair_limit = "x"', 'pair_limit must be an integer')
+    has('[defaults]\nprotocol_check = "loud"', 'protocol_check must be')
+  })
+  test('[protocol]', () => {
+    expect(good('[protocol]\nfile = "~/.config/claude-crew/protocol.md"').protocol).toEqual({ file: '/home/u/.config/claude-crew/protocol.md', mode: 'extend' })
+    expect(good('[protocol]\nfile = "/home/u/p.md"\nmode = "replace"').protocol).toEqual({ file: '/home/u/p.md', mode: 'replace' })
+    has('[protocol]\nfile = "rel.md"', 'protocol.file must be an absolute path')
+    has('[protocol]\nfile = "/etc/p.md"', 'protocol.file is outside roots')
+    has('[protocol]\nfile = "/home/u/p.md"\nmode = "x"', 'protocol.mode must be')
+    has('[protocol]\nfile = "/home/u/p.md"\nbogus = 1', 'unknown key protocol.bogus')
+    has('[protocol]\nmode = "replace"', 'protocol.mode needs protocol.file')
+  })
+  test('~/.config stays allowed when roots are narrow', () => {
+    expect(good('[defaults]\nroots = ["/home/u/code"]\n[protocol]\nfile = "~/.config/p.md"').protocol?.file).toBe('/home/u/.config/p.md')
   })
 })
