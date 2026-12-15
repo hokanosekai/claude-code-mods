@@ -37,9 +37,9 @@ export const leadState = (lead: Lead | undefined): 'live' | 'none' => (lead?.own
 export const leadLine = (lead: Lead | undefined): string => `- lead (${leadState(lead)}) - coordinates the crew and talks to the person`
 
 // Lead line first, then every row.
-// With a sender, only the scopes its accept_from lets it reach are listed (the lead line always is).
+// With a sender, never its own scope, and only the scopes its accept_from lets it reach are listed (the lead line always is).
 export const reachable = (rows: Row[], sender: Pick<Sender, 'scope' | 'isLead'> | undefined, cfg: Config): Row[] =>
-  sender ? rows.filter((r) => mayReach(sender, r.name, cfg) === true) : rows
+  sender ? rows.filter((r) => r.name !== sender.scope && mayReach(sender, r.name, cfg) === true) : rows
 
 export const directoryLines = (entries: Entry[], lead: Lead | undefined, cfg: Config, now: number, sender?: Pick<Sender, 'scope' | 'isLead'>): string[] => [
   leadLine(lead),

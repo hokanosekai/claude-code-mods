@@ -3,6 +3,18 @@ import { describe, expect, test } from 'claude-code/testing'
 import { directoryLines, launchBlock, LAUNCH_BUDGET } from '../hooks/directory'
 import { cfg, live, NOW } from './crew-world'
 
+describe('own scope', () => {
+  test('a sender never sees itself, even when its own accept_from would admit it', () => {
+    const c = cfg()
+    c.scopes.infra.acceptFrom = ['*']
+    c.scopes.web.acceptFrom = ['*']
+    const l = directoryLines([live('infra', 2000)], undefined, c, NOW, { scope: 'infra', isLead: false })
+    expect(l.join('\n')).not.toContain('- infra (')
+    expect(l.join('\n')).toContain('- web (')
+    expect(directoryLines([], undefined, c, NOW).join('\n')).toContain('- infra (')
+  })
+})
+
 describe('launchBlock', () => {
   const head = 'Crew: you are scope web.\nPeers (SendMessage by name):'
   const tail = 'Protocol: load /crew:crew-protocol. Call crew_list for the current state.'
