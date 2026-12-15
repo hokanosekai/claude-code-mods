@@ -1,6 +1,6 @@
 {
   "name": "crew",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Launch Claude Code sessions in terminal tabs, keep a shared registry of who holds which scope, and let them reach each other.",
   "author": { "name": "Hokanosekai", "url": "https://github.com/hokanosekai" }
 }
