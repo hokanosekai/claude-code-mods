@@ -18,7 +18,7 @@ import { flush, noteSent, notePrintFailed, turnEvent, watchStep, watchTick } fro
 import { env as watchEnv } from './watch'
 import { loadHms, setStudioDir } from './hms'
 import { labelOf } from './report'
-import { NAMES, PREFIX, registerTools, runHelperTool, runTool, toolCheck } from './tools'
+import { NAMES, PREFIX, fireRegister, registerTools, runHelperTool, runTool, toolCheck } from './tools'
 import type { ToolName } from './tools'
 
 type Config = {
@@ -176,10 +176,8 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     watchEnv.notify = cfg.notify !== false
     watchEnv.interactive = (e as { isInteractive?: boolean }).isInteractive !== false
-    try { await registerTools($) } catch {}
-    try {
-      await $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, 3MF, panneau', argumentHint: '[status|ams|panel|presets|inspect|print|pause|resume|stop|temp|ams-slot|restart]' })
-    } catch {}
+    registerTools($)
+    fireRegister($, 'command bambu', () => $.command.register({ name: 'bambu', description: 'Imprimante Bambu : statut, AMS, presets, 3MF, panneau', argumentHint: '[status|ams|panel|presets|inspect|print|pause|resume|stop|temp|ams-slot|restart]' }))
     try { await markStale($) } catch {}
     try { await refreshStatus($) } catch {}
     try { armTicker($, () => watchTick($)) } catch {}

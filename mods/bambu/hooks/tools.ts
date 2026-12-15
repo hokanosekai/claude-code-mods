@@ -221,21 +221,30 @@ export async function runHelperTool($: EngineInterface, name: ToolName, args: Re
 export const toolCheck = (_$: unknown, e: { tool: string }, next: (e: any) => unknown): unknown =>
   EXPOSED.has(e.tool) ? { decision: 'allow' } : next(e)
 
-export async function registerTools($: EngineInterface): Promise<void> {
+// Fired, never awaited: when an agent filters the tools out the engine holds each register until its timeout,
+// and awaiting them would stall session.start (and every later mod's) for minutes. A rejection is logged once.
+export function fireRegister($: EngineInterface, what: string, start: () => Promise<unknown>): void {
+  const note = (err: unknown) => {
+    try { $.ui.log(`bambu: ${what} not registered (${err instanceof Error ? err.message : String(err)})`) } catch {}
+  }
+  try { start().catch(note) } catch (err) { note(err) }
+}
+
+export function registerTools($: EngineInterface): void {
   // Each name spelled out: a static read of this file sees which tools the mod registers.
-  await $.tool.register({ ...SPECS[0], name: 'bambu_status' } as any)
-  await $.tool.register({ ...SPECS[1], name: 'bambu_ams' } as any)
-  await $.tool.register({ ...SPECS[2], name: 'bambu_presets' } as any)
-  await $.tool.register({ ...SPECS[3], name: 'bambu_preset_detail' } as any)
-  await $.tool.register({ ...SPECS[4], name: 'bambu_inspect_3mf' } as any)
-  await $.tool.register({ ...SPECS[5], name: 'bambu_analyze' } as any)
-  await $.tool.register({ ...SPECS[6], name: 'bambu_slice' } as any)
-  await $.tool.register({ ...SPECS[7], name: 'bambu_slice_status' } as any)
-  await $.tool.register({ ...SPECS[8], name: 'bambu_print' } as any)
-  await $.tool.register({ ...SPECS[9], name: 'bambu_pause' } as any)
-  await $.tool.register({ ...SPECS[10], name: 'bambu_resume' } as any)
-  await $.tool.register({ ...SPECS[11], name: 'bambu_stop' } as any)
-  await $.tool.register({ ...SPECS[12], name: 'bambu_set_temp' } as any)
-  await $.tool.register({ ...SPECS[13], name: 'bambu_error_info' } as any)
-  await $.tool.register({ ...SPECS[14], name: 'bambu_set_ams_slot' } as any)
+  fireRegister($, 'tool bambu_status', () => $.tool.register({ ...SPECS[0], name: 'bambu_status' } as any))
+  fireRegister($, 'tool bambu_ams', () => $.tool.register({ ...SPECS[1], name: 'bambu_ams' } as any))
+  fireRegister($, 'tool bambu_presets', () => $.tool.register({ ...SPECS[2], name: 'bambu_presets' } as any))
+  fireRegister($, 'tool bambu_preset_detail', () => $.tool.register({ ...SPECS[3], name: 'bambu_preset_detail' } as any))
+  fireRegister($, 'tool bambu_inspect_3mf', () => $.tool.register({ ...SPECS[4], name: 'bambu_inspect_3mf' } as any))
+  fireRegister($, 'tool bambu_analyze', () => $.tool.register({ ...SPECS[5], name: 'bambu_analyze' } as any))
+  fireRegister($, 'tool bambu_slice', () => $.tool.register({ ...SPECS[6], name: 'bambu_slice' } as any))
+  fireRegister($, 'tool bambu_slice_status', () => $.tool.register({ ...SPECS[7], name: 'bambu_slice_status' } as any))
+  fireRegister($, 'tool bambu_print', () => $.tool.register({ ...SPECS[8], name: 'bambu_print' } as any))
+  fireRegister($, 'tool bambu_pause', () => $.tool.register({ ...SPECS[9], name: 'bambu_pause' } as any))
+  fireRegister($, 'tool bambu_resume', () => $.tool.register({ ...SPECS[10], name: 'bambu_resume' } as any))
+  fireRegister($, 'tool bambu_stop', () => $.tool.register({ ...SPECS[11], name: 'bambu_stop' } as any))
+  fireRegister($, 'tool bambu_set_temp', () => $.tool.register({ ...SPECS[12], name: 'bambu_set_temp' } as any))
+  fireRegister($, 'tool bambu_error_info', () => $.tool.register({ ...SPECS[13], name: 'bambu_error_info' } as any))
+  fireRegister($, 'tool bambu_set_ams_slot', () => $.tool.register({ ...SPECS[14], name: 'bambu_set_ams_slot' } as any))
 }
