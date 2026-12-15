@@ -167,13 +167,14 @@ describe('tools', () => {
 
   test('crew_list wraps compact JSON in <data>', async () => {
     const w = setup()
+    putLead(w, ME)
     put(w, live('infra', 2000))
     const r = await call(w, 'crew_list', {})
     expect(r.isError).toBeUndefined()
     expect(r.text.startsWith('<data>{')).toBe(true)
     expect(r.text.endsWith('}</data>')).toBe(true)
     expect(JSON.parse(r.text.slice(6, -7))).toEqual({
-      lead: 'none', active: 1, max: 8, sessions: [{ scope: 'infra', state: 'live', backend: 'kitty', group: 'g', since: '3m', note: '' }],
+      lead: 'lead: hand-started pid 1000'.slice(6), active: 1, max: 8, sessions: [{ scope: 'infra', state: 'live', backend: 'kitty', group: 'g', since: '3m', note: '' }],
       configured: [{ scope: 'infra', group: 'g', running: true }, { scope: 'web', group: 'g', running: false }, { scope: 'tools', group: 'g', running: false }],
     })
     expect((await call(w, 'crew_list', { a: 1 })).isError).toBe(true)
@@ -183,6 +184,39 @@ describe('tools', () => {
     const r = await runTool(port(setup()), 'crew_list', {}, { cfg: null, now: NOW })
     expect(r.isError).toBe(true)
     expect(r.text.startsWith('crew: ')).toBe(true)
+  })
+})
+
+describe('crew_list for crew sessions', () => {
+  const OTHER = { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' }
+  test('a scope session gets the restricted view: lead, state, group, first brief line, nothing internal', async () => {
+    const w = setup()
+    putLead(w, OTHER)
+    put(w, live('web', 1000, { owner: ME, cwd: '/secret/cwd' }))
+    put(w, live('x-a', 4000, { kind: 'ephemeral', group: 'x', brief: 'SECRET BRIEF' }))
+    const r = await call(w, 'crew_list', {})
+    expect(r.isError).toBeUndefined()
+    expect(JSON.parse(r.text.slice(6, -7))).toEqual({
+      lead: 'live',
+      scopes: [
+        { scope: 'infra', state: 'stopped', group: 'g', brief: 'brief of infra' },
+        { scope: 'tools', state: 'stopped', group: 'g', brief: 'brief of tools' },
+        { scope: 'web', state: 'live', group: 'g', brief: 'brief of web' },
+        { scope: 'x-a', state: 'live', group: 'x' },
+      ],
+    })
+    for (const bad of ['/secret', 'SECRET BRIEF', 'pid', 'backend', 'max', 'configured']) expect(r.text).not.toContain(bad)
+  })
+  test('a session that is neither lead nor a scope is refused', async () => {
+    const w = setup()
+    putLead(w, OTHER)
+    const r = await call(w, 'crew_list', {})
+    expect(r).toEqual({ text: 'crew: only crew sessions can list the crew', isError: true })
+  })
+  test('the lead keeps the full view', async () => {
+    const w = setup()
+    putLead(w, ME)
+    expect(JSON.parse((await call(w, 'crew_list', {})).text.slice(6, -7))).toHaveProperty('configured')
   })
 })
 

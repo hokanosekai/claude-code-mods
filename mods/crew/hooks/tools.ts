@@ -2,6 +2,7 @@
 import { close } from './close'
 import { durableReq, expandGroups, lsRows, myScope } from './command'
 import { EPHEMERAL, SLUG, type Config } from './config'
+import { directoryRows, leadState } from './directory'
 import { me } from './identity'
 import { leadOf } from './lead'
 import { isMine, type Owner } from './registry'
@@ -36,7 +37,7 @@ export const TOOLS: { name: string; description: string; inputSchema: object }[]
   },
   {
     name: 'crew_list',
-    description: 'List the crew sessions, the lead and the session cap.',
+    description: 'List the crew sessions. The lead sees everything (lead, count, cap, sessions, configured scopes); any other crew session sees the lead and the scopes with state, group and first line of the brief.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ]
@@ -147,11 +148,24 @@ async function toolClose($: any, input: unknown, ctx: Ctx): Promise<Out> {
 }
 
 async function toolList($: any, ctx: Ctx & { cfg: Config }): Promise<Out> {
-  const { entries, rows, header } = await lsRows($, ctx.cfg, ctx.now)
-  const lead = header.slice('lead: '.length).split(' | ')[0]
+  let owner: Owner
+  try {
+    owner = await me($)
+  } catch (e) {
+    return err(e instanceof Error ? e.message.replace(/^crew: /, '') : String(e))
+  }
+  const entries = await listEntries($, ctx.now)
+  const lead = await leadOf($, ctx.now)
+  if (!(lead && isMine(lead, owner))) {
+    if (myScope(owner, entries) === undefined) return err('only crew sessions can list the crew')
+    const scopes = directoryRows(entries, ctx.cfg, ctx.now).map((r) => ({ scope: r.name, state: r.state, group: r.group, ...(r.brief ? { brief: r.brief } : {}) }))
+    return { text: wrap(JSON.stringify({ lead: leadState(lead), scopes })) }
+  }
+  const { rows, header } = await lsRows($, ctx.cfg, ctx.now)
+  const leadLabel = header.slice('lead: '.length).split(' | ')[0]
   const sessions = rows.map((r) => ({ scope: r[0], state: r[1], backend: r[2], group: r[3], since: r[4], note: r[5] }))
   const configured = Object.values(ctx.cfg.scopes).map((s) => ({ scope: s.name, group: s.group, running: entries.some((e) => e.scope === s.name) }))
-  return { text: wrap(JSON.stringify({ lead, active: entries.length, max: ctx.cfg.maxSessions, sessions, configured })) }
+  return { text: wrap(JSON.stringify({ lead: leadLabel, active: entries.length, max: ctx.cfg.maxSessions, sessions, configured })) }
 }
 
 export async function runTool($: any, name: string, input: unknown, ctx: Ctx): Promise<Out> {

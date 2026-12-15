@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { entryOf, setup } from './crew-world'
+import { entryOf, putLead, setup } from './crew-world'
 import { boot, engine, port, report, start, world } from './harness'
 import { KEY } from '../hooks/registry'
 import { resetStarted } from '../hooks/lifecycle'
@@ -414,7 +414,7 @@ describe('wiring', () => {
     w.files.set('/home/u/.claude/sessions/2000.json', JSON.stringify({ procStart: '2000', messagingSocketPath: '/run/2000.sock' }))
     await start($)
     expect(entryOf(w, 'infra')).toMatchObject({ state: 'live', brief: '', owner: { pid: 2000, address: 'uds:/run/2000.sock' } })
-    expect(w.submitted).toEqual(['B-infra'])
+    expect(w.submitted.map((t: string) => t.split('\n\n')[0])).toEqual(['B-infra'])
     // back in the first session
     w.hookEnv = { CLAUDE_PID: '1000', CLAUDE_CODE_SESSION_ID: 's1' }
     w.sessionId = 's1'
@@ -461,7 +461,8 @@ describe('wiring', () => {
 
   test('tool.run: crew_list answers, crew_spawn from a non-lead is an error', async ($, on) => {
     const { w } = wire(on)
-    await start($) // pid 1000 is the lead
+    await start($)
+    putLead(w, { pid: 1000, procStart: 'file:1000', sessionId: 's1', address: '' }) // pid 1000 is the lead
     const ok = await call($, 'crew_list')
     expect(String(ok.result)).toContain('"active":0')
     // another process, not the lead
@@ -512,7 +513,7 @@ describe('startup order', () => {
     const started = start($)
     await tick(w)
     expect(entryOf(w, 'infra')).toMatchObject({ state: 'live' })
-    expect(w.submitted).toEqual(['B-infra'])
+    expect(w.submitted.map((t: string) => t.split('\n\n')[0])).toEqual(['B-infra'])
     expect(reg.order.filter((x) => x.startsWith('registered:'))).toEqual([])
     expect(reg.commands.map((c) => c.name)).toEqual(['crew']) // the command registration is already in
     expect(reg.tools.map((t) => t.name)).toEqual(['crew_spawn', 'crew_close', 'crew_list']) // all started while none resolved
@@ -527,7 +528,7 @@ describe('startup order', () => {
     reg.rejectTool = 'crew_close'
     await start($)
     expect(entryOf(w, 'infra')).toMatchObject({ state: 'live' })
-    expect(w.submitted).toEqual(['B-infra'])
+    expect(w.submitted.map((t: string) => t.split('\n\n')[0])).toEqual(['B-infra'])
     await new Promise((r) => setTimeout(r, 20)) // registrations are no longer awaited by session.start
     expect(w.logs.some((l) => l.includes('crew: tool crew_close not registered'))).toBe(true)
     expect(reg.order).toContain('registered:crew_list')

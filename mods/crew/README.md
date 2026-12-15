@@ -165,7 +165,7 @@ Claude gets three tools. Results come back wrapped in `<data>` tags, as text to 
 |------|-----|--------|
 | `crew_spawn` | lead only | Start every scope of a group (`scope` = `@group`, nothing else), or a configured scope by name (`scope`, optional `brief` appended to its configured one) or an ephemeral session. Ephemeral arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout), `brief`, optional `agent`, `model` |
 | `crew_close` | lead: any session. Others: the ephemerals they started | Same two-phase close as `/crew down`. Never your own session |
-| `crew_list` | any session | Lead, count, cap, sessions, and the configured scopes with a running flag |
+| `crew_list` | any crew session | The lead: lead, count, cap, sessions, and the configured scopes with a running flag. Other crew sessions: the lead state and each scope with state, group and first line of its brief (no pids, folders or notes). A session that is neither the lead nor a scope is refused |
 
 `crew_spawn` is stricter than the command. `agent` and `model` must be values that a configured scope already uses. The folder must be under `roots`, hold a `.git`, and be trusted already: a session cannot make crew open a folder you never accepted. The lead can start a configured scope by name, started exactly like `/crew up <scope>`. Nothing about it (cwd, agent, model, args, env) can be changed from the tool, and an untrusted folder is still refused.
 
@@ -184,6 +184,8 @@ The lead is subject to the target's `accept_from` like any session: list `lead` 
 If routing itself fails (store error), a send to anything slug-shaped, `lead`, a `uds:` address or a session id is refused even when it is not a crew name: crew fails closed there.
 
 Sends made by other plugins (origin `plugin`) are not routed or policed by crew: only the model's own SendMessage calls are.
+
+On Team and Enterprise logins the built-in guard `sec-default@builtin` skips every user mod's `prompt.compose`, so the section below may never reach a session (see the admin docs for mods). Two channels the guard does not filter carry the same facts: the first prompt of every session crew launches (the brief, then a short "Crew: you are scope ..." block with the peer list, cut to about 1500 characters), and the `crew_list` tool, open to every crew session in a read-only form (the lead, then each scope with state, group and first line of its brief; the lead still gets the full view).
 
 Every registered session (and the lead) also gets one prompt section: who it is, a pointer to the shipped skill `/crew:crew-protocol`, and a directory of the lead, the configured scopes and live `x-` sessions with their state and the first line of their brief. It changes only when the crew changes.
 

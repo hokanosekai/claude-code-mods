@@ -2,33 +2,19 @@
 // Text only changes when the crew itself changes (no timestamps, sorted names).
 import { underRoots, type Config } from './config'
 import { ownerOf } from './lifecycle'
-import { isExpired, isMine, KEY, type Entry, type Lead, type Owner } from './registry'
+import { directoryLines, readRegistry } from './directory'
+import { isMine, type Entry, type Lead, type Owner } from './registry'
 
 export const SECTION_ID = 'crew:directory'
 export const POINTER = 'Message other crew sessions with SendMessage by scope name (or `lead`). Start every message with a [crew:TYPE] header. The rules are in the skill /crew:crew-protocol.'
 
 export type Who = { scope: string | null; isLead: boolean }
 
-const firstLine = (s: string, max = 80): string => {
-  const l = (s.split('\n').find((x) => x.trim() !== '') ?? '').trim()
-  return l.length > max ? l.slice(0, max - 3) + '...' : l
-}
-
 export function directorySection(entries: Entry[], lead: Lead | undefined, cfg: Config, who: Who, protocolText: string | null, now: number): string {
   const intro = who.scope && who.isLead ? `You are crew scope ${who.scope} and the crew lead.` : who.scope ? `You are crew scope ${who.scope}.` : 'You are the crew lead.'
   const protocol = protocolText !== null && cfg.protocol?.mode === 'replace' ? protocolText : protocolText !== null ? `${POINTER}\n\n${protocolText}` : POINTER
-  const live = entries.filter((e) => !isExpired(e, now))
-  const byScope = new Map(live.map((e) => [e.scope, e]))
-  const names = [...new Set([...Object.keys(cfg.scopes), ...live.filter((e) => e.kind === 'ephemeral').map((e) => e.scope)])].sort()
-  const lines = names.map((n) => {
-    const e = byScope.get(n)
-    const state = e ? (e.state === 'live' ? 'live' : 'starting') : 'stopped'
-    const ephemeral = !Object.hasOwn(cfg.scopes, n)
-    const text = ephemeral ? 'ephemeral' : firstLine(cfg.scopes[n].brief)
-    return `- ${n} (${state})${text ? ` - ${text}` : ''}`
-  })
-  const leadLine = `- lead (${lead?.owner?.address ? 'live' : 'none'}) - coordinates the crew and talks to the person`
-  return [intro, protocol, ['Crew directory:', leadLine, ...lines].join('\n')].join('\n\n')
+  const dir = directoryLines(entries, lead, cfg, now)
+  return [intro, protocol, ['Crew directory:', ...dir].join('\n')].join('\n\n')
 }
 
 const warned = new Set<string>()
@@ -69,14 +55,7 @@ async function readProtocol($: any, cfg: Config): Promise<string | null> {
 
 // No ps: the cached start identity, the lead key and the entries read one by one.
 export async function whoAmI($: any, owner: Owner): Promise<{ who: Who; entries: Entry[]; lead: Lead | undefined }> {
-  const leadRaw = await $.store.get(KEY.lead)
-  const lead = leadRaw && typeof leadRaw === 'object' && leadRaw.owner ? (leadRaw as Lead) : undefined
-  const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.prefix))
-  const entries: Entry[] = []
-  for (const k of keys) {
-    const e = await $.store.get(k)
-    if (e && typeof e === 'object') entries.push(e as Entry)
-  }
+  const { entries, lead } = await readRegistry($)
   const mine = entries.find((e) => e.state === 'live' && isMine(e, owner))
   return { who: { scope: mine?.scope ?? null, isLead: lead ? isMine(lead, owner) : false }, entries, lead }
 }

@@ -41,7 +41,16 @@ describe('onSessionStart', () => {
     const w = setup({ scope: 'infra', entry: pending() })
     await start(w, cfg(false))
     expect(entry(w)).toMatchObject({ state: 'live', owner: mineNow, brief: '', trustWait: false, startedAt: 10 })
-    expect(w.submitted).toEqual(['B'])
+    expect(w.submitted.map((t: string) => t.split('\n\n')[0])).toEqual(['B'])
+  })
+  test('the first prompt is the brief, then the peers block; no config means the brief alone', async () => {
+    const w = setup({ scope: 'infra', entry: pending() })
+    await start(w, cfg(false))
+    expect(w.submitted[0].startsWith('B\n\nCrew: you are scope infra.\nPeers (SendMessage by name):\n- lead (none)')).toBe(true)
+    expect(w.submitted[0].endsWith('Protocol: load /crew:crew-protocol. Call crew_list for the current state.')).toBe(true)
+    const w2 = setup({ scope: 'infra', entry: pending() })
+    await start(w2, null)
+    expect(w2.submitted).toEqual(['B'])
   })
   test('the nonce is cleared at claim', async () => {
     const w = setup({ scope: 'infra', entry: pending() })
@@ -105,7 +114,7 @@ describe('onSessionStart', () => {
     const w = setup({ scope: 'infra', entry: pending() })
     await start(w, cfg(false))
     await start(w, cfg(false))
-    expect(w.submitted).toEqual(['B'])
+    expect(w.submitted.map((t: string) => t.split('\n\n')[0])).toEqual(['B'])
     expect(w.logs).toEqual([])
   })
   test('hand-started, autoLead, lead free: takes it', async () => {

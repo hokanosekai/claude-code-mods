@@ -2,6 +2,7 @@
 // Session end releases what the process held. Interactivity comes from SessionStartInput.isInteractive.
 import type { Config } from './config'
 import { EPHEMERAL, SLUG } from './config'
+import { directoryLines, launchBlock, readRegistry } from './directory'
 import { me, sessionFile } from './identity'
 import { dropLeadIfMine, takeLead } from './lead'
 import { claim, isMine, KEY, type Entry, type Owner } from './registry'
@@ -22,6 +23,18 @@ export async function ownerOf($: any): Promise<Owner> {
     if (lazy === p) lazy = null // a failed read is not cached
   })
   return p
+}
+
+// The brief, then who the peers are, computed now: a prompt.compose section can be filtered out by an org guard.
+async function withPeers($: any, brief: string, scope: string, cfg: Config | null, now: number): Promise<string> {
+  if (cfg === null) return brief
+  try {
+    const { entries, lead } = await readRegistry($)
+    return `${brief}\n\n${launchBlock(scope, directoryLines(entries, lead, cfg, now))}`
+  } catch (err) {
+    await $.ui.log(`crew: peers not added to the brief of ${scope} (${(err as Error)?.message ?? err})`)
+    return brief
+  }
 }
 
 export async function onSessionStart($: any, e: { isInteractive?: boolean }, cfg: Config | null, now: number): Promise<void> {
@@ -57,7 +70,7 @@ export async function onSessionStart($: any, e: { isInteractive?: boolean }, cfg
     if (reason === '') {
       if (brief !== '') {
         try {
-          await $.prompt.submit({ text: brief })
+          await $.prompt.submit({ text: await withPeers($, brief, scope, cfg, now) })
         } catch (err) {
           await $.ui.log(`crew: brief of ${scope} not submitted (${(err as Error)?.message ?? err})`)
           await cas<Entry>($, KEY.entry(scope), (c) => (c && c.state === 'live' && isMine(c, o) && c.brief === '' ? { ...c, brief } : SKIP))

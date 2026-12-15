@@ -7,6 +7,8 @@ description: "How crew sessions talk to each other. Use when you are a crew scop
 
 Sessions started by crew reach each other with SendMessage, by scope name (`infra`, `web`) or `lead`. Crew resolves the name, checks who may talk to whom, and wakes a stopped scope when its config allows it.
 
+To see your peers and their state, call `crew_list`.
+
 ## Header
 
 The first line of every message is `[crew:TYPE]` or `[crew:TYPE re=N]`, where `re=N` names the message you answer.
