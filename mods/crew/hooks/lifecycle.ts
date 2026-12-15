@@ -9,8 +9,14 @@ import { cas, SKIP } from './store'
 
 // Identity taken at session start, reused at end: ps may not fit in the end budget.
 let started: Owner | null = null
-export const resetStarted = () => void (started = null)
+// Taken lazily once for a session that did not go through session.start (non-interactive): one ps, then reused.
+let lazy: Owner | null = null
+export const resetStarted = () => void ((started = null), (lazy = null))
 export const getStarted = (): Owner | null => started
+export async function ownerOf($: any): Promise<Owner> {
+  if (started) return started
+  return (lazy ??= await me($))
+}
 
 export async function onSessionStart($: any, e: { isInteractive?: boolean }, cfg: Config | null, now: number): Promise<void> {
   if (e.isInteractive === false) return

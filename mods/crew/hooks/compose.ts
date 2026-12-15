@@ -1,8 +1,7 @@
 // The prompt section a registered crew session gets: who it is, the protocol, and the directory of its peers.
 // Text only changes when the crew itself changes (no timestamps, sorted names).
 import type { Config } from './config'
-import { me } from './identity'
-import { getStarted } from './lifecycle'
+import { ownerOf } from './lifecycle'
 import { isExpired, isMine, KEY, type Entry, type Lead, type Owner } from './registry'
 
 export const SECTION_ID = 'crew:directory'
@@ -65,7 +64,7 @@ export async function whoAmI($: any, owner: Owner): Promise<{ who: Who; entries:
 export async function onCompose($: any, e: unknown, next: (e: any) => Promise<{ sections: readonly any[] }>, ctx: { cfg: Config | null; now: number }): Promise<{ sections: readonly any[] }> {
   const res = await next(e)
   if (ctx.cfg === null) return res
-  const owner = getStarted() ?? (await me($))
+  const owner = await ownerOf($)
   const { who, entries, lead } = await whoAmI($, owner)
   if (who.scope === null && !who.isLead) return res
   const text = directorySection(entries, lead, ctx.cfg, who, await readProtocol($, ctx.cfg), ctx.now)

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
+import { resetStarted } from '../hooks/lifecycle'
 import { checkHeader, mayReach, onSend, pairCheck, resolveTarget, wakeDecision, type Sender } from '../hooks/route'
 import { cfg, entryOf, live, ME, NOW, pending, put, putLead, setup } from './crew-world'
 import { port } from './harness'
@@ -20,7 +21,7 @@ describe('resolveTarget', () => {
   test('lead alias', () => {
     expect(resolveTarget('lead', [], lead, c)).toEqual({ kind: 'live', scope: 'lead', address: 'uds:/run/lead.sock' })
     expect(resolveTarget('lead', [], undefined, c)).toEqual({ kind: 'foreign' })
-    expect(resolveTarget('lead', [], { ...lead, owner: { ...ME, address: '' } }, c)).toEqual({ kind: 'foreign' })
+    expect(resolveTarget('lead', [], { ...lead, owner: { ...ME, address: '' } }, c)).toEqual({ kind: 'unaddressable', scope: 'lead' })
   })
   test('live, pending, stopped', () => {
     expect(resolveTarget('infra', [live('infra', 2000)], undefined, c)).toEqual({ kind: 'live', scope: 'infra', address: 'uds:/run/2000.sock' })
@@ -34,10 +35,10 @@ describe('resolveTarget', () => {
   test('foreign and stale names pass through', () => {
     for (const n of ['cp-worker', 'planner', 'a1b2c3', 'uds:/x', '']) expect(resolveTarget(n, [live('infra', 2000)], lead, c)).toEqual({ kind: 'foreign' })
   })
-  test('live entry without an address cannot be translated', () => {
+  test('live entry without an address is unaddressable, not foreign', () => {
     const e = live('infra', 2000)
     e.owner!.address = ''
-    expect(resolveTarget('infra', [e], undefined, c)).toEqual({ kind: 'foreign' })
+    expect(resolveTarget('infra', [e], undefined, c)).toEqual({ kind: 'unaddressable', scope: 'infra' })
   })
 })
 
@@ -255,5 +256,95 @@ describe('onSend', () => {
     const w = setup()
     put(w, live('infra', 2000))
     expect((await call(w, ev('infra'))).r.reason).toContain('user-session')
+  })
+})
+
+describe('onSend hardening', () => {
+  const scopeOf = (name: string, over: object = {}) => ({ ...cfg().scopes.infra, name, cwd: `/work/${name}`, acceptFrom: ['lead'], wake: 'auto' as const, ...over })
+  const conf = (over: Partial<ReturnType<typeof cfg>> = {}) => cfg({ scopes: { infra: scopeOf('infra'), web: scopeOf('web') }, protocolCheck: 'off', ...over })
+  const ev = (to: string, text = 'hi') => ({ to, text, origin: { kind: 'model' } })
+  const OTHER = { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' }
+  const asWeb = (w: any) => (put(w, live('web', 1000, { owner: ME })), putLead(w, OTHER))
+  const send = async ($: any, e: any, c = conf()) => {
+    const seen: any[] = []
+    const r = (await onSend($, e, async (x: any) => (seen.push(x), { isDelivered: true }), { cfg: c, now: NOW })) as any
+    return { r, seen }
+  }
+
+  test('a raw socket address cannot bypass accept_from', async () => {
+    const w = setup()
+    asWeb(w)
+    put(w, live('infra', 2000))
+    const r = await send(port(w), ev('uds:/run/2000.sock'))
+    expect(r.r.reason).toContain('does not accept')
+    expect(r.seen).toEqual([])
+  })
+  test('the session id and a differently spelled name are the same scope', async () => {
+    const w = setup()
+    asWeb(w)
+    put(w, live('infra', 2000))
+    expect((await send(port(w), ev('s2000'))).r.reason).toContain('does not accept')
+    expect((await send(port(w), ev('  INFRA '))).r.reason).toContain('does not accept')
+    expect((await send(port(w), ev('LEAD'))).seen[0].to).toBe('uds:/run/lead.sock')
+    expect((await send(port(w), ev('uds:/run/lead.sock'))).seen[0].to).toBe('uds:/run/lead.sock')
+  })
+  test('a raw address of a permitted sender still goes through, and an unknown address passes', async () => {
+    const w = setup()
+    putLead(w, ME)
+    put(w, live('infra', 2000))
+    expect((await send(port(w), ev('uds:/run/2000.sock'))).seen[0].to).toBe('uds:/run/2000.sock')
+    const stranger = ev('uds:/run/else.sock')
+    expect((await send(port(w), stranger)).seen).toEqual([stranger])
+  })
+  test('an error after the target is a crew name refuses; a foreign target fails open', async () => {
+    const w = setup()
+    putLead(w, ME)
+    const boom = () => Promise.reject(new Error('store down'))
+    const $: any = { ...port(w), store: { get: boom, keys: boom, set: boom, delete: boom } }
+    const crew = await send($, ev('infra'))
+    expect(crew.r.isDelivered).toBe(false)
+    expect(crew.r.reason).toContain('could not check')
+    expect(crew.seen).toEqual([])
+    expect((await send($, ev('uds:/run/x.sock'))).r.isDelivered).toBe(false)
+    const foreign = ev('cp-worker')
+    expect((await send($, foreign)).seen).toEqual([foreign])
+  })
+  test('a live scope without an address is refused', async () => {
+    const w = setup()
+    putLead(w, ME)
+    const e = live('infra', 2000)
+    e.owner!.address = ''
+    put(w, e)
+    expect((await send(port(w), ev('infra'))).r).toEqual({ isDelivered: false, reason: 'infra is live but not addressable' })
+  })
+  test('the pair counter fails closed when it cannot write', async () => {
+    const w = setup()
+    asWeb(w)
+    put(w, live('infra', 2000, { owner: { pid: 2000, procStart: '', sessionId: 's', address: 'uds:/run/2000.sock' } }))
+    const c = conf({ scopes: { infra: scopeOf('infra', { acceptFrom: ['web'] }), web: scopeOf('web') } })
+    w.storeLockFails = 50
+    const r = await send(port(w), ev('infra'), c)
+    expect(r.seen).toEqual([])
+    expect(r.r.reason).toContain('could not count web -> infra')
+  })
+  test('a message refused for its header is not counted', async () => {
+    const w = setup()
+    putLead(w, ME)
+    put(w, live('infra', 2000))
+    await send(port(w), ev('infra', 'no header'), conf({ protocolCheck: 'strict' }))
+    expect([...w.store.keys()].filter((k) => k.startsWith('crew/pair/'))).toEqual([])
+  })
+  test('the sender identity is read once per process', async () => {
+    resetStarted()
+    const w = setup()
+    w.files.delete('/home/u/.claude/sessions/1000.json')
+    put(w, live('web', 1000, { owner: { ...ME, procStart: 'ps:T0' } }))
+    putLead(w, OTHER)
+    put(w, live('infra', 2000))
+    const c = conf({ scopes: { infra: scopeOf('infra', { acceptFrom: ['web'] }), web: scopeOf('web') } })
+    await send(port(w), ev('infra'), c)
+    await send(port(w), ev('infra'), c)
+    resetStarted()
+    expect(w.execs.filter((a) => a[0] === 'ps' && a.includes('lstart=')).length).toBe(1)
   })
 })

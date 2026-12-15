@@ -2,8 +2,7 @@
 // The pure rules come first, each over (sender, target, counts); the `$` shell is onSend further down.
 import { durableReq } from './command'
 import { EPHEMERAL, type Config, type ScopeConf } from './config'
-import { me } from './identity'
-import { getStarted } from './lifecycle'
+import { ownerOf } from './lifecycle'
 import { isExpired, isMine, KEY, type Entry, type Lead, type Owner, type PairRec } from './registry'
 import { spawn } from './spawn'
 import { cas, SKIP } from './store'
@@ -13,6 +12,7 @@ export type Target =
   | { kind: 'live'; scope: string | 'lead'; address: string }
   | { kind: 'stopped'; scope: string }
   | { kind: 'pending'; scope: string }
+  | { kind: 'unaddressable'; scope: string } // live but no socket address to deliver to: refused, never passed through
   | { kind: 'foreign' }
 
 const HOUR_MS = 3_600_000
@@ -21,12 +21,15 @@ export const TYPES = ['ASK', 'ANSWER', 'INFO', 'DONE', 'BLOCKED', 'HANDOFF', 'VE
 
 // A crew name: `lead`, a configured scope, or an ephemeral with a registry entry. Anything else is not ours.
 export function resolveTarget(to: string, entries: Entry[], lead: Lead | undefined, cfg: Config): Target {
-  if (to === 'lead') return lead?.owner.address ? { kind: 'live', scope: 'lead', address: lead.owner.address } : { kind: 'foreign' }
+  if (to === 'lead') {
+    if (!lead) return { kind: 'foreign' }
+    return lead.owner.address ? { kind: 'live', scope: 'lead', address: lead.owner.address } : { kind: 'unaddressable', scope: 'lead' }
+  }
   const entry = entries.find((e) => e.scope === to)
   const configured = Object.hasOwn(cfg.scopes, to)
   if (!configured && !(EPHEMERAL.test(to) && entry)) return { kind: 'foreign' }
   if (entry?.state === 'pending') return { kind: 'pending', scope: to }
-  if (entry?.state === 'live') return entry.owner?.address ? { kind: 'live', scope: to, address: entry.owner.address } : { kind: 'foreign' }
+  if (entry?.state === 'live') return entry.owner?.address ? { kind: 'live', scope: to, address: entry.owner.address } : { kind: 'unaddressable', scope: to }
   return configured ? { kind: 'stopped', scope: to } : { kind: 'foreign' }
 }
 
@@ -83,7 +86,7 @@ const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // No ps: the identity cached at session start, the lead key and the live entries read one by one.
 async function senderOf($: any): Promise<Sender> {
-  const owner = getStarted() ?? (await me($))
+  const owner = await ownerOf($)
   const leadRaw = await $.store.get(KEY.lead)
   const isLead = leadRaw && typeof leadRaw === 'object' && leadRaw.owner ? isMine(leadRaw, owner) : false
   let scope: string | null = null
@@ -98,14 +101,40 @@ async function senderOf($: any): Promise<Sender> {
   return { owner, scope, isLead }
 }
 
-async function targetOf($: any, to: string, cfg: Config, now: number): Promise<Target> {
-  const lead = to === 'lead' ? ((await $.store.get(KEY.lead)) as Lead | undefined) : undefined
+const looksCrew = (to: string, cfg: Config): boolean => {
+  const t = to.trim().toLowerCase()
+  return t === 'lead' || Object.hasOwn(cfg.scopes, t) || EPHEMERAL.test(t) || t.startsWith('uds:')
+}
+
+// The crew name a `to` stands for, whatever its spelling: the bare name (any case, trimmed), or the address or
+// session id of the lead or of a live entry. null: not a crew name. No ps, direct key reads.
+async function canonical($: any, to: string, cfg: Config): Promise<string | null> {
+  const t = to.trim()
+  const lower = t.toLowerCase()
+  if (lower === 'lead') return 'lead'
+  if (Object.hasOwn(cfg.scopes, lower)) return lower
+  const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.prefix))
+  const entries: Entry[] = []
+  for (const k of keys) {
+    const e = await $.store.get(k)
+    if (e && typeof e === 'object') entries.push(e as Entry)
+  }
+  if (EPHEMERAL.test(lower) && entries.some((e) => e.scope === lower)) return lower
+  const leadRaw = (await $.store.get(KEY.lead)) as Lead | undefined
+  const o = leadRaw && typeof leadRaw === 'object' ? leadRaw.owner : undefined
+  if (o && ((o.address && o.address === t) || (o.sessionId && o.sessionId === t))) return 'lead'
+  const hit = entries.find((e) => e.state === 'live' && e.owner && ((e.owner.address && e.owner.address === t) || (e.owner.sessionId && e.owner.sessionId === t)))
+  return hit && (Object.hasOwn(cfg.scopes, hit.scope) || EPHEMERAL.test(hit.scope)) ? hit.scope : null
+}
+
+async function targetOf($: any, name: string, cfg: Config, now: number): Promise<Target> {
+  const lead = name === 'lead' ? ((await $.store.get(KEY.lead)) as Lead | undefined) : undefined
   let entries: Entry[] = []
-  if (Object.hasOwn(cfg.scopes, to) || EPHEMERAL.test(to)) {
-    const e = (await $.store.get(KEY.entry(to))) as Entry | undefined
+  if (Object.hasOwn(cfg.scopes, name) || EPHEMERAL.test(name)) {
+    const e = (await $.store.get(KEY.entry(name))) as Entry | undefined
     if (e && typeof e === 'object' && !isExpired(e, now)) entries = [e]
   }
-  return resolveTarget(to, entries, lead && typeof lead === 'object' && lead.owner ? lead : undefined, cfg)
+  return resolveTarget(name, entries, lead && typeof lead === 'object' && lead.owner ? lead : undefined, cfg)
 }
 
 async function wake($: any, cfg: Config, scope: string, sender: Sender, now: number): Promise<string> {
@@ -126,7 +155,7 @@ async function wake($: any, cfg: Config, scope: string, sender: Sender, now: num
   return RESEND(scope)
 }
 
-async function countPair($: any, cfg: Config, from: string, to: string, now: number): Promise<{ ok: boolean; notify: boolean }> {
+async function countPair($: any, cfg: Config, from: string, to: string, now: number): Promise<{ ok: boolean; notify: boolean; error?: string }> {
   let over = false
   let notify = false
   const r = await cas<PairRec>($, KEY.pair(from, to), (cur) => {
@@ -142,7 +171,7 @@ async function countPair($: any, cfg: Config, from: string, to: string, now: num
   })
   if (!r.ok) {
     await $.ui.log(`crew: pair ${from}->${to} not counted (${r.reason})`)
-    return { ok: true, notify: false }
+    return { ok: false, notify: false, error: `crew could not count ${from} -> ${to} (${r.reason}), resend in a moment` }
   }
   return { ok: !over, notify }
 }
@@ -158,30 +187,52 @@ async function tellLead($: any, cfg: Config, sender: Sender, from: string, to: s
   }
 }
 
-export async function onSend($: any, e: SendEvent, next: Next, ctx: RouteCtx): Promise<unknown> {
-  const cfg = ctx.cfg
-  if (cfg === null || e.origin?.kind !== 'model') return next(e)
-  const to = String(e.to)
-  const target = await targetOf($, to, cfg, ctx.now)
-  if (target.kind === 'foreign') return next(e)
+type Plan = { kind: 'pass' } | { kind: 'refuse'; reason: string } | { kind: 'send'; to: string }
+
+async function decide($: any, e: SendEvent, cfg: Config, now: number): Promise<Plan> {
+  const name = await canonical($, String(e.to), cfg)
+  if (name === null) return { kind: 'pass' }
+  const target = await targetOf($, name, cfg, now)
+  if (target.kind === 'foreign') return { kind: 'pass' }
   const sender = await senderOf($)
   const dest = target.scope
   const reach = mayReach(sender, dest, cfg)
-  if (reach !== true) return refuse(reach)
-  if (target.kind === 'pending') return refuse(RESEND(dest))
-  if (target.kind === 'stopped') return refuse(await wake($, cfg, dest, sender, ctx.now))
+  if (reach !== true) return { kind: 'refuse', reason: reach }
+  if (target.kind === 'unaddressable') return { kind: 'refuse', reason: `${dest} is live but not addressable` }
+  if (target.kind === 'pending') return { kind: 'refuse', reason: RESEND(dest) }
+  if (target.kind === 'stopped') return { kind: 'refuse', reason: await wake($, cfg, dest, sender, now) }
   const from = sender.scope ?? (sender.isLead ? 'lead' : `pid${sender.owner.pid}`)
-  const pair = await countPair($, cfg, from, dest, ctx.now)
-  if (!pair.ok) {
-    if (pair.notify) await tellLead($, cfg, sender, from, dest)
-    return refuse(`${from} -> ${dest} is paused: more than ${cfg.pairLimit} messages in the last hour`)
-  }
   if (cfg.protocolCheck !== 'off') {
     const h = checkHeader(String(e.text))
     if (!h.ok) {
-      if (cfg.protocolCheck === 'strict') return refuse(`message refused by crew protocol: ${h.reason}`)
+      if (cfg.protocolCheck === 'strict') return { kind: 'refuse', reason: `message refused by crew protocol: ${h.reason}` }
       await $.ui.log(`crew: message ${from} -> ${dest} without a protocol header (${h.reason})`)
     }
   }
-  return next({ ...e, to: target.address })
+  const pair = await countPair($, cfg, from, dest, now)
+  if (!pair.ok) {
+    if (pair.notify) await tellLead($, cfg, sender, from, dest)
+    return { kind: 'refuse', reason: pair.error ?? `${from} -> ${dest} is paused: more than ${cfg.pairLimit} messages in the last hour` }
+  }
+  return { kind: 'send', to: target.address }
+}
+
+// Never throws. An error once the target is a crew name or address refuses the send; only a foreign target fails open.
+export async function onSend($: any, e: SendEvent, next: Next, ctx: RouteCtx): Promise<unknown> {
+  const cfg = ctx.cfg
+  if (cfg === null || e.origin?.kind !== 'model') return next(e)
+  let plan: Plan
+  try {
+    plan = await decide($, e, cfg, ctx.now)
+  } catch (err) {
+    try {
+      await $.ui.log(`crew: send routing failed (${msgOf(err)})`)
+    } catch {
+      // nothing more to do
+    }
+    plan = looksCrew(String(e.to), cfg) ? { kind: 'refuse', reason: `crew could not check this message (${msgOf(err)}), resend` } : { kind: 'pass' }
+  }
+  if (plan.kind === 'pass') return next(e)
+  if (plan.kind === 'refuse') return refuse(plan.reason)
+  return next({ ...e, to: plan.to })
 }
