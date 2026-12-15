@@ -72,7 +72,7 @@ async function endHook($: any, e: any, next: any): Promise<unknown> {
   try {
     await onSessionEnd($, e, Number(await $.clock.now()))
   } catch (err) {
-    await $.ui.log(`crew: session end failed (${err instanceof Error ? err.message : err})`).catch(() => {})
+    await logQuiet($, `crew: session end failed (${err instanceof Error ? err.message : err})`)
   }
   stopTicker()
   return next(e)
