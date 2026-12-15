@@ -188,6 +188,8 @@ The lead is the one session allowed to start ephemeral sessions. There is one at
 - `/crew lead` shows who has it. With no lead, you take it. `/crew lead --take` takes it from the current holder.
 - The lead is released when its session ends. A holder whose process is gone counts as no holder.
 
+Status line: the session shows its role under the prompt. `★ crew lead` for the lead (with ` · <scope>` if it also owns a scope), `crew <scope>` for a scope session, `crew · lead: <scope or pid N>` when the lead is elsewhere, nothing when there is no lead and no scope. It refreshes after each `/crew` command and `crew_*` tool call, and every 20 s, so a session that lost the lead to `--take` updates by itself. The refresh reads the registry only and never runs `ps`.
+
 ## Folder trust
 
 Claude Code asks "Yes, I trust this folder" the first time it opens a folder. A session crew launches in a folder you never trusted sits on that dialog in its tab, and its brief goes in once you confirm. `/crew ls` shows it as `waiting for trust`.

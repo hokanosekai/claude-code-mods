@@ -4,6 +4,7 @@ import type { Register } from 'claude-code'
 import { runCrew, USER_ORIGINS } from './command'
 import { loadConfig, type Config } from './config'
 import { onSessionEnd, onSessionStart } from './lifecycle'
+import { armTicker, refreshStatus, stopTicker } from './status'
 import { runTool, TOOLS } from './tools'
 
 type Loaded = { cfg: Config | null; cfgError?: string; cfgPath: string; now: number }
@@ -50,9 +51,11 @@ async function startHook($: any, e: any, next: any): Promise<unknown> {
   try {
     const c = await loadCrew($)
     await onSessionStart($, e, c.cfg, c.now)
+    if (e.isInteractive !== false) armTicker($)
   } catch (err) {
     await $.ui.log(`crew: session start failed (${err instanceof Error ? err.message : err})`).catch(() => {})
   }
+  await refreshStatus($)
   return result
 }
 
@@ -62,6 +65,7 @@ async function endHook($: any, e: any, next: any): Promise<unknown> {
   } catch (err) {
     await $.ui.log(`crew: session end failed (${err instanceof Error ? err.message : err})`).catch(() => {})
   }
+  stopTicker()
   return next(e)
 }
 
@@ -73,6 +77,8 @@ export async function commandHook($: any, e: any): Promise<{ text: string }> {
     return await runCrew($, String(e.args ?? ''), c)
   } catch (err) {
     return { text: `${err instanceof Error ? err.message : err}` }
+  } finally {
+    await refreshStatus($)
   }
 }
 
@@ -95,6 +101,8 @@ async function toolHook($: any, e: any, next: any): Promise<unknown> {
     return r.isError ? { deny: r.text } : { result: r.text }
   } catch (err) {
     return { deny: `crew: ${err instanceof Error ? err.message : err}` }
+  } finally {
+    await refreshStatus($)
   }
 }
 

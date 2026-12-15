@@ -22,6 +22,7 @@ export type World = {
   sendFails?: (to: string) => boolean // a send to this address answers not delivered
   sent: { to: string; text: string }[] // every send tried, delivered or not
   submitted: string[]
+  statuses?: string[] // every $.ui.status text, in order; '' for a clear
 }
 
 export function world(over: Partial<World> = {}): World {
@@ -199,6 +200,10 @@ export function port(w: World): any {
       },
     },
     prompt: { submit: async ({ text }: { text: string }) => (w.submitted.push(text), { text }) },
-    ui: { toast: async (t: string) => void w.toasts.push(String(t)), log: async (t: string) => void w.logs.push(String(t)) },
+    ui: {
+      toast: async (t: string) => void w.toasts.push(String(t)),
+      log: async (t: string) => void w.logs.push(String(t)),
+      status: (t?: string) => void (w.statuses ??= []).push(t ?? ''),
+    },
   }
 }

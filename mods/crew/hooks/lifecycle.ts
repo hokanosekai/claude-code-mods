@@ -10,6 +10,7 @@ import { cas, SKIP } from './store'
 // Identity taken at session start, reused at end: ps may not fit in the end budget.
 let started: Owner | null = null
 export const resetStarted = () => void (started = null)
+export const getStarted = (): Owner | null => started
 
 export async function onSessionStart($: any, e: { isInteractive?: boolean }, cfg: Config | null, now: number): Promise<void> {
   if (e.isInteractive === false) return
