@@ -16,18 +16,19 @@ const PREFIX = 'mcp__crew__'
 // The config is read again at each command and tool call, so an edit is live without a restart.
 // A missing file means defaults; a file that does not parse leaves cfg null with the errors as text.
 async function loadCrew($: any): Promise<Loaded> {
-  const now = Number(await $.clock.now())
-  const home = String((await $.env.get('HOME')) ?? '')
-  const xdg = await $.env.get('XDG_CONFIG_HOME')
-  const path: string =
-    (await $.env.get('CLAUDE_CREW_CONFIG')) || `${xdg ? String(xdg) : `${home}/.config`}/claude-crew/crew.toml`
-  let text: string | null = null
+  let now = Date.now()
+  let path = 'crew.toml'
   try {
-    text = String(await $.fs.read(path))
-  } catch {
-    text = null // unreadable or missing: defaults
-  }
-  try {
+    now = Number(await $.clock.now())
+    const home = String((await $.env.get('HOME')) ?? '')
+    const xdg = await $.env.get('XDG_CONFIG_HOME')
+    path = (await $.env.get('CLAUDE_CREW_CONFIG')) || `${xdg ? String(xdg) : `${home}/.config`}/claude-crew/crew.toml`
+    let text: string | null = null
+    try {
+      text = String(await $.fs.read(path))
+    } catch {
+      text = null // unreadable or missing: defaults
+    }
     const r = loadConfig(text, path, home)
     if (r.ok) return { cfg: r.config, cfgPath: path, now }
     return { cfg: null, cfgError: r.errors.map((x) => `${x.file}:${x.line}: ${x.message}`).join('\n'), cfgPath: path, now }
@@ -122,7 +123,8 @@ export async function sendHook($: any, e: any, next: any): Promise<unknown> {
   let p: Promise<unknown> | undefined
   const once = (x: any) => (p ??= Promise.resolve(next(x)))
   try {
-    return await onSend($, e, once, await loadCrew($))
+    const c = await loadCrew($)
+    return await onSend($, e, once, { cfg: c.cfg, now: c.now, ...(c.cfgError ? { cfgError: c.cfgError } : {}) })
   } catch (err) {
     await logQuiet($, `crew: send routing failed (${err instanceof Error ? err.message : err})`)
     return once(e)

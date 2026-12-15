@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { resetStarted } from '../hooks/lifecycle'
-import { checkHeader, mayReach, onSend, pairCheck, resolveTarget, wakeDecision, type Sender } from '../hooks/route'
+import { ownerOf, resetStarted } from '../hooks/lifecycle'
+import { checkHeader, normAddr, mayReach, onSend, pairCheck, resolveTarget, wakeDecision, type Sender } from '../hooks/route'
 import { cfg, entryOf, live, ME, NOW, pending, put, putLead, setup } from './crew-world'
 import { port } from './harness'
 
@@ -306,8 +306,9 @@ describe('onSend hardening', () => {
     expect(crew.r.reason).toContain('could not check')
     expect(crew.seen).toEqual([])
     expect((await send($, ev('uds:/run/x.sock'))).r.isDelivered).toBe(false)
-    const foreign = ev('cp-worker')
+    const foreign = ev('planner.v2')
     expect((await send($, foreign)).seen).toEqual([foreign])
+    expect((await send($, ev('0b5c1c52-1a2b-4c3d-8e4f-0123456789ab'))).r.isDelivered).toBe(false)
   })
   test('a live scope without an address is refused', async () => {
     const w = setup()
@@ -346,5 +347,79 @@ describe('onSend hardening', () => {
     await send(port(w), ev('infra'), c)
     resetStarted()
     expect(w.execs.filter((a) => a[0] === 'ps' && a.includes('lstart=')).length).toBe(1)
+  })
+})
+
+describe('onSend second review', () => {
+  const scopeOf = (name: string, over: object = {}) => ({ ...cfg().scopes.infra, name, cwd: `/work/${name}`, acceptFrom: ['lead'], wake: 'auto' as const, ...over })
+  const conf = (over: Partial<ReturnType<typeof cfg>> = {}) => cfg({ scopes: { infra: scopeOf('infra'), web: scopeOf('web', { acceptFrom: ['infra'] }) }, protocolCheck: 'off', ...over })
+  const ev = (to: string, text = 'hi') => ({ to, text, origin: { kind: 'model' } })
+  const OTHER = { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' }
+  const send = async ($: any, e: any, c: any = conf(), cfgError?: string) => {
+    const seen: any[] = []
+    const r = (await onSend($, e, async (x: any) => (seen.push(x), { isDelivered: true }), { cfg: c, now: NOW, ...(cfgError ? { cfgError } : {}) })) as any
+    return { r, seen }
+  }
+
+  test('normAddr', () => {
+    expect(normAddr('UDS:/run//a/./b/../c.sock/')).toBe('uds:/run/a/c.sock')
+    expect(normAddr(' plain ')).toBe('plain')
+  })
+  test('a lead that is also scope web: its address is web, so web accept_from applies', async () => {
+    const w = setup()
+    const owner = { pid: 3000, procStart: '', sessionId: 's3', address: 'uds:/run/3000.sock' }
+    put(w, live('web', 3000, { owner }))
+    putLead(w, owner)
+    put(w, live('infra', 1000, { owner: ME }))
+    // sender is infra, web accepts infra: allowed by scope rule, though lead would not accept it
+    expect((await send(port(w), ev('uds:/run/3000.sock'))).seen[0].to).toBe('uds:/run/3000.sock')
+    // a stranger scope hits web's accept_from through the address too
+    const w2 = setup()
+    put(w2, live('web', 3000, { owner }))
+    putLead(w2, owner)
+    put(w2, live('tools', 1000, { owner: ME }))
+    const c = conf({ scopes: { ...conf().scopes, tools: scopeOf('tools') } })
+    expect((await send(port(w2), ev('uds:/run/3000.sock'), c)).r.reason).toContain('web does not accept')
+  })
+  test('another spelling of a crew address is still that scope', async () => {
+    const w = setup()
+    putLead(w, OTHER)
+    put(w, live('web', 2000))
+    put(w, live('tools', 1000, { owner: ME }))
+    const c = conf({ scopes: { ...conf().scopes, tools: scopeOf('tools') } })
+    for (const to of ['UDS:/run/2000.sock', 'uds:/run//2000.sock', 'uds:/run/x/../2000.sock', 'uds:/run/2000.sock/'])
+      expect((await send(port(w), ev(to), c)).r.reason).toContain('does not accept')
+  })
+  test('no config: crew names and registry addresses are refused with the error, others pass', async () => {
+    const w = setup()
+    putLead(w, OTHER)
+    put(w, live('web', 2000))
+    for (const to of ['lead', 'web', 'uds:/run/2000.sock', 'UDS:/run/lead.sock', 's2000']) {
+      const r = await send(port(w), ev(to), null, 'crew.toml:3: boom')
+      expect(r.r).toEqual({ isDelivered: false, reason: 'crew config invalid: crew.toml:3: boom' })
+      expect(r.seen).toEqual([])
+    }
+    const other = ev('planner.v2')
+    expect((await send(port(w), other, null)).seen).toEqual([other])
+    const sock = ev('uds:/run/else.sock')
+    expect((await send(port(w), sock, null)).seen).toEqual([sock])
+  })
+  test('the header is checked before a wake', async () => {
+    const w = setup()
+    put(w, live('web', 1000, { owner: ME }))
+    putLead(w, OTHER)
+    const c = conf({ protocolCheck: 'strict', scopes: { infra: scopeOf('infra', { acceptFrom: ['web'] }), web: scopeOf('web') } })
+    const r = await send(port(w), ev('infra', 'no header'), c)
+    expect(r.r.reason).toContain('crew protocol')
+    expect(w.execs.some((a) => a[2] === 'launch')).toBe(false)
+    expect(w.store.has('crew/wakes')).toBe(false)
+  })
+  test('a failed identity read is not cached', async () => {
+    resetStarted()
+    const w = setup()
+    const bad: any = { ...port(w), process: { ...port(w).process, hookEnv: async () => ({}) } }
+    await expect(ownerOf(bad)).rejects.toThrow()
+    expect((await ownerOf(port(w))).pid).toBe(1000)
+    resetStarted()
   })
 })

@@ -42,10 +42,20 @@ async function readProtocol($: any, cfg: Config): Promise<string | null> {
   try {
     const st = await $.fs.stat(file, { resolve: true })
     const home = String((await $.env.get('HOME')) ?? '').replace(/\/+$/, '')
-    if (!st.realPath || !underRoots(st.realPath, [...cfg.roots, ...(home ? [`${home}/.config`] : [])])) throw new Error('resolves outside roots and ~/.config')
-    if (typeof st.size === 'number' && st.size > MAX_PROTOCOL_BYTES) throw new Error(`larger than ${MAX_PROTOCOL_BYTES} bytes`)
+    const real = async (p: string): Promise<string | null> => {
+      try {
+        const r = (await $.fs.stat(p, { resolve: true })).realPath
+        return typeof r === 'string' && r !== '' ? r : null
+      } catch {
+        return null
+      }
+    }
+    const allowed = (await Promise.all([...cfg.roots, ...(home ? [`${home}/.config`] : [])].map(real))).filter((r): r is string => r !== null)
+    if (!st.realPath || !underRoots(st.realPath, allowed)) throw new Error('resolves outside roots and ~/.config')
+    if (typeof st.size !== 'number') throw new Error('size unknown')
+    if (st.size > MAX_PROTOCOL_BYTES) throw new Error(`larger than ${MAX_PROTOCOL_BYTES} bytes`)
     const text = String(await $.fs.read(st.realPath))
-    if (text.length > MAX_PROTOCOL_BYTES) throw new Error(`larger than ${MAX_PROTOCOL_BYTES} bytes`)
+    if (new TextEncoder().encode(text).length > MAX_PROTOCOL_BYTES) throw new Error(`larger than ${MAX_PROTOCOL_BYTES} bytes`)
     const t = text.trim()
     return t === '' ? null : t
   } catch (e) {

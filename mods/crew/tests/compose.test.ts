@@ -7,6 +7,10 @@ import { port } from './harness'
 
 const c = (over: Partial<Config> = {}) => cfg({ scopes: { web: { ...cfg().scopes.web, brief: 'Frontend work\nsecond line' }, infra: { ...cfg().scopes.infra, brief: 'x'.repeat(120) } }, ...over })
 const base = { sections: [{ id: 'intro', text: 'hello', scope: 'shared' }] }
+const withRoots = (w: any) => {
+  w.stats!.set('/work', { kind: 'dir' })
+  w.stats!.set('/home/u/.config', { kind: 'dir' })
+}
 const run = async (w: any, conf: Config | null = c()) => (await onCompose(port(w), {}, async () => base, { cfg: conf, now: NOW })) as any
 const OTHER = { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' }
 
@@ -78,6 +82,7 @@ describe('onCompose', () => {
   test('the protocol file is read when present', async () => {
     const w = setup()
     putLead(w, ME)
+    withRoots(w)
     w.files.set('/work/p.md', 'OUR RULES\n')
     w.stats!.set('/work/p.md', { kind: 'file' })
     expect((await run(w, c({ protocol: { file: '/work/p.md', mode: 'extend' } }))).sections[1].text).toContain('OUR RULES')
@@ -85,6 +90,7 @@ describe('onCompose', () => {
   test('a file that resolves outside roots and ~/.config is refused, one under ~/.config is read', async () => {
     const w = setup()
     putLead(w, ME)
+    withRoots(w)
     w.files.set('/etc/secret', 'LEAKED')
     w.stats!.set('/work/link.md', { kind: 'file', realPath: '/etc/secret' })
     const out = await run(w, c({ protocol: { file: '/work/link.md', mode: 'extend' } }))
@@ -97,10 +103,46 @@ describe('onCompose', () => {
   test('a file over 8 KB is not used', async () => {
     const w = setup()
     putLead(w, ME)
+    withRoots(w)
     w.files.set('/work/big.md', 'Z'.repeat(9000))
     w.stats!.set('/work/big.md', { kind: 'file' })
     const out = await run(w, c({ protocol: { file: '/work/big.md', mode: 'extend' } }))
     expect(out.sections[1].text).not.toContain('ZZZZ')
     expect(out.sections[1].text).toContain(POINTER)
+  })
+})
+
+describe('protocol file limits', () => {
+  test('a root that is a symlink is compared by its real path', async () => {
+    const w = setup()
+    putLead(w, ME)
+    w.stats!.set('/work', { kind: 'dir', realPath: '/mnt/real' })
+    w.stats!.set('/home/u/.config', { kind: 'dir' })
+    w.stats!.set('/work/p.md', { kind: 'file', realPath: '/mnt/real/p.md' })
+    w.files.set('/mnt/real/p.md', 'REAL RULES')
+    expect((await run(w, c({ protocol: { file: '/work/p.md', mode: 'extend' } }))).sections[1].text).toContain('REAL RULES')
+  })
+  test('the cap is in bytes, not characters', async () => {
+    const w = setup()
+    putLead(w, ME)
+    withRoots(w)
+    w.stats!.set('/work/m.md', { kind: 'file' })
+    w.files.set('/work/m.md', 'é'.repeat(5000)) // 5000 chars, 10000 bytes
+    expect((await run(w, c({ protocol: { file: '/work/m.md', mode: 'extend' } }))).sections[1].text).not.toContain('éé')
+  })
+  test('a stat without a size is refused', async () => {
+    const w = setup()
+    putLead(w, ME)
+    withRoots(w)
+    w.stats!.set('/work/n.md', { kind: 'file' })
+    w.files.set('/work/n.md', 'RULES')
+    const $: any = port(w)
+    const stat = $.fs.stat
+    $.fs.stat = async (p: string, o?: any) => {
+      const r = await stat(p, o)
+      return p === '/work/n.md' ? { ...r, size: undefined } : r
+    }
+    const r: any = await onCompose($, {}, async () => base, { cfg: c({ protocol: { file: '/work/n.md', mode: 'extend' } }), now: NOW })
+    expect(r.sections[1].text).not.toContain('RULES\n')
   })
 })
