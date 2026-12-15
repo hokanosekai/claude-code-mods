@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { checkHeader, mayReach, pairCheck, resolveTarget, wakeDecision, type Sender } from '../hooks/route'
-import { cfg, live, ME, pending } from './crew-world'
+import { checkHeader, mayReach, onSend, pairCheck, resolveTarget, wakeDecision, type Sender } from '../hooks/route'
+import { cfg, entryOf, live, ME, NOW, pending, put, putLead, setup } from './crew-world'
+import { port } from './harness'
 
 const c = cfg({
   scopes: {
@@ -112,5 +113,147 @@ describe('checkHeader', () => {
     expect(checkHeader('[crew:ASK re=]')).toMatchObject({ ok: false })
     expect(checkHeader('text\n[crew:ASK]')).toMatchObject({ ok: false })
     expect(checkHeader('')).toMatchObject({ ok: false })
+  })
+})
+
+describe('onSend', () => {
+  const OTHER = { pid: 5000, procStart: '', sessionId: 's5', address: 'uds:/run/lead.sock' }
+  const scopeOf = (name: string, over: object = {}) => ({ ...cfg().scopes.infra, name, cwd: `/work/${name}`, acceptFrom: ['lead', 'web'], wake: 'auto' as const, ...over })
+  const conf = (over: Partial<ReturnType<typeof cfg>> = {}) =>
+    cfg({ scopes: { infra: scopeOf('infra'), web: scopeOf('web'), tools: scopeOf('tools'), quiet: scopeOf('quiet', { wake: 'ask' }) }, protocolCheck: 'off', ...over })
+  const ev = (to: string, text = 'hi', origin: any = { kind: 'model' }) => ({ to, text, origin })
+  const call = async (w: any, e: any, c: ReturnType<typeof cfg> | null = conf()) => {
+    const seen: any[] = []
+    const r = await onSend(port(w), e, async (x: any) => (seen.push(x), { isDelivered: true }), { cfg: c, now: NOW })
+    return { r: r as any, seen }
+  }
+  const asLead = (w: any) => putLead(w, ME)
+  const asWeb = (w: any) => (put(w, live('web', 1000, { owner: ME })), putLead(w, OTHER))
+
+  test('foreign names, plugin origins and a missing config pass through untouched', async () => {
+    const w = setup()
+    asLead(w)
+    const e = ev('cp-worker')
+    expect((await call(w, e)).seen).toEqual([e])
+    const p = ev('infra', 'x', { kind: 'plugin', name: 'other' })
+    expect((await call(w, p)).seen).toEqual([p])
+    const f = ev('infra')
+    expect((await call(w, f, null)).seen).toEqual([f])
+  })
+  test('a live scope is readdressed to its socket, the text kept', async () => {
+    const w = setup()
+    asLead(w)
+    put(w, live('infra', 2000))
+    const { seen, r } = await call(w, ev('infra', 'go'))
+    expect(seen).toEqual([{ to: 'uds:/run/2000.sock', text: 'go', origin: { kind: 'model' } }])
+    expect(r).toEqual({ isDelivered: true })
+  })
+  test('lead alias reaches the lead from a scope', async () => {
+    const w = setup()
+    asWeb(w)
+    expect((await call(w, ev('lead'))).seen[0].to).toBe('uds:/run/lead.sock')
+  })
+  test('accept_from refusal', async () => {
+    const w = setup()
+    put(w, live('tools', 2000))
+    put(w, live('infra', 1000, { owner: ME }))
+    putLead(w, OTHER)
+    const { r, seen } = await call(w, ev('tools'))
+    expect(r).toMatchObject({ isDelivered: false, reason: expect.stringContaining('does not accept') })
+    expect(seen).toEqual([])
+  })
+  test('pending target is refused with a resend hint', async () => {
+    const w = setup()
+    asLead(w)
+    put(w, pending('infra'))
+    expect((await call(w, ev('infra'))).r).toEqual({ isDelivered: false, reason: 'infra is starting, resend in ~20 s' })
+  })
+  test('stopped auto scope: reserve, launch, count, refuse', async () => {
+    const w = setup()
+    asLead(w)
+    const { r, seen } = await call(w, ev('infra'))
+    expect(r).toEqual({ isDelivered: false, reason: 'infra is starting, resend in ~20 s' })
+    expect(seen).toEqual([])
+    expect(w.execs.some((a) => a[0] === 'kitty' && a[2] === 'launch')).toBe(true)
+    expect(entryOf(w, 'infra')).toMatchObject({ state: 'pending', spawnedBy: 'user' })
+    expect(w.store.get('crew/wakes')?.value).toEqual([NOW])
+    // the reservation now stands: the resend sees a pending scope and launches nothing more
+    const launches = w.execs.filter((a) => a[2] === 'launch').length
+    expect((await call(w, ev('infra'))).r.reason).toContain('resend')
+    expect(w.execs.filter((a) => a[2] === 'launch').length).toBe(launches)
+  })
+  test('the waking scope is recorded as spawner', async () => {
+    const w = setup()
+    put(w, live('web', 1000, { owner: ME }))
+    putLead(w, OTHER)
+    await call(w, ev('infra'), conf({ scopes: { ...conf().scopes, infra: scopeOf('infra', { acceptFrom: ['web'] }) } }))
+    expect(entryOf(w, 'infra')).toMatchObject({ spawnedBy: 'web', spawner: { pid: 1000, procStart: 'file:1000' } })
+  })
+  test('stopped ask scope asks the person', async () => {
+    const w = setup()
+    asLead(w)
+    expect((await call(w, ev('quiet'))).r.reason).toBe('ask the person to start quiet (/crew up quiet)')
+    expect(w.execs.some((a) => a[2] === 'launch')).toBe(false)
+  })
+  test('wake rate limit', async () => {
+    const w = setup()
+    asLead(w)
+    const c = conf({ maxWakesPerMin: 1 })
+    await call(w, ev('infra'), c)
+    const r = (await call(w, ev('web'), c)).r
+    expect(r.reason).toContain('1 wakes per minute')
+    expect(entryOf(w, 'web')).toBeUndefined()
+  })
+  test('a wake in an untrusted folder answers spawn message', async () => {
+    const w = setup()
+    asLead(w)
+    const r = (await call(w, ev('tools'))).r
+    expect(r.reason).toContain('open claude once in /work/tools first')
+    expect(entryOf(w, 'tools')).toBeUndefined()
+  })
+  test('pair over the limit: refused, lead told once', async () => {
+    const w = setup()
+    asWeb(w)
+    put(w, live('infra', 2000))
+    const c = conf({ pairLimit: 2 })
+    expect((await call(w, ev('infra'), c)).seen.length).toBe(1)
+    expect((await call(w, ev('infra'), c)).seen.length).toBe(1)
+    const third = await call(w, ev('infra'), c)
+    expect(third.seen).toEqual([])
+    expect(third.r.reason).toContain('web -> infra is paused')
+    expect(w.sent.filter((s) => s.to === 'uds:/run/lead.sock')).toHaveLength(1)
+    await call(w, ev('infra'), c)
+    expect(w.sent.filter((s) => s.to === 'uds:/run/lead.sock')).toHaveLength(1)
+    // another pair is not affected
+    put(w, live('tools', 2001))
+    put(w, live('infra', 2000, { owner: { pid: 2000, procStart: '', sessionId: 's', address: 'uds:/run/2000.sock' } }))
+    expect((await call(w, ev('lead'), c)).seen.length).toBe(1)
+  })
+  test('pair window slides', async () => {
+    const w = setup()
+    asWeb(w)
+    put(w, live('infra', 2000))
+    const c = conf({ pairLimit: 1 })
+    expect((await call(w, ev('infra'), c)).seen.length).toBe(1)
+    expect((await call(w, ev('infra'), c)).seen.length).toBe(0)
+    w.now += 3_600_001
+    const later = await onSend(port(w), ev('infra'), async (x: any) => x, { cfg: c, now: NOW + 3_600_001 })
+    expect((later as any).to).toBe('uds:/run/2000.sock')
+  })
+  test('protocol check: strict refuses, warn logs, off ignores', async () => {
+    const w = setup()
+    asLead(w)
+    put(w, live('infra', 2000))
+    const strict = await call(w, ev('infra', 'no header'), conf({ protocolCheck: 'strict' }))
+    expect(strict.r.reason).toContain('crew protocol')
+    expect(strict.seen).toEqual([])
+    expect((await call(w, ev('infra', '[crew:ASK]\nok'), conf({ protocolCheck: 'strict' }))).seen.length).toBe(1)
+    expect((await call(w, ev('infra', 'no header'), conf({ protocolCheck: 'warn' }))).seen.length).toBe(1)
+    expect(w.logs.some((l) => l.includes('without a protocol header'))).toBe(true)
+  })
+  test('a hand-started non-lead session reaches only * scopes', async () => {
+    const w = setup()
+    put(w, live('infra', 2000))
+    expect((await call(w, ev('infra'))).r.reason).toContain('user-session')
   })
 })

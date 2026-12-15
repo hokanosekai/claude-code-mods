@@ -1,7 +1,12 @@
 // Routing between sessions: address translation, access control, wake, anti-loop and protocol check.
 // The pure rules come first, each over (sender, target, counts); the `$` shell is onSend further down.
+import { durableReq } from './command'
 import { EPHEMERAL, type Config, type ScopeConf } from './config'
-import type { Entry, Lead, Owner } from './registry'
+import { me } from './identity'
+import { getStarted } from './lifecycle'
+import { isExpired, isMine, KEY, type Entry, type Lead, type Owner } from './registry'
+import { spawn } from './spawn'
+import { cas, SKIP } from './store'
 
 export type Sender = { owner: Owner; scope: string | null; isLead: boolean }
 export type Target =
@@ -64,4 +69,123 @@ export function checkHeader(text: string): { ok: true; type: string } | { ok: fa
   if (!m) return { ok: false, reason: 'first line must be [crew:TYPE] or [crew:TYPE re=N]' }
   if (!(TYPES as readonly string[]).includes(m[1])) return { ok: false, reason: `unknown type ${m[1]}, use ${TYPES.join('|')}` }
   return { ok: true, type: m[1] }
+}
+
+// ---- shell ----
+
+export const PAIR_PREFIX = 'crew/pair/'
+export type PairRec = { stamps: number[]; notified?: boolean }
+const WAKES_KEY = 'crew/wakes'
+const pairKey = (from: string, to: string) => `${PAIR_PREFIX}${from}:${to}`
+const RESEND = (scope: string) => `${scope} is starting, resend in ~20 s`
+
+type SendEvent = { to: string; text: string; origin?: { kind: string } }
+type Next = (e: any) => any
+export type RouteCtx = { cfg: Config | null; now: number }
+const refuse = (reason: string) => ({ isDelivered: false as const, reason })
+const msgOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+// No ps: the identity cached at session start, the lead key and the live entries read one by one.
+async function senderOf($: any): Promise<Sender> {
+  const owner = getStarted() ?? (await me($))
+  const leadRaw = await $.store.get(KEY.lead)
+  const isLead = leadRaw && typeof leadRaw === 'object' && leadRaw.owner ? isMine(leadRaw, owner) : false
+  let scope: string | null = null
+  const keys: string[] = (await $.store.keys()).filter((k: string) => k.startsWith(KEY.prefix))
+  for (const k of keys) {
+    const e = (await $.store.get(k)) as Entry | undefined
+    if (e && e.state === 'live' && isMine(e, owner)) {
+      scope = e.scope
+      break
+    }
+  }
+  return { owner, scope, isLead }
+}
+
+async function targetOf($: any, to: string, cfg: Config, now: number): Promise<Target> {
+  const lead = to === 'lead' ? ((await $.store.get(KEY.lead)) as Lead | undefined) : undefined
+  let entries: Entry[] = []
+  if (Object.hasOwn(cfg.scopes, to) || EPHEMERAL.test(to)) {
+    const e = (await $.store.get(KEY.entry(to))) as Entry | undefined
+    if (e && typeof e === 'object' && !isExpired(e, now)) entries = [e]
+  }
+  return resolveTarget(to, entries, lead && typeof lead === 'object' && lead.owner ? lead : undefined, cfg)
+}
+
+async function wake($: any, cfg: Config, scope: string, sender: Sender, now: number): Promise<string> {
+  const conf = cfg.scopes[scope]
+  if (conf.wake !== 'auto') return `ask the person to start ${scope} (/crew up ${scope})`
+  let decision: ReturnType<typeof wakeDecision> = 'wake'
+  const r = await cas<number[]>($, WAKES_KEY, (cur) => {
+    const kept = recentMinute(Array.isArray(cur) ? cur : [], now)
+    decision = wakeDecision(conf, kept.length, cfg)
+    return decision === 'wake' ? [...kept, now] : SKIP
+  })
+  if (!r.ok) return `crew: could not count the wake of ${scope} (${r.reason}), retry`
+  if (decision === 'rate-limited') return `${scope} is stopped and ${cfg.maxWakesPerMin} wakes per minute are already used, retry later`
+  const by = sender.scope ?? 'user'
+  const spawner = sender.scope ? { pid: sender.owner.pid, procStart: sender.owner.procStart } : undefined
+  const out = await spawn($, cfg, durableReq(cfg, scope, undefined, by, spawner, 'wake'), { dryRun: false, now })
+  if (!out.ok) return out.message === `${scope} is starting` || out.message === `${scope} is already running` ? RESEND(scope) : out.message
+  return RESEND(scope)
+}
+
+async function countPair($: any, cfg: Config, from: string, to: string, now: number): Promise<{ ok: boolean; notify: boolean }> {
+  let over = false
+  let notify = false
+  const r = await cas<PairRec>($, pairKey(from, to), (cur) => {
+    over = false
+    notify = false
+    const stamps = Array.isArray(cur?.stamps) ? cur!.stamps : []
+    const c = pairCheck(stamps, now, cfg.pairLimit)
+    if (c.ok) return { stamps: c.next }
+    over = true
+    if (cur?.notified) return SKIP
+    notify = true
+    return { stamps: recent(stamps, now, 3_600_000), notified: true }
+  })
+  if (!r.ok) {
+    await $.ui.log(`crew: pair ${from}->${to} not counted (${r.reason})`)
+    return { ok: true, notify: false }
+  }
+  return { ok: !over, notify }
+}
+
+async function tellLead($: any, cfg: Config, sender: Sender, from: string, to: string): Promise<void> {
+  try {
+    const lead = (await $.store.get(KEY.lead)) as Lead | undefined
+    const address = lead?.owner?.address
+    if (!address || isMine(lead!, sender.owner)) return
+    await $.session.send({ to: address, text: `[crew:INFO]\npair ${from} -> ${to} paused: more than ${cfg.pairLimit} messages in an hour. Look at what they are doing.` })
+  } catch (e) {
+    await $.ui.log(`crew: could not tell the lead about ${from} -> ${to} (${msgOf(e)})`)
+  }
+}
+
+export async function onSend($: any, e: SendEvent, next: Next, ctx: RouteCtx): Promise<unknown> {
+  const cfg = ctx.cfg
+  if (cfg === null || e.origin?.kind !== 'model') return next(e)
+  const to = String(e.to)
+  const target = await targetOf($, to, cfg, ctx.now)
+  if (target.kind === 'foreign') return next(e)
+  const sender = await senderOf($)
+  const dest = target.scope
+  const reach = mayReach(sender, dest, cfg)
+  if (reach !== true) return refuse(reach)
+  if (target.kind === 'pending') return refuse(RESEND(dest))
+  if (target.kind === 'stopped') return refuse(await wake($, cfg, dest, sender, ctx.now))
+  const from = sender.scope ?? (sender.isLead ? 'lead' : `pid${sender.owner.pid}`)
+  const pair = await countPair($, cfg, from, dest, ctx.now)
+  if (!pair.ok) {
+    if (pair.notify) await tellLead($, cfg, sender, from, dest)
+    return refuse(`${from} -> ${dest} is paused: more than ${cfg.pairLimit} messages in the last hour`)
+  }
+  if (cfg.protocolCheck !== 'off') {
+    const h = checkHeader(String(e.text))
+    if (!h.ok) {
+      if (cfg.protocolCheck === 'strict') return refuse(`message refused by crew protocol: ${h.reason}`)
+      await $.ui.log(`crew: message ${from} -> ${dest} without a protocol header (${h.reason})`)
+    }
+  }
+  return next({ ...e, to: target.address })
 }
