@@ -1,12 +1,13 @@
 // The status line: one `crew` entry under the prompt, from the registry. Cheap by design: no ps, no liveness check.
 import { sessionFile } from './identity'
 import { getStarted } from './lifecycle'
+import { exitIfRequested } from './exit'
 import { isMine, KEY, type Entry, type Lead, type Owner } from './registry'
 
 export const STATUS_MS = 20_000
 
 // The start identity when it is this process, else the session file alone (no ps). Null: the line is cleared.
-async function who($: any): Promise<Owner | null> {
+export async function who($: any): Promise<Owner | null> {
   const raw = String((await $.process.hookEnv()).CLAUDE_PID ?? '')
   if (!/^[1-9]\d*$/.test(raw)) return null
   const pid = Number(raw)
@@ -47,7 +48,10 @@ export async function refreshStatus($: any): Promise<void> {
 let ticker: { cancel: () => void } | null = null
 export function armTicker($: any): void {
   ticker?.cancel()
-  ticker = $.clock.every(STATUS_MS, () => void refreshStatus($))
+  ticker = $.clock.every(STATUS_MS, () => {
+    void refreshStatus($)
+    void exitIfRequested($)
+  })
 }
 export function stopTicker(): void {
   ticker?.cancel()

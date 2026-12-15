@@ -22,6 +22,8 @@ export type World = {
   sendFails?: (to: string) => boolean // a send to this address answers not delivered
   sent: { to: string; text: string }[] // every send tried, delivered or not
   submitted: string[]
+  commands?: { command: string; args?: string }[] // every $.command.run, in order
+  commandFails?: boolean // $.command.run rejects
   statuses?: string[] // every $.ui.status text, in order; '' for a clear
 }
 
@@ -197,6 +199,13 @@ export function port(w: World): any {
       send: async ({ to, text }: { to: string; text: string }) => {
         w.sent.push({ to: String(to), text })
         return w.sendFails?.(String(to)) ? { isDelivered: false, reason: 'unreachable' } : { isDelivered: true }
+      },
+    },
+    command: {
+      run: async (c: { command: string; args?: string }) => {
+        if (w.commandFails) throw new Error('command refused')
+        ;(w.commands ??= []).push(c)
+        return { text: '' }
       },
     },
     prompt: { submit: async ({ text }: { text: string }) => (w.submitted.push(text), { text }) },
