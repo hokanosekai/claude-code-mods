@@ -65,7 +65,9 @@ Location, first match wins:
 | `backend` | `"auto"` | `auto`, `kitty`, `tmux` or `window` |
 | `roots` | `["~"]` (your home) | Absolute paths (or `~/...`) every scope folder must sit under. `/` is refused. A folder is compared by its resolved real path, so if a root is itself a symlink, list the real path |
 | `max_sessions` | `8` | Cap on running plus starting sessions, 1 to 64 |
-| `max_wakes_per_min` | `3` | 0 to 60. Parsed, used from v0.2 |
+| `max_wakes_per_min` | `3` | 0 to 60. Cap on automatic wakes of stopped scopes per minute (see Messaging) |
+| `pair_limit` | `30` | 1 to 1000. Messages per sender-to-target pair per sliding hour, then the pair is paused |
+| `protocol_check` | `"warn"` | `"off"`, `"warn"` or `"strict"`: what to do with a message that has no `[crew:TYPE]` header |
 | `auto_lead` | `false` | When `true`, a session started by hand takes the lead if nobody holds it. The lead can start ephemeral sessions and close any session, so turning this on gives every hand-started session those powers |
 | `env_drop` | `[]` | Env var names removed from launched sessions |
 
@@ -82,9 +84,18 @@ Names are lowercase slugs: `a-z`, `0-9`, `-`, 2 to 32 characters, starting with 
 | `model` | none | Passed as `--model` |
 | `args` | `[]` | Extra arguments for `claude` |
 | `env` | `{}` | Extra environment, inline table of strings |
-| `accept_from` | `["lead"]` | Who may wake this session: `*`, `lead`, a scope name or one `*` pattern such as `infra-*`. Parsed, enforced from v0.2 |
-| `wake` | `"ask"` | `"auto"` or `"ask"`. Parsed, enforced from v0.2 |
+| `accept_from` | `["lead"]` | Who may message (and wake) this session: `*`, `lead`, a scope name or one `*` pattern such as `infra-*`. Enforced on every send. A session crew did not start, and that is not the lead, matches only `*` |
+| `wake` | `"ask"` | `"auto"`: a message to this scope when it is stopped starts it. `"ask"`: the sender is told to ask the person (`/crew up <scope>`) |
 | `autostart` | `false` | Started by a bare `/crew up` |
+
+### `[protocol]`
+
+Optional. Text added to (or replacing) the protocol pointer in the prompt of every crew session.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `file` | none | Absolute path or `~/...`, under `roots` or `~/.config`. Read at each prompt; a missing file is logged once and the default pointer is used |
+| `mode` | `"extend"` | `"extend"` appends the file to the default pointer, `"replace"` substitutes it |
 
 ### Full example
 
@@ -133,12 +144,14 @@ Refused with an error at the offending line: quoted keys, multi-line strings, fl
 
 | Command | Effect |
 |---------|--------|
-| `/crew up [scope...] [--dry-run]` | Start the named scopes, or every `autostart` one. `--dry-run` prints the launch line and the backend, starts nothing |
+| `/crew up [scope\|@group...] [--dry-run]` | Start the named scopes, every scope of a `@group`, or every `autostart` one. An unknown group is an error that lists the groups. `--dry-run` prints the launch line and the backend, starts nothing |
 | `/crew spawn <scope> [--cwd <path>] [--brief <text...>] [--dry-run]` | Start one scope. For a configured scope, `--brief` adds text after its brief. An ephemeral `x-` scope needs `--cwd` and `--brief`, and only the lead can start it. `--brief` takes the rest of the line, so put other flags before it |
 | `/crew down [scope...\|--all]` | Close sessions. `--all` is refused from a session crew started |
-| `/crew ls` | Lead, session count against the cap, and a table of scope, state, backend, group, age, notes |
+| `/crew ls` | Lead, session count against the cap, a table of scope, state, backend, group, age, notes, and a "paused pairs" block when a pair hit its limit |
 | `/crew lead [--take]` | Show the lead. Without a lead, you become it. `--take` takes it over |
 | `/crew doctor` | Report on config, backends, claude binary, folder trust, lead, settings |
+
+`/crew down <scope>` also clears the paused pairs that involve that scope.
 
 Close is two-phase. The first `/crew down` sends the session a message asking it to finish its step and exit. The same command after 30 s sends SIGTERM, only to a process whose start time still matches the registry entry. `down --all` closes ephemerals first, then durable scopes, the lead last.
 
@@ -150,11 +163,23 @@ Claude gets three tools. Results come back wrapped in `<data>` tags, as text to 
 
 | Tool | Who | Effect |
 |------|-----|--------|
-| `crew_spawn` | lead only | Start a configured scope by name (`scope`, optional `brief` appended to its configured one) or an ephemeral session. Ephemeral arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout), `brief`, optional `agent`, `model` |
+| `crew_spawn` | lead only | Start every scope of a group (`scope` = `@group`, nothing else), or a configured scope by name (`scope`, optional `brief` appended to its configured one) or an ephemeral session. Ephemeral arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout), `brief`, optional `agent`, `model` |
 | `crew_close` | lead: any session. Others: the ephemerals they started | Same two-phase close as `/crew down`. Never your own session |
 | `crew_list` | any session | Lead, count, cap, sessions, and the configured scopes with a running flag |
 
 `crew_spawn` is stricter than the command. `agent` and `model` must be values that a configured scope already uses. The folder must be under `roots`, hold a `.git`, and be trusted already: a session cannot make crew open a folder you never accepted. The lead can start a configured scope by name, started exactly like `/crew up <scope>`. Nothing about it (cwd, agent, model, args, env) can be changed from the tool, and an untrusted folder is still refused.
+
+## Messaging
+
+Sessions use the normal SendMessage tool. On top of it, crew hooks every model send:
+
+1. Names. `lead` and any configured scope name (or live `x-` session) are translated to the session's own socket, so stale rows with the same name elsewhere cannot be hit. Any other name passes through untouched.
+2. Access. The target's `accept_from` must match the sender; a refused send tells the sender why. Anyone may message `lead`.
+3. Wake. A message to a configured scope that is stopped: with `wake = "auto"` crew starts it and refuses the send with "resend in ~20 s" (the hook never waits). With `wake = "ask"` the sender is told to ask the person. At most `max_wakes_per_min` wakes per minute; the folder must be trusted already.
+4. Anti-loop. Each ordered pair (sender to target) may send `pair_limit` messages per sliding hour. Over it, the send is refused and the lead is told once. `/crew ls` shows paused pairs; `/crew down` clears them.
+5. Protocol. The first line should be `[crew:TYPE]` or `[crew:TYPE re=N]` (ASK, ANSWER, INFO, DONE, BLOCKED, HANDOFF, VERDICT). `protocol_check` decides: `off` ignores, `warn` logs, `strict` refuses.
+
+Every registered session (and the lead) also gets one prompt section: who it is, a pointer to the shipped skill `/crew:crew-protocol`, and a directory of the lead, the configured scopes and live `x-` sessions with their state and the first line of their brief. It changes only when the crew changes.
 
 ## Terminal backends
 
@@ -208,7 +233,7 @@ Claude Code asks "Yes, I trust this folder" the first time it opens a folder. A 
 - `/crew down` only sends SIGTERM to a process whose start time matches the registry and whose command line is `claude` (or your configured command).
 - Folders are checked against `roots` lexically in the config and again on their resolved real path at launch, so a symlink out of the roots is refused.
 - A session is started only by you (`/crew`) or by the lead through `crew_spawn`. A session's own claim to a scope comes from the registry entry and process identity (pid and start time), never from an environment variable.
-- `accept_from` and `wake` are validated and stored. Nothing enforces them in v0.1: v0.2 adds wake-up of idle sessions and applies them then.
+- `accept_from` and `wake` are enforced on every model send (see Messaging). A session started by hand that is not the lead matches only `*`.
 - The registry lives in the mod's store, per Claude config dir (`CLAUDE_CONFIG_DIR`), on one machine. Two config dirs do not see each other's sessions. There is no network and no sync.
 
 ## Known limits
