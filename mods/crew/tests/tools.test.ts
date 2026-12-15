@@ -189,24 +189,24 @@ describe('tools', () => {
 describe('crew_spawn @group', () => {
   const grouped = () => {
     const c = cfg()
-    c.scopes.infra.group = 'ostra'
-    c.scopes.web.group = 'ostra'
+    c.scopes.infra.group = 'core'
+    c.scopes.web.group = 'core'
     return c
   }
   test('the lead starts a whole group', async () => {
     const w = setup()
     putLead(w, ME)
-    const r = await call(w, 'crew_spawn', { scope: '@ostra' }, grouped())
+    const r = await call(w, 'crew_spawn', { scope: '@core' }, grouped())
     expect(r).toEqual({ text: '<data>infra: started (kitty)\nweb: started (kitty)</data>' })
     expect(entryOf(w, 'infra')).toMatchObject({ state: 'pending' })
   })
   test('a non-lead is refused, an unknown group and extra fields are errors', async () => {
     const w = setup()
-    expect((await call(w, 'crew_spawn', { scope: '@ostra' }, grouped())).text).toBe('crew: only the lead can start sessions')
+    expect((await call(w, 'crew_spawn', { scope: '@core' }, grouped())).text).toBe('crew: only the lead can start sessions')
     putLead(w, ME)
     const bad = await call(w, 'crew_spawn', { scope: '@nope' }, grouped())
     expect(bad.isError).toBe(true)
     expect(bad.text).toContain('unknown group')
-    expect((await call(w, 'crew_spawn', { scope: '@ostra', brief: 'x' }, grouped())).text).toContain('takes the group alone')
+    expect((await call(w, 'crew_spawn', { scope: '@core', brief: 'x' }, grouped())).text).toContain('takes the group alone')
   })
 })

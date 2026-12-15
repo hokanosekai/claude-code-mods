@@ -219,23 +219,23 @@ describe('lead', () => {
 describe('@group', () => {
   const grouped = () => {
     const c = cfg()
-    c.scopes.infra.group = 'ostra'
-    c.scopes.web.group = 'ostra'
+    c.scopes.infra.group = 'core'
+    c.scopes.web.group = 'core'
     c.scopes.tools.group = 'other'
     return c
   }
   test('up @group starts every scope of the group, once', async () => {
     const w = setup()
     put(w, live('infra', 2000))
-    const t = await run(w, 'up @ostra web', grouped())
+    const t = await run(w, 'up @core web', grouped())
     expect(t.split('\n')).toEqual(['infra: already running', 'web: started (kitty)'])
   })
   test('unknown group lists the groups', async () => {
-    expect(await run(setup(), 'up @nope', grouped())).toBe('@nope: unknown group (groups: ostra, other)')
+    expect(await run(setup(), 'up @nope', grouped())).toBe('@nope: unknown group (groups: core, other)')
   })
   test('unknown group next to a good scope still starts the good one', async () => {
     const t = await run(setup(), 'up @nope web', grouped())
-    expect(t.split('\n')).toEqual(['@nope: unknown group (groups: ostra, other)', 'web: started (kitty)'])
+    expect(t.split('\n')).toEqual(['@nope: unknown group (groups: core, other)', 'web: started (kitty)'])
   })
 })
 
