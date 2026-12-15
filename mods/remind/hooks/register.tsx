@@ -5,7 +5,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { type Gate, onCompact, onPromptSubmit } from './inject'
 import { onCommand, onPaneRender, refreshPanelIfOpened } from './panel'
 import { refreshStatus } from './status'
-import { attach, registerTools } from './tools'
+import { attach, fireRegister, registerTools } from './tools'
 import { dayKey, systemLocal } from './time'
 
 const TICK_MS = 60_000
@@ -76,16 +76,14 @@ async function rearm($: EngineInterface): Promise<void> {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    try {
-      await registerTools($)
-    } catch {}
-    try {
-      await $.command.register({
+    registerTools($)
+    fireRegister($, 'command remind', () =>
+      $.command.register({
         name: 'remind',
         description: 'Dated reminders: list, add, done, snooze, rm, restore',
         argumentHint: '[list|add|done|snooze|rm|restore] ...',
-      })
-    } catch {}
+      }),
+    )
     try {
       await refreshStatus($)
     } catch {}

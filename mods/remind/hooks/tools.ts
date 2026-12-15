@@ -98,15 +98,24 @@ export const SPECS = [
   },
 ].map((s) => ({ ...s, isDeferred: false as const }))
 
-export async function registerTools($: EngineInterface): Promise<void> {
+// Fired, never awaited: when an agent filters the tools out the engine holds each register until its timeout,
+// and awaiting them would stall session.start (and every later mod's) for minutes. A rejection is logged once.
+export function fireRegister($: EngineInterface, what: string, start: () => Promise<unknown>): void {
+  const note = (err: unknown) => {
+    try { $.ui.log(`remind: ${what} not registered (${err instanceof Error ? err.message : String(err)})`) } catch {}
+  }
+  try { start().catch(note) } catch (err) { note(err) }
+}
+
+export function registerTools($: EngineInterface): void {
   // Each name spelled out: a static read of this file sees exactly which tools the mod registers.
   const spec = (n: ToolName) => SPECS.find((s) => s.name === n)
-  await $.tool.register({ ...spec('remind_add'), name: 'remind_add' } as any)
-  await $.tool.register({ ...spec('remind_list'), name: 'remind_list' } as any)
-  await $.tool.register({ ...spec('remind_done'), name: 'remind_done' } as any)
-  await $.tool.register({ ...spec('remind_snooze'), name: 'remind_snooze' } as any)
-  await $.tool.register({ ...spec('remind_update'), name: 'remind_update' } as any)
-  await $.tool.register({ ...spec('remind_delete'), name: 'remind_delete' } as any)
+  fireRegister($, 'tool remind_add', () => $.tool.register({ ...spec('remind_add'), name: 'remind_add' } as any))
+  fireRegister($, 'tool remind_list', () => $.tool.register({ ...spec('remind_list'), name: 'remind_list' } as any))
+  fireRegister($, 'tool remind_done', () => $.tool.register({ ...spec('remind_done'), name: 'remind_done' } as any))
+  fireRegister($, 'tool remind_snooze', () => $.tool.register({ ...spec('remind_snooze'), name: 'remind_snooze' } as any))
+  fireRegister($, 'tool remind_update', () => $.tool.register({ ...spec('remind_update'), name: 'remind_update' } as any))
+  fireRegister($, 'tool remind_delete', () => $.tool.register({ ...spec('remind_delete'), name: 'remind_delete' } as any))
 }
 
 // tool.check: allow exactly our six tools (the guard at tool.call is the gate), pass on anything else.
