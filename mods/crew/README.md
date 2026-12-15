@@ -150,11 +150,11 @@ Claude gets three tools. Results come back wrapped in `<data>` tags, as text to 
 
 | Tool | Who | Effect |
 |------|-----|--------|
-| `crew_spawn` | lead only | Start an ephemeral session. Arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout), `brief`, optional `agent`, `model` |
+| `crew_spawn` | lead only | Start a configured scope by name (`scope`, optional `brief` appended to its configured one) or an ephemeral session. Ephemeral arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout), `brief`, optional `agent`, `model` |
 | `crew_close` | lead: any session. Others: the ephemerals they started | Same two-phase close as `/crew down`. Never your own session |
-| `crew_list` | any session | Lead, count, cap, sessions |
+| `crew_list` | any session | Lead, count, cap, sessions, and the configured scopes with a running flag |
 
-`crew_spawn` is stricter than the command. `agent` and `model` must be values that a configured scope already uses. The folder must be under `roots`, hold a `.git`, and be trusted already: a session cannot make crew open a folder you never accepted. Durable scopes are never started by tool, only by you with `/crew up`.
+`crew_spawn` is stricter than the command. `agent` and `model` must be values that a configured scope already uses. The folder must be under `roots`, hold a `.git`, and be trusted already: a session cannot make crew open a folder you never accepted. The lead can start a configured scope by name, started exactly like `/crew up <scope>`. Nothing about it (cwd, agent, model, args, env) can be changed from the tool, and an untrusted folder is still refused.
 
 ## Terminal backends
 

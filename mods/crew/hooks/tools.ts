@@ -1,6 +1,6 @@
 // The model-facing tools: crew_spawn, crew_close, crew_list. Strict input checks; registry text comes back inside <data>.
 import { close } from './close'
-import { lsRows, myScope } from './command'
+import { durableReq, lsRows, myScope } from './command'
 import { EPHEMERAL, SLUG, type Config } from './config'
 import { me } from './identity'
 import { leadOf } from './lead'
@@ -15,17 +15,17 @@ export const TOOLS: { name: string; description: string; inputSchema: object }[]
   {
     name: 'crew_spawn',
     description:
-      'Lead only. Start an ephemeral crew session (scope name starting with x-) in a trusted git checkout under the configured roots. The brief is handed to the new session as its first prompt.',
+      'Lead only. Start a crew session. A configured scope (see "configured" in crew_list) is started by name alone, with an optional brief appended to its configured one; its cwd, agent and model come from crew.toml and cannot be set here. An ephemeral session (scope name starting with x-) needs cwd, a trusted git checkout under the configured roots, and a brief, handed to the new session as its first prompt.',
     inputSchema: {
       type: 'object',
       properties: {
-        scope: { type: 'string', description: 'ephemeral scope name, x-<slug>', maxLength: 32 },
-        cwd: { type: 'string', description: 'absolute path of a git checkout', maxLength: 4096 },
-        brief: { type: 'string', description: 'first prompt of the new session', maxLength: 8000 },
-        agent: { type: 'string' },
-        model: { type: 'string' },
+        scope: { type: 'string', description: 'a configured scope name, or an ephemeral name x-<slug>', maxLength: 32 },
+        cwd: { type: 'string', description: 'required for x- names, forbidden for configured scopes: absolute path of a git checkout', maxLength: 4096 },
+        brief: { type: 'string', description: 'required for x- names (first prompt of the new session); optional for configured scopes (appended to the configured brief)', maxLength: 8000 },
+        agent: { type: 'string', description: 'x- names only' },
+        model: { type: 'string', description: 'x- names only' },
       },
-      required: ['scope', 'cwd', 'brief'],
+      required: ['scope'],
       additionalProperties: false,
     },
   },
@@ -64,10 +64,18 @@ function fields(input: unknown, allowed: string[], required: string[], max: Reco
 }
 
 async function toolSpawn($: any, input: unknown, ctx: Ctx & { cfg: Config }): Promise<Out> {
-  const f = fields(input, ['scope', 'cwd', 'brief', 'agent', 'model'], ['scope', 'cwd', 'brief'], { scope: 32, cwd: 4096, brief: 8000 })
+  const f = fields(input, ['scope', 'cwd', 'brief', 'agent', 'model'], ['scope'], { scope: 32, cwd: 4096, brief: 8000 })
   if (typeof f === 'string') return err(f)
-  if (!EPHEMERAL.test(f.scope)) return err('only ephemeral scopes (x-<slug>) can be started by tool, durable ones are started by the user with /crew up')
-  if (!f.cwd.startsWith('/')) return err('cwd must be an absolute path')
+  const configured = Object.hasOwn(ctx.cfg.scopes, f.scope)
+  if (configured) {
+    if (f.cwd !== undefined || f.agent !== undefined || f.model !== undefined) return err(`${f.scope} is configured in crew.toml: cwd, agent and model come from there`)
+  } else if (!EPHEMERAL.test(f.scope)) {
+    return err(`unknown scope ${f.scope} (configured: ${Object.keys(ctx.cfg.scopes).join(', ')}; ephemeral names start with x-)`)
+  } else {
+    if (f.cwd === undefined) return err('cwd is required')
+    if (f.brief === undefined) return err('brief is required')
+    if (!f.cwd.startsWith('/')) return err('cwd must be an absolute path')
+  }
   let owner: Owner
   try {
     owner = await me($)
@@ -78,13 +86,20 @@ async function toolSpawn($: any, input: unknown, ctx: Ctx & { cfg: Config }): Pr
   if (!lead || !isMine(lead, owner)) return err('only the lead can start sessions')
   const entries = await listEntries($, ctx.now)
   const mine = myScope(owner, entries)
+  if (configured) {
+    const spawner = mine !== undefined ? { pid: owner.pid, procStart: owner.procStart } : undefined
+    const r = await spawn($, ctx.cfg, durableReq(ctx.cfg, f.scope, f.brief, mine ?? 'user', spawner, 'tool'), { dryRun: false, now: ctx.now })
+    if (!r.ok) return err(wrap(r.message))
+    if ('dryRun' in r) return err('unexpected dry run')
+    return { text: `${wrap(f.scope)} started (${r.backend})${r.trustWait ? ', waiting for trust confirmation in its tab' : ''}` }
+  }
   for (const [k, v] of [['agent', f.agent], ['model', f.model]] as const) {
     if (v !== undefined && !Object.values(ctx.cfg.scopes).some((s) => s[k] === v)) return err(`${k} ${JSON.stringify(v)} is not used by any configured scope`)
   }
   const out = await spawn(
     $, ctx.cfg,
     {
-      scope: f.scope, kind: 'ephemeral', cwd: f.cwd, brief: f.brief, group: 'x',
+      scope: f.scope, kind: 'ephemeral', cwd: f.cwd!, brief: f.brief!, group: 'x',
       ...(f.agent !== undefined ? { agent: f.agent } : {}), ...(f.model !== undefined ? { model: f.model } : {}),
       args: [], env: {}, spawnedBy: mine ?? 'user', ...(mine !== undefined ? { spawner: { pid: owner.pid, procStart: owner.procStart } } : {}), via: 'tool',
     },
@@ -118,7 +133,8 @@ async function toolList($: any, ctx: Ctx & { cfg: Config }): Promise<Out> {
   const { entries, rows, header } = await lsRows($, ctx.cfg, ctx.now)
   const lead = header.slice('lead: '.length).split(' | ')[0]
   const sessions = rows.map((r) => ({ scope: r[0], state: r[1], backend: r[2], group: r[3], since: r[4], note: r[5] }))
-  return { text: wrap(JSON.stringify({ lead, active: entries.length, max: ctx.cfg.maxSessions, sessions })) }
+  const configured = Object.values(ctx.cfg.scopes).map((s) => ({ scope: s.name, group: s.group, running: entries.some((e) => e.scope === s.name) }))
+  return { text: wrap(JSON.stringify({ lead, active: entries.length, max: ctx.cfg.maxSessions, sessions, configured })) }
 }
 
 export async function runTool($: any, name: string, input: unknown, ctx: Ctx): Promise<Out> {

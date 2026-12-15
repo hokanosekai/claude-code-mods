@@ -31,7 +31,7 @@ describe('tools', () => {
   test('crew_spawn: durable names, extra keys, bad types and sizes are refused', async () => {
     const w = setup()
     putLead(w, ME)
-    expect((await call(w, 'crew_spawn', { ...GOOD, scope: 'infra' })).text).toContain('only ephemeral')
+    expect((await call(w, 'crew_spawn', { ...GOOD, scope: 'nope' })).text).toContain('unknown scope nope')
     expect((await call(w, 'crew_spawn', { ...GOOD, args: ['--x'] })).text).toBe('crew: unexpected field "args"')
     expect((await call(w, 'crew_spawn', { ...GOOD, brief: 5 })).text).toContain('brief must be a non-empty string')
     expect((await call(w, 'crew_spawn', { ...GOOD, brief: 'a'.repeat(8001) })).text).toContain('too long')
@@ -69,6 +69,90 @@ describe('tools', () => {
     expect(r.text).toContain('open claude once in /work/x')
   })
 
+  describe('configured scopes', () => {
+    const launches = (w: any) => w.execs.filter((a: string[]) => a[2] === 'launch')
+
+    test('the lead starts a configured scope with its crew.toml settings', async () => {
+      const w = setup()
+      putLead(w, ME)
+      const c = cfg()
+      c.scopes.infra.agent = 'ops'
+      c.scopes.infra.model = 'sonnet'
+      const r = await call(w, 'crew_spawn', { scope: 'infra' }, c)
+      expect(r.isError).toBeUndefined()
+      expect(r.text).toBe('<data>infra</data> started (kitty)')
+      const argv = launches(w)[0].join(' ')
+      expect(argv).toContain('/work/infra')
+      expect(argv).toContain('ops')
+      expect(argv).toContain('sonnet')
+      expect(entryOf(w, 'infra')).toMatchObject({ kind: 'durable', group: 'g', brief: 'brief of infra' })
+    })
+
+    test('a non-lead is refused', async () => {
+      const w = setup()
+      const r = await call(w, 'crew_spawn', { scope: 'infra' })
+      expect(r).toEqual({ text: 'crew: only the lead can start sessions', isError: true })
+      expect(launches(w)).toEqual([])
+    })
+
+    test('cwd, agent and model are refused for a configured scope', async () => {
+      const w = setup()
+      putLead(w, ME)
+      for (const k of ['cwd', 'agent', 'model']) {
+        const r = await call(w, 'crew_spawn', { scope: 'infra', [k]: k === 'cwd' ? '/work/x' : 'ops' })
+        expect(r).toEqual({ text: 'crew: infra is configured in crew.toml: cwd, agent and model come from there', isError: true })
+      }
+      expect(launches(w)).toEqual([])
+    })
+
+    test('an extra brief is appended after a blank line', async () => {
+      const w = setup()
+      putLead(w, ME)
+      await call(w, 'crew_spawn', { scope: 'web', brief: 'more' })
+      expect(entryOf(w, 'web')).toMatchObject({ brief: 'brief of web\n\nmore' })
+    })
+
+    test('records the lead as spawner', async () => {
+      const w = setup()
+      put(w, live('me', 1000, { owner: ME }))
+      putLead(w, ME)
+      await call(w, 'crew_spawn', { scope: 'web' })
+      expect(entryOf(w, 'web')).toMatchObject({ spawnedBy: 'me', spawner: { pid: 1000, procStart: 'file:1000' } })
+    })
+
+    test('an already running scope is reported', async () => {
+      const w = setup()
+      put(w, live('infra', 2000))
+      putLead(w, ME)
+      const r = await call(w, 'crew_spawn', { scope: 'infra' })
+      expect(r.isError).toBe(true)
+      expect(r.text).toContain('infra is already running')
+    })
+
+    test('an untrusted configured folder is refused', async () => {
+      const w = setup()
+      putLead(w, ME)
+      w.files.set('/home/u/.claude.json', JSON.stringify({ projects: {} }))
+      const r = await call(w, 'crew_spawn', { scope: 'infra' })
+      expect(r.isError).toBe(true)
+      expect(r.text).toContain('open claude once in /work/infra')
+    })
+
+    test('an unknown name lists the configured scopes', async () => {
+      const w = setup()
+      putLead(w, ME)
+      const r = await call(w, 'crew_spawn', { scope: 'nope' })
+      expect(r).toEqual({ text: 'crew: unknown scope nope (configured: infra, web, tools; ephemeral names start with x-)', isError: true })
+    })
+
+    test('the schema asks cwd and brief only for x- names', () => {
+      const t = TOOLS.find((x) => x.name === 'crew_spawn') as any
+      expect(t.inputSchema.required).toEqual(['scope'])
+      expect(t.description).toContain('configured')
+    })
+  })
+
+
   test('crew_close: a plain session cannot close a durable one, the lead can, never itself', async () => {
     const w = setup()
     put(w, live('alpha', 2000))
@@ -90,6 +174,7 @@ describe('tools', () => {
     expect(r.text.endsWith('}</data>')).toBe(true)
     expect(JSON.parse(r.text.slice(6, -7))).toEqual({
       lead: 'none', active: 1, max: 8, sessions: [{ scope: 'infra', state: 'live', backend: 'kitty', group: 'g', since: '3m', note: '' }],
+      configured: [{ scope: 'infra', group: 'g', running: true }, { scope: 'web', group: 'g', running: false }, { scope: 'tools', group: 'g', running: false }],
     })
     expect((await call(w, 'crew_list', { a: 1 })).isError).toBe(true)
   })

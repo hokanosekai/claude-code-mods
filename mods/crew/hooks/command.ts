@@ -100,9 +100,10 @@ export function noteOf(e: Entry, entries: Entry[]): string {
 const bare = (m: string) => m.replace(/^crew: /, '')
 const msgOf = (e: unknown) => bare(e instanceof Error ? e.message : String(e))
 
-async function startOne($: any, cfg: Config, scope: string, extraBrief: string | undefined, dryRun: boolean, by: string, spawner: { pid: number; procStart: string } | undefined, now: number): Promise<string> {
+// The SpawnReq for a configured scope, shared by /crew up|spawn and the crew_spawn tool.
+export function durableReq(cfg: Config, scope: string, extraBrief: string | undefined, by: string, spawner: { pid: number; procStart: string } | undefined, via: SpawnReq['via']): SpawnReq {
   const c = cfg.scopes[scope]
-  const req: SpawnReq = {
+  return {
     scope,
     kind: 'durable',
     cwd: c.cwd,
@@ -114,8 +115,12 @@ async function startOne($: any, cfg: Config, scope: string, extraBrief: string |
     env: c.env,
     spawnedBy: by,
     ...(spawner ? { spawner } : {}),
-    via: 'command',
+    via,
   }
+}
+
+async function startOne($: any, cfg: Config, scope: string, extraBrief: string | undefined, dryRun: boolean, by: string, spawner: { pid: number; procStart: string } | undefined, now: number): Promise<string> {
+  const req = durableReq(cfg, scope, extraBrief, by, spawner, 'command')
   const out = await spawn($, cfg, req, { dryRun, now })
   if (!out.ok) return out.message === `${scope} is already running` ? `${scope}: already running` : `${scope}: ${bare(out.message)}`
   if ('dryRun' in out) return `${scope}: ${quote(shellKind(String((await $.env.get('SHELL')) ?? '')), out.dryRun)} via ${out.backend}`
