@@ -34,11 +34,15 @@ claude --plugin-dir ./mods/better-line
 | `⎇ repo · branch`, `*` when files are modified | `$.vcs.detect`, `$.vcs.diff` | outside a repository, or the call fails |
 | `model · effort` | `$.session.model()`, `turn.step` | no model; the effort is left out while unknown |
 | `ctx` bar and percent | `session.measure`, `$.session.usage()` | no reading yet |
-| `5h` bar, percent, `↻` countdown | `$.session.usage()` rate limits | no subscription, or the window is past its reset |
+| `5h` bar, percent, `⚠` time to the limit, `↻` countdown | `$.session.usage()` rate limits | no subscription, or the window is past its reset; the `⚠` part shows only with a projection (see below) |
 | `7d` bar, percent, `↻` countdown | same | same |
 | `$` session cost | `$.session.usage()` | zero or unknown |
 
 The context bar is green under 50 %, yellow under 80 %, red beyond. The 5h and 7d bars turn yellow at 75 % and red at 90 %. Countdowns read `45m`, `2h45`, `1d20`. The cost is an estimate, not the bill.
+
+### Time to the 5h limit
+
+`5h ▄▁▁▁ 62% ⚠1h10 ↻2h45` reads: at the recent pace the window reaches 100 % in 1h10, before it resets in 2h45. The pace is the slope of the 5h percent over the readings of the last 30 minutes (taken at each turn end and measurement); it needs at least 5 minutes of history and a rising percent, and there is no fallback to a window average. The `⚠` part shows only when the projected time falls before the reset. It is yellow, red under 30 minutes. A new reset time or a lower percent starts the history over.
 
 A detached head shows the short revision in place of the branch. The dirty marker counts untracked files; where the engine refuses the diff (sandbox, linked worktree), the repo shows without `*`.
 
@@ -48,7 +52,7 @@ Claude Code has no `$.session.effort()`. The only place a mod can read the effor
 
 ## Narrow terminals
 
-When the line does not fit, parts drop in this order: 7d, cost, effort, repo name (the branch stays), 5h countdown. The context and the branch never drop; past that the terminal truncates the line.
+When the line does not fit, parts drop in this order: 7d, cost, effort, repo name (the branch stays), 5h limit projection (`⚠`), 5h countdown. The context and the branch never drop; past that the terminal truncates the line.
 
 ## Refresh
 
@@ -56,7 +60,7 @@ Everything is recomputed at `session.start` and at the end of each turn of the m
 
 ## Robustness
 
-The mod makes no network request and writes no file. It reads git state through `$.vcs` (detect and diff), the session (cwd, model, usage) and the clock, and keeps its own state in the engine (`better-line.snapshot`, `better-line.tick`, `better-line.effort`). Each source is read on its own; a failing one is written once to the debug log, not at every refresh. A source that rejects or has no data hides its segment and nothing else; the line disappears only when no segment has a value. Context, 5h, 7d and cost share one `$.session.usage()` reading, so they hide together if it fails. No hook blocks or rewrites an event: the mod observes and draws, and an error inside its own handlers leaves the host result untouched.
+The mod makes no network request and writes no file. It reads git state through `$.vcs` (detect and diff), the session (cwd, model, usage) and the clock, and keeps its own state in the engine (`better-line.snapshot`, `better-line.tick`, `better-line.effort`, `better-line.samples`: the 5h readings of the last 30 minutes, capped at 120). Each source is read on its own; a failing one is written once to the debug log, not at every refresh. A source that rejects or has no data hides its segment and nothing else; the line disappears only when no segment has a value. Context, 5h, 7d and cost share one `$.session.usage()` reading, so they hide together if it fails. No hook blocks or rewrites an event: the mod observes and draws, and an error inside its own handlers leaves the host result untouched.
 
 ## Differences from usage-meter
 

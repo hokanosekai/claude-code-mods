@@ -1,8 +1,8 @@
 // Pure: a snapshot of what the engine said, as the segments of the line.
-import type { Repo, Snapshot, UsageWindow } from '../types'
+import type { Repo, Sample, Snapshot, UsageWindow } from '../types'
 import { DROP } from './layout'
 import type { Part, Segment } from './layout'
-import { bar, colorFor, contextColor, countdown, resetTime, visibleWindows } from './usage'
+import { bar, colorFor, contextColor, countdown, projectEta, resetTime, visibleWindows } from './usage'
 
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: '7d' }
 
@@ -41,7 +41,7 @@ function contextSegment(percent: number): Segment {
   }
 }
 
-function windowSegment(w: UsageWindow, now: number): Segment {
+function windowSegment(w: UsageWindow, now: number, samples: readonly Sample[]): Segment {
   const id = LABELS[w.kind] ?? w.kind
   const color = colorFor(w.percentUsed)
   const parts: Part[] = [
@@ -50,6 +50,8 @@ function windowSegment(w: UsageWindow, now: number): Segment {
     { text: ` ${Math.round(w.percentUsed)}%`, color },
   ]
   const resetMs = resetTime(w)
+  const eta = w.kind === 'five_hour' ? projectEta(samples, w, now) : null
+  if (eta !== null) parts.push({ id: 'eta', text: ` ⚠${countdown(eta)}`, color: eta < 30 * 60_000 ? 'red' : 'yellow', drop: DROP.eta })
   if (resetMs > 0) {
     parts.push({ id: 'reset', text: ` ↻${countdown(resetMs - now)}`, dim: true, drop: w.kind === 'five_hour' ? DROP.fiveHourReset : undefined })
   }
@@ -69,14 +71,14 @@ function safely(build: () => Segment): Segment[] {
   }
 }
 
-export function buildSegments(snap: Snapshot, effort: string | null, now: number): Segment[] {
+export function buildSegments(snap: Snapshot, effort: string | null, now: number, samples: readonly Sample[] = []): Segment[] {
   const out: Segment[] = []
   const { repo, model, contextPercent, costUsd } = snap
   if (repo) out.push(...safely(() => repoSegment(repo)))
   if (model) out.push(...safely(() => modelSegment(model, effort)))
   if (contextPercent !== undefined && Number.isFinite(contextPercent)) out.push(...safely(() => contextSegment(contextPercent)))
   try {
-    for (const w of visibleWindows(snap.windows, now)) out.push(...safely(() => windowSegment(w, now)))
+    for (const w of visibleWindows(snap.windows, now)) out.push(...safely(() => windowSegment(w, now, samples)))
   } catch {
     // an unreadable window list hides the windows only
   }

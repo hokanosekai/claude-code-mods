@@ -34,6 +34,21 @@ describe('better-line', () => {
     await ui.unmount()
   })
 
+  test('measurements build the 5h history: the ETA shows once 5 minutes of rise are known', async ($, on) => {
+    const { clock } = engine(on, world())
+    await start($)
+    const ui = await mount($)
+    const limit = (pct: number) => [{ kind: 'five_hour', percentUsed: pct, resetsAt: at(2 * HOUR + 45 * MIN) }]
+    await measure($, limit(60), 1, 14)
+    expect(await line(ui)).not.toContain('⚠')
+    await clock.advance(10 * MIN)
+    await measure($, limit(70), 1, 14)
+    expect(await line(ui)).toContain('70% ⚠5m ↻2h35') // from the 10 % read at start: 6 points/min, 30 left
+    await measure($, limit(5), 1, 14) // the window reset: history starts over
+    expect(await line(ui)).not.toContain('⚠')
+    await ui.unmount()
+  })
+
   test('yields the band to a survey', async ($, on) => {
     engine(on, world())
     await start($)

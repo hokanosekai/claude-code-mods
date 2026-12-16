@@ -7,7 +7,7 @@ export const SEPARATOR = '   '
 
 // Drop steps, applied in this order while the line is wider than the terminal.
 // Context and branch carry no step: they never drop.
-export const DROP = { week: 1, cost: 2, effort: 3, repoName: 4, fiveHourReset: 5 } as const
+export const DROP = { week: 1, cost: 2, effort: 3, repoName: 4, eta: 5, fiveHourReset: 6 } as const
 const LAST_STEP = Math.max(...Object.values(DROP))
 
 export function segmentText(s: Segment): string {

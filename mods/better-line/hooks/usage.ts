@@ -1,5 +1,5 @@
 // Kept from usage-meter (hamzafer/claude-code-mods, MIT): bars, colours, countdown, window filtering.
-import type { UsageWindow } from '../types'
+import type { Sample, UsageWindow } from '../types'
 
 export const CELLS = 4
 const BLOCKS = '▁▂▃▄▅▆▇█'
@@ -53,4 +53,32 @@ export function visibleWindows(windows: readonly UsageWindow[], now: number): Us
   return windows
     .filter(w => KINDS.includes(w.kind) && Number.isFinite(w.percentUsed) && !isStale(w, now))
     .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind))
+}
+
+const SAMPLE_SPAN_MS = 30 * 60_000
+const SAMPLE_CAP = 120
+const ETA_MIN_SPAN_MS = 5 * 60_000
+
+// The 5h readings of the last ~30 min; a new reset time or a lower percent starts the buffer over.
+export function addSample(samples: readonly Sample[], windows: readonly UsageWindow[], now: number): Sample[] {
+  const w = windows.find(x => x.kind === 'five_hour')
+  if (!w || !Number.isFinite(w.percentUsed)) return [...samples]
+  const last = samples[samples.length - 1]
+  const fresh = last && last.resetsAt === w.resetsAt && last.pct <= w.percentUsed ? samples : []
+  return [...fresh, { t: now, pct: w.percentUsed, resetsAt: w.resetsAt }]
+    .filter(s => now - s.t <= SAMPLE_SPAN_MS)
+    .slice(-SAMPLE_CAP)
+}
+
+// Ms until the 5h window hits 100 % at the recent slope; null without 5 min of history,
+// without a rise, or when the reset comes first.
+export function projectEta(samples: readonly Sample[], w: UsageWindow, now: number): number | null {
+  const first = samples[0]
+  const last = samples[samples.length - 1]
+  if (!first || !last || last.t - first.t < ETA_MIN_SPAN_MS) return null
+  const slope = (last.pct - first.pct) / (last.t - first.t)
+  if (!(slope > 0)) return null
+  const eta = (100 - w.percentUsed) / slope
+  const resetMs = resetTime(w)
+  return resetMs > 0 && now + eta < resetMs ? eta : null
 }

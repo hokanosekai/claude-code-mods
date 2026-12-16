@@ -3,12 +3,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, Timer } from 'claude-code'
 
-import type { Snapshot } from '../types'
+import type { Sample, Snapshot } from '../types'
 import { SEPARATOR, fit } from './layout'
 import type { Part, Segment } from './layout'
 import { buildSegments } from './segments'
 import { readUsage, refresh, refreshRepo } from './sources'
 import type { Report } from './sources'
+import { addSample } from './usage'
 
 const TICK_MS = 30_000
 
@@ -16,6 +17,7 @@ const TICK_MS = 30_000
 const snapshot = atom({ plugin: 'better-line', key: 'snapshot' } as const, { windows: [] } as Snapshot)
 const tick = atom({ plugin: 'better-line', key: 'tick' } as const, 0)
 const effort = atom({ plugin: 'better-line', key: 'effort' } as const, null as string | null)
+const samples = atom({ plugin: 'better-line', key: 'samples' } as const, [] as Sample[])
 
 // Each read of a field takes a ticket from its counter before it awaits and writes only if no newer
 // read or write took one since: a stale result (a slow load under a newer pulse or measurement) is dropped.
@@ -71,6 +73,13 @@ async function load($: EngineInterface) {
     ...(t.model === gen.model ? { model: next.model } : {}),
     ...(t.usage === gen.usage ? { windows: next.windows, contextPercent: next.contextPercent, costUsd: next.costUsd } : {}),
   }))
+  if (t.usage === gen.usage && next.windows.length > 0) await sample($, next.windows)
+}
+
+// Keeps the 5h readings the ETA is projected from.
+async function sample($: EngineInterface, windows: Snapshot['windows']) {
+  const now = await $.clock.now()
+  await update($, samples, list => addSample(list, windows, now))
 }
 
 // Every 30 s: the git state, and a redraw so the reset countdowns move.
@@ -146,6 +155,7 @@ export const register: Register = on => {
       const reading = readUsage(e)
       gen.usage++
       await update($, snapshot, snap => ({ ...snap, ...reading }))
+      await sample($, reading.windows)
     } catch {
       // the line keeps its last reading
     }
@@ -158,9 +168,10 @@ export const register: Register = on => {
       await read($, tick) // redraws on each tick
       const snap = await read($, snapshot)
       const level = await read($, effort)
+      const history = await read($, samples)
       if (e.props.hasSurvey) return rest
 
-      const segments = fit(buildSegments(snap, level, await $.clock.now()), e.props.bodyColumns - 2)
+      const segments = fit(buildSegments(snap, level, await $.clock.now(), history), e.props.bodyColumns - 2)
       if (segments.length === 0) return rest
 
       const { Box, Text } = $.ui.resolve(e)

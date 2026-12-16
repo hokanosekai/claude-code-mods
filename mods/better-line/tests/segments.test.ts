@@ -144,4 +144,23 @@ describe('segments', () => {
   test('nothing known: no segment', () => {
     expect(buildSegments({ windows: [] }, null, NOW)).toEqual([])
   })
+
+  test('the ETA sits between the percent and the reset, yellow, red under 30 min', () => {
+    const reset = at(2 * HOUR + 45 * MIN)
+    const w = [{ kind: 'five_hour', percentUsed: 62, resetsAt: reset }]
+    // 0.1 point/min: 38 points left = 380 min is too late; 0.5 point/min = 76 min
+    const rising = (rate: number) => [
+      { t: NOW - 10 * MIN, pct: 62 - 10 * rate, resetsAt: reset },
+      { t: NOW, pct: 62, resetsAt: reset },
+    ]
+    const segs = buildSegments(snap({ windows: w }), null, NOW, rising(0.5))
+    expect(lineText(segs)).toContain('62% ⚠1h16 ↻2h45')
+    const eta = segs.find(s => s.id === '5h')!.parts.find(p => p.id === 'eta')!
+    expect(eta.color).toBe('yellow')
+    expect(eta.drop).toBe(DROP.eta)
+    const soon = buildSegments(snap({ windows: [{ ...w[0]!, percentUsed: 62 }] }), null, NOW, rising(1.5))
+    expect(part(soon, '5h', 3)?.color).toBe('red') // 25 min
+    expect(lineText(buildSegments(snap({ windows: w }), null, NOW, rising(0.1)))).not.toContain('⚠')
+    expect(lineText(buildSegments(snap({ windows: w }), null, NOW))).not.toContain('⚠')
+  })
 })
