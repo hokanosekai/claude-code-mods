@@ -4,7 +4,7 @@ import { resetExiting } from '../hooks/exit'
 import { exitIfIdle, noteTurn, resetIdle, touchIdle } from '../hooks/idle'
 import { resetStarted } from '../hooks/lifecycle'
 import { armTicker, stopTicker } from '../hooks/status'
-import { cfg, live, NOW, put, setup } from './crew-world'
+import { cfg, live, NOW, put, putLead, setup } from './crew-world'
 import { port } from './harness'
 
 const ME1 = { pid: 1000, procStart: 'file:1000', sessionId: 's1', address: '' }
@@ -60,6 +60,38 @@ describe('exitIfIdle', () => {
     w.now += 119 * MIN
     await exitIfIdle($, c(120))
     expect(w.commands).toBeUndefined()
+    fresh()
+  })
+  test('the lead is never idle-closed, even on an ephemeral entry', async () => {
+    fresh()
+    const w = setup()
+    eph(w)
+    putLead(w, ME1)
+    const $ = port(w)
+    await touchIdle($)
+    w.now += 1440 * MIN
+    await exitIfIdle($, c(1))
+    expect(w.commands).toBeUndefined()
+    fresh()
+  })
+  test('a subagent still running after the main turn keeps the session busy', async () => {
+    fresh()
+    const w = setup()
+    eph(w)
+    const $ = port(w)
+    await noteTurn($, 'start', {})
+    await noteTurn($, 'start', { agentId: 'bg' })
+    await noteTurn($, 'complete', {})
+    w.now += 500 * MIN
+    await exitIfIdle($, c(120))
+    expect(w.commands).toBeUndefined()
+    await noteTurn($, 'complete', { agentId: 'bg' })
+    w.now += 119 * MIN
+    await exitIfIdle($, c(120))
+    expect(w.commands).toBeUndefined()
+    w.now += 1 * MIN
+    await exitIfIdle($, c(120))
+    expect(w.commands).toEqual([{ command: 'exit' }])
     fresh()
   })
   test('a subagent turn counts as activity but does not make the main loop busy', async () => {
