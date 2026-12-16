@@ -37,9 +37,39 @@ describe('tools', () => {
     expect((await call(w, 'crew_spawn', { ...GOOD, brief: 'a'.repeat(8001) })).text).toContain('too long')
     expect((await call(w, 'crew_spawn', { ...GOOD, cwd: 'x'.repeat(4097) })).text).toContain('too long')
     expect((await call(w, 'crew_spawn', { ...GOOD, cwd: 'rel' })).text).toContain('absolute')
-    expect((await call(w, 'crew_spawn', { scope: 'x-a' })).text).toContain('cwd is required')
+    expect((await call(w, 'crew_spawn', { scope: 'x-a' })).text).toBe('crew: x- needs cwd (or set [defaults] scratch)')
     expect((await call(w, 'crew_spawn', 'nope')).isError).toBe(true)
     expect(w.execs.filter((a) => a[2] === 'launch')).toEqual([])
+  })
+
+  test('crew_spawn: an x- name without cwd runs in the scratch folder', async () => {
+    const w = setup()
+    putLead(w, ME)
+    const c = cfg({ scratch: '/scratch' })
+    w.stats!.set('/scratch', { kind: 'dir' })
+    w.files.set('/home/u/.claude.json', JSON.stringify({ projects: { '/scratch': { hasTrustDialogAccepted: true } } }))
+    const r = await call(w, 'crew_spawn', { scope: 'x-a', brief: 'look' }, c)
+    expect(r).toEqual({ text: '<data>x-a</data> started (kitty)' })
+    expect(entryOf(w, 'x-a')).toMatchObject({ kind: 'ephemeral', cwd: '/scratch' })
+  })
+
+  test('crew_spawn: the scratch folder needs no .git and no root, but must be trusted and exist', async () => {
+    const w = setup()
+    putLead(w, ME)
+    const c = cfg({ scratch: '/scratch' })
+    expect((await call(w, 'crew_spawn', { scope: 'x-a', brief: 'b' }, c)).text).toContain('/scratch is not a directory')
+    w.stats!.set('/scratch', { kind: 'dir' })
+    expect((await call(w, 'crew_spawn', { scope: 'x-a', brief: 'b' }, c)).text).toBe('crew: <data>open claude once in /scratch first (folder not trusted yet)</data>')
+    expect(entryOf(w, 'x-a')).toBeUndefined()
+  })
+
+  test('crew_spawn: an explicit cwd still wins and keeps the git and roots rules', async () => {
+    const w = setup()
+    putLead(w, ME)
+    const c = cfg({ scratch: '/scratch' })
+    w.stats!.set('/scratch', { kind: 'dir' })
+    expect((await call(w, 'crew_spawn', { ...GOOD, cwd: '/scratch' }, c)).text).toContain('outside roots')
+    expect((await call(w, 'crew_spawn', GOOD, c)).text).toBe('<data>x-a</data> started (kitty)')
   })
 
   test('crew_spawn: agent and model must appear in a configured scope', async () => {

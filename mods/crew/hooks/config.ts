@@ -20,6 +20,7 @@ export type Config = {
   command: string[]
   backend: 'auto' | 'kitty' | 'tmux' | 'window'
   roots: string[]
+  scratch?: string // folder for x- sessions started without a cwd: absolute, not bound to roots or git
   maxSessions: number
   maxWakesPerMin: number
   pairLimit: number // messages per ordered pair per sliding hour
@@ -139,7 +140,7 @@ class Ctx {
 
 function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
   const P = 'defaults'
-  c.unknown(d, P, ['command', 'backend', 'roots', 'max_sessions', 'max_wakes_per_min', 'pair_limit', 'protocol_check', 'auto_lead', 'env_drop'])
+  c.unknown(d, P, ['command', 'backend', 'roots', 'scratch', 'max_sessions', 'max_wakes_per_min', 'pair_limit', 'protocol_check', 'auto_lead', 'env_drop'])
   const out: Omit<Config, 'scopes'> = { ...DEFAULTS, roots: [home] }
   const command = c.strs(d, 'command', P)
   if (command) {
@@ -163,6 +164,13 @@ function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
     else if (abs.some((r) => normalize(r) === '/')) c.err(`${P}.roots must not contain "/"`)
     else if (abs.length === 0) c.err(`${P}.roots must not be empty`)
     else out.roots = abs.map(normalize)
+  }
+  const scratch = c.str(d, 'scratch', P)
+  if (scratch !== undefined) {
+    const abs = expandHome(scratch, home)
+    if (!abs.startsWith('/')) c.err(`${P}.scratch must be an absolute path`)
+    else if (normalize(abs) === '/') c.err(`${P}.scratch must not be "/"`)
+    else out.scratch = normalize(abs)
   }
   out.maxSessions = c.int(d, 'max_sessions', P, 1, 64) ?? out.maxSessions
   out.maxWakesPerMin = c.int(d, 'max_wakes_per_min', P, 0, 60) ?? out.maxWakesPerMin

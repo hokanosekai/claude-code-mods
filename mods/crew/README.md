@@ -63,6 +63,7 @@ Location, first match wins:
 |-----|---------|---------|
 | `command` | `["claude"]` | Binary and fixed arguments. A bare name is looked up on `PATH`. The forbidden arguments below apply |
 | `backend` | `"auto"` | `auto`, `kitty`, `tmux` or `window` |
+| `scratch` | none | Folder where an `x-` session runs when started without `cwd`, for research-only work. Absolute or `~/...`, must exist and be a directory; not required to be a git checkout or under `roots`. Suggested: `~/.local/state/claude-crew/scratch` (create it, and open `claude` in it once so it is trusted). A tool call is refused on an untrusted scratch like on any untrusted folder |
 | `roots` | `["~"]` (your home) | Absolute paths (or `~/...`) every scope folder must sit under. `/` is refused. A folder is compared by its resolved real path, so if a root is itself a symlink, list the real path |
 | `max_sessions` | `8` | Cap on running plus starting sessions, 1 to 64 |
 | `max_wakes_per_min` | `3` | 0 to 60. Cap on automatic wakes of stopped scopes per minute (see Messaging) |
@@ -145,7 +146,7 @@ Refused with an error at the offending line: quoted keys, multi-line strings, fl
 | Command | Effect |
 |---------|--------|
 | `/crew up [scope\|@group...] [--dry-run]` | Start the named scopes, every scope of a `@group`, or every `autostart` one. An unknown group is an error that lists the groups. `--dry-run` prints the launch line and the backend, starts nothing |
-| `/crew spawn <scope> [--cwd <path>] [--brief <text...>] [--dry-run]` | Start one scope. For a configured scope, `--brief` adds text after its brief. An ephemeral `x-` scope needs `--cwd` and `--brief`, and only the lead can start it. `--brief` takes the rest of the line, so put other flags before it |
+| `/crew spawn <scope> [--cwd <path>] [--brief <text...>] [--dry-run]` | Start one scope. For a configured scope, `--brief` adds text after its brief. An ephemeral `x-` scope needs `--brief` and `--cwd` (or `[defaults] scratch`), and only the lead can start it. `--brief` takes the rest of the line, so put other flags before it |
 | `/crew down [scope...\|--all]` | Close sessions. `--all` is refused from a session crew started |
 | `/crew ls` | Lead, session count against the cap, a table of scope, state, backend, group, age, notes, and a "paused pairs" block when a pair hit its limit |
 | `/crew lead [--take]` | Show the lead. Without a lead, you become it. `--take` takes it over |
@@ -163,7 +164,7 @@ Claude gets three tools. Results come back wrapped in `<data>` tags, as text to 
 
 | Tool | Who | Effect |
 |------|-----|--------|
-| `crew_spawn` | lead only | Start every scope of a group (`scope` = `@group`, nothing else), or a configured scope by name (`scope`, optional `brief` appended to its configured one) or an ephemeral session. Ephemeral arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout), `brief`, optional `agent`, `model` |
+| `crew_spawn` | lead only | Start every scope of a group (`scope` = `@group`, nothing else), or a configured scope by name (`scope`, optional `brief` appended to its configured one) or an ephemeral session. Ephemeral arguments: `scope` (`x-<slug>`), `cwd` (absolute, a git checkout; optional when `[defaults] scratch` is set), `brief`, optional `agent`, `model` |
 | `crew_close` | lead: any session. Others: the ephemerals they started | Same two-phase close as `/crew down`. Never your own session |
 | `crew_list` | any crew session | The lead: lead, count, cap, sessions, and the configured scopes with a running flag. Other crew sessions: the lead state and each scope with state, group and first line of its brief (no pids, folders or notes). A session that is neither the lead nor a scope is refused |
 

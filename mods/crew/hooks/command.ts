@@ -6,7 +6,7 @@ import { me } from './identity'
 import { leadOf, takeLead } from './lead'
 import { quote, shellKind } from './quote'
 import { isMine, KEY, pausedUntil, type Entry, type Owner } from './registry'
-import { spawn, type SpawnReq } from './spawn'
+import { NEEDS_CWD, spawn, type SpawnReq } from './spawn'
 import { listEntries } from './store'
 
 type Cmd = 'up' | 'spawn' | 'down' | 'ls' | 'lead' | 'doctor'
@@ -182,11 +182,11 @@ async function doSpawn($: any, cfg: Config, name: string, f: Flags, now: number)
   if (typeof who === 'string') return `${name}: ${who}`
   const lead = await leadOf($, now)
   if (!lead || !isMine(lead, who.owner)) return `${name}: only the lead can start ephemeral sessions (run /crew lead --take)`
-  if (f.cwd === undefined) return `${name}: an ephemeral session needs --cwd`
+  if (f.cwd === undefined && cfg.scratch === undefined) return `${name}: ${NEEDS_CWD}`
   if (f.brief === undefined) return `${name}: an ephemeral session needs --brief`
   const out = await spawn(
     $, cfg,
-    { scope: name, kind: 'ephemeral', cwd: f.cwd, brief: f.brief, group: 'x', args: [], env: {}, spawnedBy: by, ...(spawner ? { spawner } : {}), via: 'command' },
+    { scope: name, kind: 'ephemeral', cwd: f.cwd ?? cfg.scratch!, ...(f.cwd === undefined ? { scratch: true } : {}), brief: f.brief, group: 'x', args: [], env: {}, spawnedBy: by, ...(spawner ? { spawner } : {}), via: 'command' },
     { dryRun: f.dryRun === true, now },
   )
   if (!out.ok) return `${name}: ${bare(out.message)}`

@@ -12,6 +12,7 @@ export type SpawnReq = {
   scope: string
   kind: 'durable' | 'ephemeral'
   cwd: string
+  scratch?: boolean // cwd is the configured scratch folder: no roots, no .git check
   brief: string
   group: string
   agent?: string
@@ -26,6 +27,8 @@ export type SpawnOut =
   | { ok: true; scope: string; backend: string; note?: string; trustWait: boolean }
   | { ok: true; dryRun: string[]; backend: string }
   | { ok: false; message: string }
+
+export const NEEDS_CWD = 'x- needs cwd (or set [defaults] scratch)'
 
 const claudeCache = new Map<string, string>()
 
@@ -150,8 +153,8 @@ export async function spawn($: any, cfg: Config, req: SpawnReq, opts: { dryRun: 
   const st = await statOf($, req.cwd)
   if (st === null || st.kind !== 'dir' || !st.realPath) return fail(`${req.cwd} is not a directory`)
   const cwd = st.realPath
-  if (!underRoots(cwd, cfg.roots)) return fail(`${req.cwd} is outside roots`)
-  if (kind === 'ephemeral' && (await statOf($, `${cwd}/.git`)) === null) return fail(`${req.cwd} is not a git checkout (no .git)`)
+  if (!req.scratch && !underRoots(cwd, cfg.roots)) return fail(`${req.cwd} is outside roots`)
+  if (kind === 'ephemeral' && !req.scratch && (await statOf($, `${cwd}/.git`)) === null) return fail(`${req.cwd} is not a git checkout (no .git)`)
 
   const trusted = await isTrusted($, cwd)
   if (!trusted && req.via !== 'command') return fail(`open claude once in ${req.cwd} first (folder not trusted yet)`)

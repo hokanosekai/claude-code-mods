@@ -155,6 +155,19 @@ describe('helpers', () => {
   })
 })
 
+describe('loadConfig scratch', () => {
+  test('absent by default, ~ expanded and normalized, may sit outside roots', () => {
+    expect(good(null).scratch).toBeUndefined()
+    expect(good('[defaults]\nscratch = "~/.local/state/claude-crew/scratch"').scratch).toBe('/home/u/.local/state/claude-crew/scratch')
+    expect(good('[defaults]\nroots = ["/work"]\nscratch = "/tmp/s/../scratch"').scratch).toBe('/tmp/scratch')
+  })
+  test('refused when relative, root, or not a string', () => {
+    has('[defaults]\nscratch = "rel"', 'defaults.scratch must be an absolute path')
+    has('[defaults]\nscratch = "/"', 'defaults.scratch must not be "/"')
+    has('[defaults]\nscratch = 3', 'defaults.scratch must be a string')
+  })
+})
+
 describe('loadConfig v0.2 keys', () => {
   test('pair_limit and protocol_check', () => {
     const c = good('[defaults]\npair_limit = 5\nprotocol_check = "strict"')

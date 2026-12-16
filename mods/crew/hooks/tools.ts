@@ -6,7 +6,7 @@ import { directoryRows, leadState, reachable } from './directory'
 import { me } from './identity'
 import { leadOf } from './lead'
 import { isMine, type Owner } from './registry'
-import { spawn } from './spawn'
+import { NEEDS_CWD, spawn } from './spawn'
 import { listEntries } from './store'
 
 type Out = { text: string; isError?: boolean }
@@ -16,12 +16,12 @@ export const TOOLS: { name: string; description: string; inputSchema: object }[]
   {
     name: 'crew_spawn',
     description:
-      'Lead only. Start a crew session. `@group` starts every configured scope of that group. A configured scope (see "configured" in crew_list) is started by name alone, with an optional brief appended to its configured one; its cwd, agent and model come from crew.toml and cannot be set here. An ephemeral session (scope name starting with x-) needs cwd, a trusted git checkout under the configured roots, and a brief, handed to the new session as its first prompt.',
+      'Lead only. Start a crew session. `@group` starts every configured scope of that group. A configured scope (see "configured" in crew_list) is started by name alone, with an optional brief appended to its configured one; its cwd, agent and model come from crew.toml and cannot be set here. An ephemeral session (scope name starting with x-) needs a brief, handed to the new session as its first prompt, and a cwd: a trusted git checkout under the configured roots. Without cwd it runs in the scratch folder when crew.toml sets `[defaults] scratch` (a plain trusted folder, for research-only work), else the call is refused.',
     inputSchema: {
       type: 'object',
       properties: {
         scope: { type: 'string', description: 'a configured scope name, @<group>, or an ephemeral name x-<slug>', maxLength: 32 },
-        cwd: { type: 'string', description: 'required for x- names, forbidden for configured scopes: absolute path of a git checkout', maxLength: 4096 },
+        cwd: { type: 'string', description: 'x- names only (forbidden for configured scopes): absolute path of a git checkout; optional when crew.toml sets a scratch folder', maxLength: 4096 },
         brief: { type: 'string', description: 'required for x- names (first prompt of the new session); optional for configured scopes (appended to the configured brief)', maxLength: 8000 },
         agent: { type: 'string', description: 'x- names only' },
         model: { type: 'string', description: 'x- names only' },
@@ -76,9 +76,9 @@ async function toolSpawn($: any, input: unknown, ctx: Ctx & { cfg: Config }): Pr
   } else if (!EPHEMERAL.test(f.scope)) {
     return err(`unknown scope ${f.scope} (configured: ${Object.keys(ctx.cfg.scopes).join(', ')}; ephemeral names start with x-)`)
   } else {
-    if (f.cwd === undefined) return err('cwd is required')
+    if (f.cwd === undefined && ctx.cfg.scratch === undefined) return err(NEEDS_CWD)
     if (f.brief === undefined) return err('brief is required')
-    if (!f.cwd.startsWith('/')) return err('cwd must be an absolute path')
+    if (f.cwd !== undefined && !f.cwd.startsWith('/')) return err('cwd must be an absolute path')
   }
   let owner: Owner
   try {
@@ -117,7 +117,7 @@ async function toolSpawn($: any, input: unknown, ctx: Ctx & { cfg: Config }): Pr
   const out = await spawn(
     $, ctx.cfg,
     {
-      scope: f.scope, kind: 'ephemeral', cwd: f.cwd!, brief: f.brief!, group: 'x',
+      scope: f.scope, kind: 'ephemeral', cwd: f.cwd ?? ctx.cfg.scratch!, ...(f.cwd === undefined ? { scratch: true } : {}), brief: f.brief!, group: 'x',
       ...(f.agent !== undefined ? { agent: f.agent } : {}), ...(f.model !== undefined ? { model: f.model } : {}),
       args: [], env: {}, spawnedBy: mine ?? 'user', ...(mine !== undefined ? { spawner: { pid: owner.pid, procStart: owner.procStart } } : {}), via: 'tool',
     },
