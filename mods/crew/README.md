@@ -65,6 +65,7 @@ Location, first match wins:
 | `backend` | `"auto"` | `auto`, `kitty`, `tmux` or `window` |
 | `scratch` | none | Folder where an `x-` session runs when started without `cwd`, for research-only work. Absolute or `~/...`, must exist and be a directory; not required to be a git checkout or under `roots`. Suggested: `~/.local/state/claude-crew/scratch` (create it, and open `claude` in it once so it is trusted). A tool call is refused on an untrusted scratch like on any untrusted folder |
 | `roots` | `["~"]` (your home) | Absolute paths (or `~/...`) every scope folder must sit under. `/` is refused. A folder is compared by its resolved real path, so if a root is itself a symlink, list the real path |
+| `ephemeral_idle_min` | `120` | An `x-` session that completed or started no turn for this many minutes, and is not mid-turn, ends itself (the same `/exit` as a requested close). `0` disables, range 0 to 1440. Configured scopes and the lead are never closed this way. The clock is in memory and restarts with the session |
 | `max_sessions` | `8` | Cap on running plus starting sessions, 1 to 64 |
 | `max_wakes_per_min` | `3` | 0 to 60. Cap on automatic wakes of stopped scopes per minute (see Messaging) |
 | `pair_limit` | `30` | 1 to 1000. Messages per sender-to-target pair per sliding hour, then the pair is paused |

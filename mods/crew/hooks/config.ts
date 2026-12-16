@@ -22,6 +22,7 @@ export type Config = {
   roots: string[]
   scratch?: string // folder for x- sessions started without a cwd: absolute, not bound to roots or git
   maxSessions: number
+  ephemeralIdleMin: number // x- sessions with no turn for this long end themselves; 0 disables
   maxWakesPerMin: number
   pairLimit: number // messages per ordered pair per sliding hour
   protocolCheck: 'off' | 'warn' | 'strict'
@@ -42,6 +43,7 @@ export const DEFAULTS: Omit<Config, 'scopes' | 'roots'> = {
   command: ['claude'],
   backend: 'auto',
   maxSessions: 8,
+  ephemeralIdleMin: 120,
   maxWakesPerMin: 3,
   autoLead: false,
   envDrop: [],
@@ -140,7 +142,7 @@ class Ctx {
 
 function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
   const P = 'defaults'
-  c.unknown(d, P, ['command', 'backend', 'roots', 'scratch', 'max_sessions', 'max_wakes_per_min', 'pair_limit', 'protocol_check', 'auto_lead', 'env_drop'])
+  c.unknown(d, P, ['command', 'backend', 'roots', 'scratch', 'ephemeral_idle_min', 'max_sessions', 'max_wakes_per_min', 'pair_limit', 'protocol_check', 'auto_lead', 'env_drop'])
   const out: Omit<Config, 'scopes'> = { ...DEFAULTS, roots: [home] }
   const command = c.strs(d, 'command', P)
   if (command) {
@@ -172,6 +174,7 @@ function buildDefaults(c: Ctx, d: Table, home: string): Omit<Config, 'scopes'> {
     else if (normalize(abs) === '/') c.err(`${P}.scratch must not be "/"`)
     else out.scratch = normalize(abs)
   }
+  out.ephemeralIdleMin = c.int(d, 'ephemeral_idle_min', P, 0, 1440) ?? out.ephemeralIdleMin
   out.maxSessions = c.int(d, 'max_sessions', P, 1, 64) ?? out.maxSessions
   out.maxWakesPerMin = c.int(d, 'max_wakes_per_min', P, 0, 60) ?? out.maxWakesPerMin
   out.pairLimit = c.int(d, 'pair_limit', P, 1, 1000) ?? out.pairLimit

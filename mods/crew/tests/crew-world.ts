@@ -11,7 +11,7 @@ const scope = (name: string, over: Partial<ScopeConf> = {}): ScopeConf => ({
   name, cwd: `/work/${name}`, brief: `brief of ${name}`, group: 'g', args: [], env: {}, acceptFrom: [], wake: 'auto', autostart: true, ...over,
 })
 export const cfg = (over: Partial<Config> = {}): Config => ({
-  command: ['/usr/bin/claude'], backend: 'auto', roots: ['/work'], maxSessions: 8, maxWakesPerMin: 3, pairLimit: 30, protocolCheck: 'warn', protocol: null, autoLead: true, envDrop: [],
+  command: ['/usr/bin/claude'], backend: 'auto', roots: ['/work'], maxSessions: 8, ephemeralIdleMin: 120, maxWakesPerMin: 3, pairLimit: 30, protocolCheck: 'warn', protocol: null, autoLead: true, envDrop: [],
   scopes: { infra: scope('infra'), web: scope('web'), tools: scope('tools', { autostart: false }) }, ...over,
 })
 

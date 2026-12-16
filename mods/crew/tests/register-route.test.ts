@@ -26,6 +26,8 @@ test('session.send is wired and prompt.compose is not', () => {
   const m = hooks()
   expect(m.has('session.send')).toBe(true)
   expect(m.has('prompt.compose')).toBe(false)
+  expect(m.has('turn.start')).toBe(true)
+  expect(m.has('turn.complete')).toBe(true)
 })
 
 test('a send to a crew-looking name is refused when routing cannot run, a foreign one is forwarded once', async () => {

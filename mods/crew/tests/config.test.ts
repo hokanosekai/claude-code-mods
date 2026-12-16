@@ -168,6 +168,17 @@ describe('loadConfig scratch', () => {
   })
 })
 
+describe('loadConfig ephemeral_idle_min', () => {
+  test('defaults to 120, 0 disables, bounded to 0..1440', () => {
+    expect(good(null).ephemeralIdleMin).toBe(120)
+    expect(good('[defaults]\nephemeral_idle_min = 0').ephemeralIdleMin).toBe(0)
+    expect(good('[defaults]\nephemeral_idle_min = 1440').ephemeralIdleMin).toBe(1440)
+    has('[defaults]\nephemeral_idle_min = 1441', 'ephemeral_idle_min must be 0..1440')
+    has('[defaults]\nephemeral_idle_min = -1', 'ephemeral_idle_min must be 0..1440')
+    has('[defaults]\nephemeral_idle_min = "x"', 'ephemeral_idle_min must be an integer')
+  })
+})
+
 describe('loadConfig v0.2 keys', () => {
   test('pair_limit and protocol_check', () => {
     const c = good('[defaults]\npair_limit = 5\nprotocol_check = "strict"')

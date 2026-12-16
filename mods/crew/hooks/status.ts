@@ -1,7 +1,9 @@
 // The status line: one `crew` entry under the prompt, from the registry. Cheap by design: no ps, no liveness check.
 import { sessionFile } from './identity'
 import { getStarted } from './lifecycle'
+import type { Config } from './config'
 import { exitIfRequested } from './exit'
+import { exitIfIdle } from './idle'
 import { isMine, KEY, type Entry, type Lead, type Owner } from './registry'
 
 export const STATUS_MS = 20_000
@@ -46,11 +48,12 @@ export async function refreshStatus($: any): Promise<void> {
 
 // One interval per module: a second session.start (a /clear) replaces it, never stacks it.
 let ticker: { cancel: () => void } | null = null
-export function armTicker($: any): void {
+export function armTicker($: any, cfgOf?: () => Promise<Config | null>): void {
   ticker?.cancel()
   ticker = $.clock.every(STATUS_MS, () => {
     void refreshStatus($)
     void exitIfRequested($)
+    if (cfgOf) void cfgOf().then((cfg) => exitIfIdle($, cfg), () => {})
   })
 }
 export function stopTicker(): void {

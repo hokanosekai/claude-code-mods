@@ -3,6 +3,7 @@ import type { Register } from 'claude-code'
 
 import { runCrew, USER_ORIGINS } from './command'
 import { loadConfig, type Config } from './config'
+import { noteTurn, touchIdle } from './idle'
 import { onSessionEnd, onSessionStart } from './lifecycle'
 import { onSend } from './route'
 import { armTicker, refreshStatus, stopTicker } from './status'
@@ -61,7 +62,10 @@ async function startHook($: any, e: any, next: any): Promise<unknown> {
   try {
     const c = await loadCrew($)
     await onSessionStart($, e, c.cfg, c.now)
-    if (e.isInteractive !== false) armTicker($)
+    if (e.isInteractive !== false) {
+      armTicker($, async () => (await loadCrew($)).cfg)
+      await touchIdle($)
+    }
   } catch (err) {
     await logQuiet($, `crew: session start failed (${err instanceof Error ? err.message : err})`)
   }
@@ -130,10 +134,18 @@ export async function sendHook($: any, e: any, next: any): Promise<unknown> {
   }
 }
 
+// Activity only: the event always goes on untouched, whatever happens here.
+async function turnHook($: any, kind: 'start' | 'complete', e: any, next: any): Promise<unknown> {
+  await noteTurn($, kind, e)
+  return next(e)
+}
+
 export const register: Register = (on) => {
   on('session.start', (($: any, e: any, next: any) => startHook($, e, next)) as any)
   on('session.end', (($: any, e: any, next: any) => endHook($, e, next)) as any)
   on('session.send', (($: any, e: any, next: any) => sendHook($, e, next)) as any)
+  on('turn.start', (($: any, e: any, next: any) => turnHook($, 'start', e, next)) as any)
+  on('turn.complete', (($: any, e: any, next: any) => turnHook($, 'complete', e, next)) as any)
   on('command.run', { command: 'crew' }, (($: any, e: any) => commandHook($, e)) as any)
   // Names spelled out as literals: a static read sees exactly which tools are hooked.
   on('tool.run', { tool: 'mcp__crew__crew_spawn' }, (($: any, e: any, next: any) => toolHook($, e, next)) as any)

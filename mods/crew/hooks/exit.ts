@@ -7,7 +7,20 @@ import { isMine, KEY, type Entry } from './registry'
 let exiting = false
 export const resetExiting = () => void (exiting = false)
 
-// Never throws. One attempt at a time: a failed run is logged and tried again on the next tick.
+// One attempt at a time: a failed run is logged and tried again on the next tick. Shared by the requested and idle closes.
+export async function runExit($: any, why?: string): Promise<void> {
+  if (exiting) return
+  exiting = true
+  try {
+    if (why) await $.ui.log(`crew: ${why}`)
+    await $.command.run({ command: 'exit' })
+  } catch (err) {
+    exiting = false
+    await $.ui.log(`crew: /exit did not run (${err instanceof Error ? err.message : err})`)
+  }
+}
+
+// Never throws.
 export async function exitIfRequested($: any): Promise<void> {
   if (exiting) return
   try {
@@ -17,13 +30,7 @@ export async function exitIfRequested($: any): Promise<void> {
     for (const k of keys) {
       const e = (await $.store.get(k)) as Entry | undefined
       if (e && e.state === 'live' && e.closeRequestedAt !== undefined && isMine(e, o)) {
-        exiting = true
-        try {
-          await $.command.run({ command: 'exit' })
-        } catch (err) {
-          exiting = false
-          await $.ui.log(`crew: close requested but /exit did not run (${err instanceof Error ? err.message : err})`)
-        }
+        await runExit($)
         return
       }
     }
