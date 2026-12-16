@@ -1,6 +1,6 @@
 {
   "name": "better-line",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One status line above the prompt: repo and branch, model and effort, context, 5-hour and 7-day plan usage, session cost.",
   "author": {
     "name": "Hokanosekai",
