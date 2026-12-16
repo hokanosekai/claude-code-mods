@@ -2,7 +2,6 @@
 import type { Register } from 'claude-code'
 
 import { runCrew, USER_ORIGINS } from './command'
-import { onCompose } from './compose'
 import { loadConfig, type Config } from './config'
 import { onSessionEnd, onSessionStart } from './lifecycle'
 import { onSend } from './route'
@@ -131,22 +130,10 @@ export async function sendHook($: any, e: any, next: any): Promise<unknown> {
   }
 }
 
-export async function composeHook($: any, e: any, next: any): Promise<unknown> {
-  let p: Promise<unknown> | undefined
-  const once = (x: any) => (p ??= Promise.resolve(next(x)))
-  try {
-    return await onCompose($, e, once, await loadCrew($))
-  } catch (err) {
-    await logQuiet($, `crew: prompt section failed (${err instanceof Error ? err.message : err})`)
-    return once(e)
-  }
-}
-
 export const register: Register = (on) => {
   on('session.start', (($: any, e: any, next: any) => startHook($, e, next)) as any)
   on('session.end', (($: any, e: any, next: any) => endHook($, e, next)) as any)
   on('session.send', (($: any, e: any, next: any) => sendHook($, e, next)) as any)
-  on('prompt.compose', (($: any, e: any, next: any) => composeHook($, e, next)) as any)
   on('command.run', { command: 'crew' }, (($: any, e: any) => commandHook($, e)) as any)
   // Names spelled out as literals: a static read sees exactly which tools are hooked.
   on('tool.run', { tool: 'mcp__crew__crew_spawn' }, (($: any, e: any, next: any) => toolHook($, e, next)) as any)

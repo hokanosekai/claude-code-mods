@@ -25,7 +25,7 @@ export async function ownerOf($: any): Promise<Owner> {
   return p
 }
 
-// The brief, then who the peers are, computed now: a prompt.compose section can be filtered out by an org guard.
+// The brief, then who the peers are, computed now.
 async function withPeers($: any, owner: Owner, brief: string, scope: string, cfg: Config | null, now: number): Promise<string> {
   if (cfg === null) return brief
   try {

@@ -90,7 +90,7 @@ Names are lowercase slugs: `a-z`, `0-9`, `-`, 2 to 32 characters, starting with 
 
 ### `[protocol]`
 
-Optional. Text added to (or replacing) the protocol pointer in the prompt of every crew session.
+Optional. Accepted so an existing `crew.toml` keeps loading, but ignored since 0.2.1: crew no longer adds a prompt section.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -185,9 +185,7 @@ If routing itself fails (store error), a send to anything slug-shaped, `lead`, a
 
 Sends made by other plugins (origin `plugin`) are not routed or policed by crew: only the model's own SendMessage calls are.
 
-On Team and Enterprise logins the built-in guard `sec-default@builtin` skips every user mod's `prompt.compose`, so the section below may never reach a session (see the admin docs for mods). Two channels the guard does not filter carry the same facts: the first prompt of every session crew launches (the brief, then a short "Crew: you are scope ..." block with the peer list, cut to about 1500 characters), and the `crew_list` tool, open to every crew session in a read-only form (the lead, then the scopes whose `accept_from` admits the caller, with state, group and first line of its brief; the lead still gets the full view). The peer list in the launch brief and the prompt section is filtered the same way.
-
-Every registered session (and the lead) also gets one prompt section: who it is, a pointer to the shipped skill `/crew:crew-protocol`, and a directory of the lead, the configured scopes and live `x-` sessions with their state and the first line of their brief. It changes only when the crew changes.
+The peers directory reaches a session through two channels: the first prompt of every session crew launches (the brief, then a short "Crew: you are scope ..." block with the peer list, cut to about 1500 characters), and the `crew_list` tool, open to every crew session in a read-only form (the lead, then the scopes whose `accept_from` admits the caller, with state, group and first line of its brief; the lead still gets the full view). The peer list in the launch brief is filtered the same way. crew registers no `prompt.compose` hook: on Team and Enterprise logins the built-in guard `sec-default@builtin` skips it for every user mod.
 
 ## Terminal backends
 

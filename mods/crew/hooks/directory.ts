@@ -1,4 +1,4 @@
-// The crew directory as rows and lines, shared by the prompt section (compose.ts), the launch brief and crew_list.
+// The crew directory as rows and lines, shared by the launch brief and crew_list.
 import { mayReach, type Sender } from './access'
 import type { Config } from './config'
 import { isExpired, KEY, type Entry, type Lead } from './registry'

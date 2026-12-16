@@ -1,6 +1,6 @@
 import type { Register } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { composeHook, register, sendHook } from '../hooks/register'
+import { register, sendHook } from '../hooks/register'
 
 function hooks(): Map<string, Function> {
   const m = new Map<string, Function>()
@@ -22,10 +22,10 @@ const broken = () => {
   return { $, logs }
 }
 
-test('session.send and prompt.compose are wired', () => {
+test('session.send is wired and prompt.compose is not', () => {
   const m = hooks()
   expect(m.has('session.send')).toBe(true)
-  expect(m.has('prompt.compose')).toBe(true)
+  expect(m.has('prompt.compose')).toBe(false)
 })
 
 test('a send to a crew-looking name is refused when routing cannot run, a foreign one is forwarded once', async () => {
@@ -41,10 +41,10 @@ test('a send to a crew-looking name is refused when routing cannot run, a foreig
   expect(seen).toEqual([e])
 })
 
-test('a config that cannot load does not throw in either hook', async () => {
+test('a config that cannot load does not throw in the send hook', async () => {
   const { $ } = broken()
   const seen: unknown[] = []
-  const r = await composeHook($, { model: 'm' }, async (x: unknown) => (seen.push(x), { sections: [] }))
-  expect(r).toEqual({ sections: [] })
+  const e = { to: 'planner.v2', text: 'hi', origin: { kind: 'model' } }
+  expect(await sendHook($, e, async (x: unknown) => (seen.push(x), { isDelivered: true }))).toEqual({ isDelivered: true })
   expect(seen).toHaveLength(1)
 })
