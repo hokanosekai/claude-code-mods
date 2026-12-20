@@ -41,11 +41,15 @@ function posOf(pid: number): GridPt {
 }
 
 function select(pid: number | null): void {
+  const same = pid !== null && pid === selected
+  const top = panel.scrollTop
   selected = pid
   renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, () => select(null))
+  if (same) panel.scrollTop = top
 }
 
-function hud(connected: boolean): void {
+type Link = 'up' | 'down' | 'retrying' | 'unpaired'
+function hud(link: Link): void {
   const all = [...sessions.values()]
   $('c-sessions').textContent = `${all.length} session${all.length === 1 ? '' : 's'}`
   const agents = all.reduce((n, s) => n + s.agents.length, 0)
@@ -58,8 +62,9 @@ function hud(connected: boolean): void {
   const ce = $('corridor')
   ce.hidden = corridor.length === 0
   ce.textContent = `corridor: ${corridor.join(', ')}`
-  $('daemon').classList.toggle('down', !connected)
-  $('daemon-text').textContent = connected ? `daemon ${location.host}` : 'daemon unreachable, retrying'
+  $('daemon').classList.toggle('down', link !== 'up')
+  $('daemon-text').textContent =
+    link === 'up' ? `daemon ${location.host}` : link === 'unpaired' ? 'not paired: run "openspaced pair"' : link === 'retrying' ? 'daemon unreachable, retrying' : 'connecting'
 }
 
 function apply(p: Patch): void {
@@ -72,26 +77,68 @@ function apply(p: Patch): void {
   if (selected !== null) select(selected)
 }
 
-async function load(): Promise<void> {
-  const r = await fetch('/state')
-  if (!r.ok) return
-  const j = (await r.json()) as { sessions: SessionView[] }
-  sessions.clear()
-  for (const s of j.sessions) sessions.set(s.pid, s)
-  scene.sync(sessions.values(), scene.actors.size === 0)
-  if (selected !== null && !sessions.has(selected)) select(null)
+let loading = false
+let buffered: Patch[] = []
+let unpaired = false
+
+// Snapshot first, then the patches that arrived while it was loading.
+async function load(): Promise<boolean> {
+  loading = true
+  buffered = []
+  try {
+    const r = await fetch('/state')
+    unpaired = r.status === 401
+    if (!r.ok) return false
+    const j = (await r.json()) as { sessions: SessionView[] }
+    sessions.clear()
+    for (const s of j.sessions) sessions.set(s.pid, s)
+    scene.sync(sessions.values(), scene.actors.size === 0)
+    if (selected !== null && !sessions.has(selected)) select(null)
+    for (const p of buffered) apply(p)
+    return true
+  } catch {
+    return false
+  } finally {
+    loading = false
+    buffered = []
+  }
 }
 
+let delay = 1000
+let retryTimer: ReturnType<typeof setTimeout> | null = null
 function connect(): void {
   const es = new EventSource('/events')
   es.addEventListener('open', () => {
-    void load().then(() => hud(true))
+    delay = 1000
+    void load().then((ok) => hud(ok ? 'up' : unpaired ? 'unpaired' : 'down'))
   })
   es.addEventListener('patch', (ev) => {
-    apply(JSON.parse((ev as MessageEvent).data) as Patch)
-    hud(true)
+    let p: Patch
+    try {
+      p = JSON.parse((ev as MessageEvent).data) as Patch
+    } catch {
+      return
+    }
+    if (loading) buffered.push(p)
+    else {
+      apply(p)
+      hud('up')
+    }
   })
-  es.addEventListener('error', () => hud(false))
+  es.addEventListener('error', () => {
+    if (es.readyState !== EventSource.CLOSED) {
+      hud('retrying')
+      return
+    }
+    es.close()
+    if (retryTimer !== null) return
+    hud(unpaired ? 'unpaired' : 'retrying')
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      connect()
+    }, delay)
+    delay = Math.min(delay * 2, 15000)
+  })
 }
 
 const tags = new Map<string, HTMLSpanElement>()
@@ -136,5 +183,5 @@ setInterval(() => {
   renderLabels()
 }, 100)
 
-hud(false)
+hud('down')
 connect()

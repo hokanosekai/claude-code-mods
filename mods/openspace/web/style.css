@@ -6,6 +6,7 @@ body { margin: 0; background: #0f121b; color: #e9e6f2; font-family: system-ui, s
 .tag { position: absolute; transform: translate(-100%, -100%); white-space: nowrap; font: 600 14px ui-monospace, monospace; line-height: 1; padding: 4px 7px; border: 2px solid #07080d; border-radius: 4px; background: rgba(28, 26, 36, 0.88); color: #fff; }
 .tag.agent { font-size: 11px; padding: 3px 6px; background: rgba(255, 255, 255, 0.92); color: #1c1a24; }
 .tag.picked { background: #f4c430; color: #1c1a24; }
+.tag.picked::after { content: ''; position: absolute; top: 100%; right: 10px; margin-top: 2px; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 8px solid #f4c430; }
 .tag.stale { opacity: 0.55; }
 #hud { position: fixed; top: 16px; left: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: calc(100% - 420px); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: #181c2a; border: 3px solid #07080d; border-radius: 6px; }
