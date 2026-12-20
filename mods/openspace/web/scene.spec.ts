@@ -652,6 +652,96 @@ describe('meetings', () => {
   })
 })
 
+describe('floor renumbering', () => {
+  const at = (floor: number, over: Partial<SessionView> = {}) => sv(1, 5, { floor, repo: 'mono', ...over })
+  test('2 -> 1 of the same repo on the viewed floor: silent, no ride, seated where it was', () => {
+    const sc = new Scene()
+    sc.setView(2)
+    sc.sync([at(2)], true)
+    sc.sync([at(1)])
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.riding).toBeNull()
+    expect(a.path).toEqual([])
+    expect(a.pos).toEqual(seatSpots(5).stand)
+  })
+  test('a real move 0 -> 1 still rides', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([at(0)], true)
+    sc.sync([at(1)])
+    expect(sc.actors.get(1)!.riding).toBe(1)
+  })
+  test('a repo change between two repo floors rides', () => {
+    const sc = new Scene()
+    sc.setView(2)
+    sc.sync([at(2)], true)
+    sc.sync([at(1, { repo: 'infra' })])
+    expect(sc.actors.get(1)!.riding).toBe(1)
+  })
+  test('a spot taken keeps its place under the new floor key and the old key is free', () => {
+    const sc = new Scene()
+    sc.setView(2)
+    const s = (floor: number) => new Map([[1, sv(1, 5, { floor, repo: 'mono', status: 'working', tool: 'Read' })]])
+    let m = s(2)
+    sc.sync(m.values(), true)
+    sc.tick(m, 0, 0)
+    sc.tick(m, 5000, 5000)
+    const spot = sc.actors.get(1)!.spot
+    expect(spot).not.toBeNull()
+    m = s(1)
+    sc.sync(m.values())
+    sc.tick(m, 5100, 5100)
+    expect(sc.actors.get(1)!.spot).toBe(spot)
+    // another walker of the old floor 2 (renumbered from 3) can take the same kind of spot without a collision
+    const m2 = new Map([[1, m.get(1)!], [2, sv(2, 9, { floor: 2, repo: 'infra', status: 'working', tool: 'Read' })]])
+    sc.sync(m2.values(), true)
+    sc.tick(m2, 5200, 5200)
+    sc.tick(m2, 10_200, 10_200)
+    expect(sc.actors.get(2)!.spot).not.toBeNull()
+    expect(sc.actors.get(2)!.spot).not.toBe(sc.actors.get(1)!.spot)
+  })
+  test('a rider heading to a renumbered floor retargets without turning around', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([at(0)], true)
+    sc.sync([at(2)])
+    expect(sc.actors.get(1)!.riding).toBe(2)
+    sc.sync([at(1)])
+    const a = sc.actors.get(1)!
+    expect(a.riding).toBe(1)
+    expect(a.target).toEqual(LIFT_POS)
+  })
+  test('a subagent follows its owner silently', () => {
+    const ag = [{ id: 'a', type: 'Explore', desc: '', startedAt: 0 }]
+    const sc = new Scene()
+    sc.setView(2)
+    sc.sync([at(2, { agents: ag })], true)
+    sc.tick(new Map([[1, at(2, { agents: ag })]]), 0, 0)
+    sc.sync([at(1, { agents: ag })])
+    const h = sc.helpers.get('1:a')!
+    expect(h.floor).toBe(1)
+    expect(h.riding).toBeNull()
+  })
+  test('the meeting continues across a renumber', () => {
+    const mk = (floor: number) => sv(1, 0, { floor, repo: 'mono', status: 'working', tool: 'Agent', arrivedAt: 1, agents: [{ id: 'a0', type: 'Explore', desc: '', startedAt: 0 }, { id: 'a1', type: 'Explore', desc: '', startedAt: 1 }] })
+    const sc = new Scene()
+    sc.setView(2)
+    let m = new Map([[1, mk(2)]])
+    sc.sync(m.values(), true)
+    for (let i = 0; i < 50; i++) { sc.tick(m, i * 100, i * 100); sc.step(100) }
+    const slot = (sc as unknown as { meets: Map<number, { floor: number }> }).meets
+    expect(slot.get(1)?.floor).toBe(2)
+    m = new Map([[1, mk(1)]])
+    sc.sync(m.values())
+    for (let i = 50; i < 100; i++) { sc.tick(m, i * 100, i * 100); sc.step(100) }
+    expect(slot.get(1)?.floor).toBe(1)
+    const a = sc.actors.get(1)!
+    expect(a.riding).toBeNull()
+    expect(a.place).toBe('meeting')
+  })
+})
+
 describe('meetings, lifecycle', () => {
   const agents = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, type: 'Explore', desc: '', startedAt: i }))
   const mk = (pid: number, seat: number, over: object = {}) => sv(pid, seat, { status: 'working', tool: 'Agent', agents: agents(2), ...over })
@@ -688,8 +778,8 @@ describe('meetings, lifecycle', () => {
     const m = new Map([[1, mk(1, 0)]])
     sc.sync(m.values(), true)
     run(sc, m, 0, 100)
-    const priv = sc as unknown as { taken: Set<string>; go: (w: unknown, want: string) => void }
-    SPOTS.forEach((s, i) => { if (s.kind === 'read') priv.taken.add(`0:${i}`) })
+    const priv = sc as unknown as { taken: Map<string, unknown>; go: (w: unknown, want: string) => void }
+    SPOTS.forEach((s, i) => { if (s.kind === 'read') priv.taken.set(`0:${i}`, {}) })
     priv.go(sc.actors.get(1)!, 'read')
     expect(sc.actors.get(1)!.place).toBe('desk')
     expect(sc.actors.get(1)!.spot).toBeNull()

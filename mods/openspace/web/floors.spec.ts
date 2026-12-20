@@ -1,18 +1,34 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { FloorInfo } from '../shared/wire'
-import { FAIL_ALERT_MS, flightFloors, floorChoice, resolveFloor, slabsOf, slabTitle, slideFrames, stepFloor } from './floors'
+import { MAX_SESSIONS } from '../shared/wire'
+import { FAIL_ALERT_MS, FloorMemory, flightFloors, repoChoice, repoOfFloor, resolveView, slabsOf, slabTitle, slideFrames, stepFloor, viewKey } from './floors'
 
 const F = (n: number, repo: string | null = null, count = 1): FloorInfo => ({ n, repo, count })
 const floors = [F(0), F(1, 'mono', 2), F(2, 'infra', 3)]
 
-describe('floorChoice', () => {
-  test('the stored floor when it exists, else the shared floor', () => {
-    expect(floorChoice('2', floors)).toBe(2)
-    expect(floorChoice('3', floors)).toBe(0)
-    expect(floorChoice(null, floors)).toBe(0)
-    expect(floorChoice('x', floors)).toBe(0)
-    expect(floorChoice('1.5', floors)).toBe(0)
+describe('repoChoice', () => {
+  test('the stored repo when it still has a floor, else the shared floor', () => {
+    expect(repoChoice(viewKey('infra'), floors)).toBe('infra')
+    expect(repoChoice(viewKey('gone'), floors)).toBeNull()
+    expect(repoChoice(viewKey(null), floors)).toBeNull()
+    expect(repoChoice(null, floors)).toBeNull()
+    expect(repoChoice('{', floors)).toBeNull()
+  })
+  test('a legacy numeric value is ignored, even when a floor has that number', () => {
+    expect(repoChoice('2', floors)).toBeNull()
+    expect(repoChoice('1', floors)).toBeNull()
+  })
+  test('a repo folder named like a number round-trips', () => {
+    expect(repoChoice(viewKey('2024'), [F(0), F(1, '2024')])).toBe('2024')
+  })
+})
+
+describe('repoOfFloor', () => {
+  test('the repo of a floor number, null for the shared floor or an unknown number', () => {
+    expect(repoOfFloor(2, floors)).toBe('infra')
+    expect(repoOfFloor(0, floors)).toBeNull()
+    expect(repoOfFloor(9, floors)).toBeNull()
   })
 })
 
@@ -57,10 +73,44 @@ describe('labels and slide', () => {
   })
 })
 
-describe('resolveFloor', () => {
-  test('the viewed floor while it exists, else the shared floor', () => {
-    expect(resolveFloor(2, floors)).toBe(2)
-    expect(resolveFloor(5, floors)).toBe(0)
+describe('resolveView', () => {
+  test('the viewed repo maps to its current number', () => {
+    expect(resolveView('infra', floors)).toEqual({ repo: 'infra', n: 2 })
+    expect(resolveView(null, floors)).toEqual({ repo: null, n: 0 })
+  })
+  test('a lower floor dissolving renumbers the view but keeps its repo', () => {
+    const after = [F(0), F(1, 'infra', 3)]
+    expect(resolveView('infra', after)).toEqual({ repo: 'infra', n: 1 })
+  })
+  test('a repo with no floor any more falls back to the shared floor', () => {
+    expect(resolveView('mono', [F(0), F(1, 'infra')])).toEqual({ repo: null, n: 0 })
+  })
+})
+
+describe('FloorMemory', () => {
+  test('keeps the last floor per pid and the most recent ones past the cap', () => {
+    const m = new FloorMemory(2)
+    m.remember({ pid: 1, floor: 1 })
+    m.remember({ pid: 2, floor: 2 })
+    m.remember({ pid: 3, floor: 0 })
+    expect(m.get(1)).toBeUndefined()
+    expect(m.get(2)).toBe(2)
+    expect(m.get(3)).toBe(0)
+  })
+  test('the default cap is the daemon session cap', () => {
+    const m = new FloorMemory()
+    for (let p = 1; p <= MAX_SESSIONS; p++) m.remember({ pid: p, floor: 1 })
+    expect(m.get(1)).toBe(1)
+    expect(m.size).toBe(MAX_SESSIONS)
+  })
+  test('rebuild drops what the snapshot no longer holds', () => {
+    const m = new FloorMemory()
+    m.remember({ pid: 1, floor: 1 })
+    m.remember({ pid: 2, floor: 2 })
+    m.rebuild([{ pid: 2, floor: 1 }, { pid: 3, floor: 0 }])
+    expect(m.get(1)).toBeUndefined()
+    expect(m.get(2)).toBe(1)
+    expect(m.get(3)).toBe(0)
   })
 })
 

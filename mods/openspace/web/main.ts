@@ -2,7 +2,7 @@
 import { Pseudos } from '../shared/pseudo'
 import type { FloorInfo, Patch, SessionView, Weather } from '../shared/wire'
 import { renderBuilding } from './building'
-import { FLOOR_KEY, flightFloors, floorChoice, resolveFloor, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
+import { FLOOR_KEY, FloorMemory, flightFloors, repoChoice, repoOfFloor, resolveView, slabsOf, SLIDE_MS, slideFrames, stepFloor, viewKey } from './floors'
 import { minutesOf, parseTimeParam } from './clock'
 import { lightAt, lightKey, phaseNow, type Phase } from './daycycle'
 import { Effects } from './effects'
@@ -30,15 +30,10 @@ let scale = 3
 let hits: Hit[] = []
 const effects = new Effects()
 let floors: FloorInfo[] = [{ n: 0, repo: null, count: 0 }]
+let viewRepo: string | null = null // the floor on screen, by its repo (null is the shared floor): the number below follows it
 let viewFloor = 0
 let firstLoad = true
-const lastFloor = new Map<number, number>() // last known floor per pid, kept after `removed` so its last plane keeps it
-const LAST_FLOORS = 64
-function rememberFloor(s: SessionView): void {
-  lastFloor.delete(s.pid)
-  lastFloor.set(s.pid, s.floor)
-  if (lastFloor.size > LAST_FLOORS) lastFloor.delete(lastFloor.keys().next().value as number)
-}
+const lastFloor = new FloorMemory() // last known floor per pid, kept after `removed` so its last plane keeps it
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 const store = {
   get: (k: string): string | null => { try { return localStorage.getItem(k) } catch { return null } },
@@ -146,7 +141,8 @@ function showFloor(n: number, slide = true): void {
   if (n === viewFloor || !floors.some((f) => f.n === n)) return
   const dir = n > viewFloor ? 1 : -1
   viewFloor = n
-  store.set(FLOOR_KEY, String(n))
+  viewRepo = repoOfFloor(n, floors)
+  store.set(FLOOR_KEY, viewKey(viewRepo))
   scene.setView(n)
   if (slide && !reduced) wrap.animate(slideFrames(dir), { duration: SLIDE_MS, easing: 'ease-out' })
 }
@@ -155,10 +151,12 @@ function showFloor(n: number, slide = true): void {
 function setMeta(f: FloorInfo[], w: Weather | null): void {
   floors = f
   weather = w
-  const to = resolveFloor(viewFloor, floors)
-  if (to === viewFloor) return
-  viewFloor = to
-  scene.setView(to)
+  const v = resolveView(viewRepo, floors)
+  viewRepo = v.repo
+  if (v.n === viewFloor) return
+  const renumbered = v.repo !== null // the same repo under another number: no slide, nobody snaps
+  viewFloor = v.n
+  scene.setView(v.n, !renumbered)
 }
 
 function posOf(pid: number): GridPt {
@@ -254,7 +252,7 @@ function apply(p: Patch): void {
   if (p.kind === 'session') {
     effects.observe(sessions.get(p.session.pid), p.session, performance.now())
     sessions.set(p.session.pid, p.session)
-    rememberFloor(p.session)
+    lastFloor.remember(p.session)
   } else if (p.kind === 'removed') {
     sessions.delete(p.pid)
     effects.forget(p.pid)
@@ -283,15 +281,15 @@ async function load(): Promise<boolean> {
     if (!r.ok) return false
     const j = (await r.json()) as { sessions: SessionView[]; floors?: FloorInfo[]; weather?: Weather | null }
     sessions.clear()
-    for (const s of j.sessions) {
-      sessions.set(s.pid, s)
-      rememberFloor(s)
-    }
+    for (const s of j.sessions) sessions.set(s.pid, s)
+    lastFloor.rebuild(j.sessions)
     if (Array.isArray(j.floors) && j.floors.length > 0) floors = j.floors
     weather = j.weather ?? null
-    const want = firstLoad ? floorChoice(store.get(FLOOR_KEY), floors) : viewFloor
+    const want = firstLoad ? repoChoice(store.get(FLOOR_KEY), floors) : viewRepo
     firstLoad = false
-    viewFloor = resolveFloor(want, floors)
+    const v = resolveView(want, floors)
+    viewRepo = v.repo
+    viewFloor = v.n
     scene.setView(viewFloor)
     effects.prune(performance.now(), new Set(sessions.keys())) // nothing held for a session that left while the page was away
     rename()

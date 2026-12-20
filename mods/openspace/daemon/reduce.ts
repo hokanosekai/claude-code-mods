@@ -1,5 +1,5 @@
 // The daemon's state and the deterministic fold of wire events into it (no I/O, the clock is an argument).
-import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, type Limit, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
+import { ISLAND_SIZE, ISLANDS, MAX_SESSIONS, SEATS, islandOf, type AgentView, type Flight, type Limit, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
 import { floorFor, floorsOf } from './floors'
 
 export type Session = {
@@ -20,7 +20,7 @@ export type Effects = { changed: Set<number>; removed: number[]; flights: Flight
 
 const RECENT = 20
 const CAP = 50
-export const MAX_SESSIONS = 256
+export { MAX_SESSIONS }
 export const PAIR_MS = 5000
 
 export const emptyState = (): State => ({ sessions: new Map(), outbound: [], floorBorn: new Map() })

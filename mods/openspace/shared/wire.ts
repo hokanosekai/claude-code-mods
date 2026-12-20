@@ -28,6 +28,7 @@ export type WireEvent = Base & Body
 export type LimitKind = 'five_hour' | 'seven_day'
 export type Limit = { kind: LimitKind; pct: number; resetsAt?: number } // pct 0..100, resetsAt in ms epoch
 export type Weather = Limit // the most used window across the live sessions
+export const MAX_SESSIONS = 256 // the daemon keeps at most this many live sessions
 export type FloorInfo = { n: number; repo: string | null; count: number } // floor 0 is shared (repo null)
 
 export type Status = 'working' | 'waiting_perm' | 'idle' | 'stale'

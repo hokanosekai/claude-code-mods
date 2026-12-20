@@ -29,7 +29,7 @@ export function onBreak(idleFor: number, pid: number, scale = 1): boolean {
   return t % Math.round(PERIOD_MS * scale) < Math.round(BREAK_MS * scale)
 }
 
-export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis; floor: number; riding: number | null }
+export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis; floor: number; riding: number | null; repo: string }
 // key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
 export type Actor = Walker & { pid: number; leaving: boolean; key: string; keyPinned: boolean; family: Family }
 export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
@@ -52,7 +52,7 @@ export class Scene {
   actors = new Map<number, Actor>()
   helpers = new Map<string, Helper>() // subagents, key "<pid>:<agentId>"
   flights: PlaneFlight[] = []
-  private taken = new Set<string>() // floor:index into SPOTS
+  private taken = new Map<string, Walker>() // floor:index into SPOTS -> who holds it
   private view = 0 // floor on screen: only there walks are played
   private meets = new Map<number, Slot>() // pid -> the table its meeting holds
   private metOff = new Map<number, number>() // pid -> since when its meeting condition is false
@@ -80,13 +80,15 @@ export class Scene {
         a.family = modelFamily(s.model)
         if ((a.riding ?? a.floor) !== s.floor) {
           a.leaving = false
-          this.changeFloor(a, s.floor, spot, instant)
+          if (!instant && this.renumbered(a, s.floor, s.repo)) this.renumber(a, s.floor, s.pid)
+          else this.changeFloor(a, s.floor, spot, instant)
         }
+        a.repo = s.repo
       }
       if (!a) {
         this.actors.set(s.pid, {
           pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: inst ? { ...spot } : { ...DOOR_POS }, path: inst ? [] : route(DOOR_POS, spot), target: spot, home: spot,
-          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false, floor: s.floor, riding: null,
+          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false, floor: s.floor, riding: null, repo: s.repo,
         })
       } else if (a.riding !== null) {
         a.home = spot // a rider keeps walking to the lift; arrive uses the new home
@@ -188,9 +190,10 @@ export class Scene {
   }
 
   // The page shows another floor: its walkers stop where they were going, so nothing is caught mid-way between two furniture.
-  setView(floor: number): void {
+  // settle false: the floor on screen was only renumbered (a lower floor dissolved), nothing moves.
+  setView(floor: number, settle = true): void {
     this.view = floor
-    this.settle(floor)
+    if (settle) this.settle(floor)
   }
 
   settle(floor: number): void {
@@ -200,6 +203,27 @@ export class Scene {
       w.pos = { ...w.target }
       w.path = []
     }
+  }
+
+  // A pure renumber: the walker was on a repo floor (or is riding to one) and still is, of the same repo. The sessions arrive before the floor list of the same batch, so only the walker's own repo tells.
+  private renumbered(w: Walker, to: number, repo: string): boolean {
+    return (w.riding ?? w.floor) !== 0 && to !== 0 && w.repo === repo
+  }
+
+  // The same floor under another number: nothing walks. Its spot key, a riding target and its meeting slot follow.
+  private renumber(w: Walker, to: number, pid: number): void {
+    if (w.riding !== null) {
+      w.riding = to
+      return
+    }
+    if (w.spot !== null) {
+      const old = spotKey(w.floor, w.spot)
+      if (this.taken.get(old) === w) this.taken.delete(old)
+      this.taken.set(spotKey(to, w.spot), w)
+    }
+    w.floor = to
+    const slot = this.meets.get(pid)
+    if (slot) this.meets.set(pid, { ...slot, floor: to })
   }
 
   // The floor of a session changed. On screen the avatar walks to the lift and is gone from its floor on arrival; the new floor, if it is on screen, shows it coming out of the lift.
@@ -250,7 +274,7 @@ export class Scene {
   }
 
   private release(w: Walker): void {
-    if (w.spot !== null) this.taken.delete(spotKey(w.floor, w.spot))
+    if (w.spot !== null && this.taken.get(spotKey(w.floor, w.spot)) === w) this.taken.delete(spotKey(w.floor, w.spot))
     w.spot = null
   }
 
@@ -285,7 +309,7 @@ export class Scene {
       return
     }
     this.release(w)
-    this.taken.add(spotKey(w.floor, i))
+    this.taken.set(spotKey(w.floor, i), w)
     w.spot = i
     w.place = want
     w.target = (SPOTS[i] as (typeof SPOTS)[number]).at
@@ -343,12 +367,12 @@ export class Scene {
   }
 
   private syncHelpers(sessions: Iterable<SessionView>, instant = false): void {
-    const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt; floor: number }>()
+    const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt; floor: number; repo: string }>()
     for (const s of sessions) {
       const owner = this.actors.get(s.pid)
       if (!owner || owner.leaving || s.seat === null) continue
       const homes = seatSpots(s.seat).agents
-      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, type: ag.type, home: homes[i] as GridPt, floor: s.floor }))
+      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, type: ag.type, home: homes[i] as GridPt, floor: s.floor, repo: s.repo }))
     }
     for (const [key, h] of [...this.helpers]) {
       if (want.has(key) || h.leaving) continue
@@ -366,11 +390,13 @@ export class Scene {
       if (h) h.family = w.owner.family
       if (h && (h.riding ?? h.floor) !== w.floor) {
         h.leaving = false
-        this.changeFloor(h, w.floor, w.home, instant)
+        if (!instant && this.renumbered(h, w.floor, w.repo)) this.renumber(h, w.floor, h.pid)
+        else this.changeFloor(h, w.floor, w.home, instant)
       }
+      if (h) h.repo = w.repo
       if (!h) {
         if (w.owner.path.length > 0) continue
-        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis(), floor: w.floor, riding: null })
+        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis(), floor: w.floor, riding: null, repo: w.repo })
       } else if (h.riding !== null) {
         h.home = w.home
       } else if (h.leaving) {

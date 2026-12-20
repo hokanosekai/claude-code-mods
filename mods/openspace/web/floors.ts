@@ -1,18 +1,55 @@
 // Which floor the page shows, and the slabs of the mini building. Pure: floors and views in, states out.
-import type { FloorInfo, SessionView } from '../shared/wire'
+import { MAX_SESSIONS, type FloorInfo, type SessionView } from '../shared/wire'
 
 export const FLOOR_KEY = 'openspace.floor'
 export const FAIL_ALERT_MS = 10_000 // a failed tool call keeps its slab orange this long
 export const SLIDE_MS = 300
 
-// The stored floor when it still exists, else the shared floor.
-export function floorChoice(stored: string | null, floors: readonly FloorInfo[]): number {
-  const n = stored === null ? Number.NaN : Number(stored)
-  return Number.isInteger(n) && floors.some((f) => f.n === n) ? n : 0
+// The page views a floor by its repo (null is the shared floor 0): floor numbers shift when a lower floor dissolves, a repo does not.
+// The stored value is the JSON of the repo, so a legacy bare number is never taken for one.
+export const viewKey = (repo: string | null): string => JSON.stringify(repo)
+
+// The stored repo when it still has a floor, else the shared floor.
+export function repoChoice(stored: string | null, floors: readonly FloorInfo[]): string | null {
+  if (stored === null) return null
+  let v: unknown
+  try {
+    v = JSON.parse(stored)
+  } catch {
+    return null
+  }
+  return typeof v === 'string' && floors.some((f) => f.repo === v) ? v : null
 }
 
-// The viewed floor while it still exists, else the shared floor (a live fallback: nothing is stored).
-export const resolveFloor = (cur: number, floors: readonly FloorInfo[]): number => (floors.some((f) => f.n === cur) ? cur : 0)
+export const repoOfFloor = (n: number, floors: readonly FloorInfo[]): string | null => floors.find((f) => f.n === n)?.repo ?? null
+
+// The viewed repo mapped to its current floor number; a repo with no floor any more is the shared floor (a live fallback: nothing is stored).
+export function resolveView(repo: string | null, floors: readonly FloorInfo[]): { repo: string | null; n: number } {
+  const f = repo === null ? undefined : floors.find((x) => x.repo === repo)
+  return f ? { repo, n: f.n } : { repo: null, n: 0 }
+}
+
+// The last floor known per pid, kept after `removed` so its last plane keeps it. Capped at the daemon's session count: the oldest go first.
+export class FloorMemory {
+  private m = new Map<number, number>()
+  constructor(private max = MAX_SESSIONS) {}
+  get size(): number {
+    return this.m.size
+  }
+  get(pid: number): number | undefined {
+    return this.m.get(pid)
+  }
+  remember(s: Pick<SessionView, 'pid' | 'floor'>): void {
+    this.m.delete(s.pid)
+    this.m.set(s.pid, s.floor)
+    if (this.m.size > this.max) this.m.delete(this.m.keys().next().value as number)
+  }
+  // A fresh snapshot: only its sessions are known.
+  rebuild(list: Iterable<Pick<SessionView, 'pid' | 'floor'>>): void {
+    this.m.clear()
+    for (const s of list) this.remember(s)
+  }
+}
 
 // The floors of the two ends of a plane flight, from the last floor known for each pid (a session that just left is no more in the live list).
 export function flightFloors(from: number, to: number | null, floorOf: (pid: number) => number | undefined): [number, number] {
