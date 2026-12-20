@@ -49,12 +49,12 @@ describe('identity and order', () => {
 })
 
 describe('activity', () => {
-  test('turn start then end; the end clears permissions and the tool, adds the cost', () => {
+  test('turn start then end; the end clears the tool, adds the cost', () => {
     const st = emptyState()
     feed(st, ev({ kind: 'turn', phase: 'start' }), ev({ kind: 'perm', phase: 'ask', id: 'p1', tool: 'Bash' }), ev({ kind: 'tool', phase: 'start', id: 't1', tool: 'Bash' }))
     expect(statusOf(one(st))).toBe('waiting_perm')
     expect(one(st).tool).toBe('Bash')
-    feed(st, ev({ kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.25 }))
+    feed(st, ev({ kind: 'perm', phase: 'settled', id: 'p1', denied: false }), ev({ kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.25 }))
     expect(statusOf(one(st))).toBe('idle')
     expect(one(st).tool).toBeUndefined()
     expect(one(st).cost).toBe(0.25)
@@ -177,5 +177,15 @@ describe('hardening', () => {
     feed(st, ev({ kind: 'hb', agents, turnActive: true, pendingPerms, ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: '' }))
     expect(one(st).agents.size).toBe(50)
     expect(one(st).pendingPerms.size).toBe(50)
+  })
+})
+
+describe('pending asks', () => {
+  test('a turn end does not settle asks, only a settled event does', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'turn', phase: 'start' }), ev({ kind: 'perm', phase: 'ask', id: 'p1', tool: 'Bash' }), ev({ kind: 'turn', phase: 'end' }))
+    expect(statusOf(one(st))).toBe('waiting_perm')
+    feed(st, ev({ kind: 'perm', phase: 'settled', id: 'p1', denied: false }))
+    expect(statusOf(one(st))).toBe('idle')
   })
 })

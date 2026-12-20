@@ -141,7 +141,6 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
         note(s, now, 'turn started')
       } else {
         s.turnActive = false
-        s.pendingPerms.clear()
         clearTools(s)
         if (e.costAdded) s.cost += e.costAdded
         note(s, now, e.costAdded ? `turn done · +$${e.costAdded.toFixed(2)}` : 'turn done')
