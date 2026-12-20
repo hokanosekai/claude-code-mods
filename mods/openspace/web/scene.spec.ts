@@ -71,7 +71,7 @@ const there = (w: Actor | Helper) => w.path.length === 0 && w.spot !== null && w
 const working = (pid: number, seat: number, tool?: string, over: Partial<SessionView> = {}) => sv(pid, seat, { status: 'working', ...(tool ? { tool } : {}), ...over })
 
 describe('moves by tool', () => {
-  test('a read held for 2 s sends the actor to the shelf, 3 s without one brings it back', () => {
+  test('a read held for 2 s sends the actor to the shelf, 5 s without one brings it back', () => {
     const { sc, m } = world(working(1, 0, 'Read'))
     const a = sc.actors.get(1)!
     run(sc, m, 1500)
@@ -81,7 +81,7 @@ describe('moves by tool', () => {
     run(sc, m, 8000)
     expect(there(a)).toBe(true)
     m.set(1, working(1, 0))
-    run(sc, m, 2500)
+    run(sc, m, 4500)
     expect(a.place).toBe('read')
     run(sc, m, 1000)
     expect(a.place).toBe('desk')
@@ -146,7 +146,7 @@ describe('subagent walkers', () => {
     run(sc, m, 8000)
     expect(there(h)).toBe(true)
     m.set(1, working(1, 0, undefined, { agents: [agent('a1')] }))
-    run(sc, m, 4000)
+    run(sc, m, 5500)
     expect(h.place).toBe('desk')
   })
   test('a subagent that ends frees its spot and disappears', () => {

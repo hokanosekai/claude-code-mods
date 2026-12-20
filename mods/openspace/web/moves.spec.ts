@@ -10,10 +10,10 @@ const feed = (h: Hysteresis, kind: Parameters<Hysteresis['observe']>[0], t0: num
 }
 
 describe('Hysteresis', () => {
-  test('the constants are the spec ones', () => {
-    expect([HOLD_MS, BACK_MS, GAP_MS]).toEqual([2000, 3000, 800])
+  test('the constants', () => {
+    expect([HOLD_MS, BACK_MS, GAP_MS]).toEqual([2000, 5000, 4000])
   })
-  test('a kind must hold for 2 s before the actor leaves the desk', () => {
+  test('one continuous call must hold for 2 s before the actor leaves the desk', () => {
     const h = new Hysteresis()
     expect(feed(h, 'read', 1000, 2900)).toBe('desk')
     expect(feed(h, 'read', 3000, 3000)).toBe('read')
@@ -23,29 +23,49 @@ describe('Hysteresis', () => {
     expect(feed(h, 'desk', 0, 10_000)).toBe('desk')
     expect(feed(h, null, 10_100, 20_000)).toBe('desk')
   })
-  test('back to the desk 3 s after the last tool of the settled kind', () => {
+  test('back to the desk 5 s after the last tool of the settled kind', () => {
     const h = new Hysteresis()
     feed(h, 'web', 0, 2500)
     expect(h.settled).toBe('web')
-    expect(feed(h, null, 2600, 5400)).toBe('web')
-    expect(feed(h, null, 5500, 5500)).toBe('desk')
+    expect(feed(h, null, 2600, 7400)).toBe('web')
+    expect(feed(h, null, 7500, 7500)).toBe('desk')
   })
   test('a desk tool in between does not count as the settled kind', () => {
     const h = new Hysteresis()
     feed(h, 'read', 0, 2500)
-    expect(feed(h, 'desk', 2600, 5400)).toBe('read')
-    expect(feed(h, 'desk', 5500, 5500)).toBe('desk')
+    expect(feed(h, 'desk', 2600, 7400)).toBe('read')
+    expect(feed(h, 'desk', 7500, 7500)).toBe('desk')
   })
-  test('a short gap between two calls of one kind keeps the hold, a long one restarts it', () => {
+  test('short calls with model gaps: leaves once 2 s since the first call and 2 calls', () => {
     const h = new Hysteresis()
-    feed(h, 'read', 0, 1000)
-    feed(h, null, 1100, 1700) // 700 ms of nothing, under GAP_MS
-    expect(feed(h, 'read', 1800, 2000)).toBe('read')
-    const g = new Hysteresis()
-    feed(g, 'read', 0, 1000)
-    feed(g, null, 1100, 2100) // 1000 ms of nothing, over GAP_MS
-    expect(feed(g, 'read', 2200, 3900)).toBe('desk')
-    expect(feed(g, 'read', 4000, 4200)).toBe('read')
+    // Read 0.5 s, gap 1.5 s, repeated
+    expect(feed(h, 'read', 0, 400)).toBe('desk')
+    expect(feed(h, null, 500, 1900)).toBe('desk')
+    expect(feed(h, 'read', 2000, 2400)).toBe('read') // second call, 2 s since the first
+  })
+  test('a single short call does not leave, however long ago it started', () => {
+    const h = new Hysteresis()
+    feed(h, 'read', 0, 400)
+    expect(feed(h, null, 500, 3900)).toBe('desk')
+  })
+  test('four short calls with 1.5 s gaps settle at the second', () => {
+    const h = new Hysteresis()
+    const at: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const t0 = i * 2000
+      feed(h, 'read', t0, t0 + 400)
+      feed(h, null, t0 + 500, t0 + 1900)
+      at.push(h.settled === 'read' ? 1 : 0)
+    }
+    expect(at).toEqual([0, 1, 1, 1])
+  })
+  test('a gap of 5 s resets the hold', () => {
+    const h = new Hysteresis()
+    feed(h, 'read', 0, 400)
+    feed(h, null, 500, 5500) // over GAP_MS
+    expect(feed(h, 'read', 5600, 6000)).toBe('desk')
+    expect(feed(h, null, 6100, 7000)).toBe('desk')
+    expect(feed(h, 'read', 7100, 7600)).toBe('read') // 2 calls, 2 s from the first at 5600... 7600 - 5600
   })
   test('another kind held for 2 s moves the actor straight to it', () => {
     const h = new Hysteresis()
@@ -59,5 +79,12 @@ describe('Hysteresis', () => {
     feed(h, 'web', 2600, 3600)
     feed(h, 'read', 3700, 3800)
     expect(feed(h, 'web', 3900, 5700)).toBe('read')
+  })
+  test('after going back, the old candidate does not settle again by itself', () => {
+    const h = new Hysteresis()
+    feed(h, 'read', 0, 2500)
+    feed(h, null, 2600, 7600)
+    expect(h.settled).toBe('desk')
+    expect(feed(h, 'read', 7700, 7900)).toBe('desk')
   })
 })
