@@ -90,3 +90,22 @@ describe('hits', () => {
     expect(drawFrame(new Painter(CANVAS_W, CANVAS_H), sc, sessions, 0).find((h) => h.kind === 'session')!.name).toBe('s1')
   })
 })
+
+describe('subagent depth', () => {
+  test('a subagent left of its desk is drawn over the desk, not under it', () => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    const sc = new Scene()
+    const agents = [0, 1, 2].map((i) => ({ id: `a${i}`, type: 'Explore', desc: '', startedAt: 0 }))
+    const sessions = new Map([[1, sv(1, 0, { agents })]])
+    sc.sync(sessions.values(), true)
+    const hits = drawFrame(p, sc, sessions, 0).filter((h) => h.kind === 'agent')
+    expect(hits.length).toBe(3)
+    // MINI row 11 is the belt of pants (#4a4f63): none of it may be hidden by the desk top
+    for (const h of hits) {
+      for (const col of [2, 3, 4, 5, 6, 7]) {
+        const i = ((h.box.y + 11) * p.w + h.box.x + col) * 4
+        expect([p.data[i], p.data[i + 1], p.data[i + 2]]).toEqual([0x4a, 0x4f, 0x63])
+      }
+    }
+  })
+})

@@ -351,6 +351,8 @@ function plane(p: Painter, x: number, y: number, left: boolean): void {
 }
 
 // ---------- one frame ----------
+const deskDepth = (d: { gx: number; gy: number }): number => d.gx + 1 + d.gy + 0.5
+
 export type Hit = { key: string; pid: number; box: Box; label: { x: number; y: number }; name: string; kind: 'session' | 'agent'; status: Status; task?: string }
 
 // The sprite is a single front view: facing is a mirror. Walking, it faces where it goes; standing at a spot, the furniture.
@@ -365,7 +367,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
   drawRugs(p, rugRepos(sessions.values()))
-  for (const d of DESKS) items.push({ depth: d.gx + 1 + d.gy + 0.5, draw: () => desk(p, d.gx, d.gy) })
+  for (const d of DESKS) items.push({ depth: deskDepth(d), draw: () => desk(p, d.gx, d.gy) })
   for (const make of DECOR) items.push(make(p))
   for (const a of scene.actors.values()) {
     const s = sessions.get(a.pid)
@@ -392,7 +394,10 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     const ag = s?.agents.find((x) => x.id === h.agentId)
     if (!s || !ag) continue
     const look = lookOf(h.pid)
-    items.push({ depth: h.pos.gx + h.pos.gy, draw: () => {
+    // The left-side spots sort before their own desk: at home, a subagent is drawn just after the desk so its top cannot cover it.
+    const desk = s.seat !== null && h.place === 'desk' ? (DESKS[s.seat] as (typeof DESKS)[number]) : null
+    const depth = desk ? Math.max(h.pos.gx + h.pos.gy, deskDepth(desk) + 0.01) : h.pos.gx + h.pos.gy
+    items.push({ depth, draw: () => {
       const [x, y] = at(h.pos.gx, h.pos.gy)
       const box = sprite(p, MINI, x, y, { ...look, pants: '#4a4f63' })
       const kind = kindOf(ag.type)
