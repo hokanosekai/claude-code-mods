@@ -5,7 +5,8 @@ import { CANVAS_H, CANVAS_W } from './layout'
 import { Scene } from './scene'
 import { drawFrame, drawRoom, glyphOf, lookOf, Painter } from './sprites'
 
-const sv = (pid: number, seat: number, over: Partial<SessionView> = {}): SessionView => ({ pid, displayName: `s${pid}`, cwdName: '', model: '', status: 'working', seat, agents: [], ctxTokens: 0, ctxWindow: 0, cost: 0, arrivedAt: 0, recent: [], ...over })
+import { sv as fixture } from './fixtures'
+const sv = (pid: number, seat: number, over: Partial<SessionView> = {}): SessionView => fixture(pid, seat, { status: 'working', ...over })
 const opaque = (p: Painter) => { let n = 0; for (let i = 3; i < p.data.length; i += 4) if (p.data[i] > 0) n++; return n }
 
 describe('sprites', () => {

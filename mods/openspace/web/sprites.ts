@@ -11,7 +11,6 @@ const C = {
   wallL: '#4fa39a', wallR: '#67b8ae', wallLd: '#3d8880', wallRd: '#529f96', trim: '#f1e7cf', trimd: '#cfc2a4',
   base: '#2f6660', glass: '#a9e2f5', glassHi: '#e3f7ff', frame: '#f1e7cf', door: '#7a4a2a', doorD: '#5c361d', knob: '#f2c14e',
   deskTop: '#f3ede0', deskL: '#cdbf9f', deskR: '#ad9f80', leg: '#5a5148', mon: '#2c2f3b', monL: '#3b3f4e', monR: '#232631',
-  rug: '#8a5cc4', rugB: '#6d46a1', rugIn: '#b38ae6',
 }
 
 export const at = (gx: number, gy: number, z = 0): P => {
@@ -121,10 +120,6 @@ export function drawRoom(p: Painter): void {
   })
   for (let g = 1; g < RW; g++) p.line(...at(g, 0), ...at(g, RD), C.floorLine)
   for (let g = 1; g < RD; g++) p.line(...at(0, g), ...at(RW, g), C.floorLine)
-  const rug: P[] = [at(2, 12.1), at(11, 12.1), at(11, 12.9), at(2, 12.9)]
-  p.fillPoly(rug, C.rug)
-  p.strokePoly(rug, C.rugB)
-  p.strokePoly([at(2.4, 12.3), at(10.6, 12.3), at(10.6, 12.7), at(2.4, 12.7)], C.rugIn)
 
   p.fillPoly([at(0, 0), at(0, RD), at(0, RD, WALL), at(0, 0, WALL)], C.wallL)
   p.fillPoly([at(0, 0), at(RW, 0), at(RW, 0, WALL), at(0, 0, WALL)], C.wallR)

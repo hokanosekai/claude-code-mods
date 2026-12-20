@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { SessionView } from '../shared/wire'
 import { DOOR_POS, seatSpots } from './layout'
 import { FLIGHT_MS, route, Scene } from './scene'
 
-const sv = (pid: number, seat: number | null): SessionView => ({ pid, displayName: `s${pid}`, cwdName: '', model: '', status: 'idle', seat, agents: [], ctxTokens: 0, ctxWindow: 0, cost: 0, arrivedAt: 0, recent: [] })
+import { sv } from './fixtures'
 
 describe('Scene', () => {
   test('a new session walks in from the door to its seat', () => {

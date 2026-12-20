@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { fitScale, toGrid, toScreen } from './iso'
 import { CANVAS_H, CANVAS_W, DESKS, DOOR_CELL, seatSpots, walkable, RD, RW } from './layout'
 import { bfs } from './path'
+import { ISLAND_SIZE, SEATS, islandOf } from '../shared/wire'
 
 describe('iso', () => {
   test('toGrid inverts toScreen at z = 0', () => {
@@ -20,28 +21,57 @@ describe('iso', () => {
 })
 
 describe('layout', () => {
-  test('twelve desks, none on the same cells', () => {
-    expect(DESKS.length).toBe(12)
+  const cell = (p: { gx: number; gy: number }) => `${Math.floor(p.gx)},${Math.floor(p.gy)}`
+  test('sixteen desks, none on the same cells', () => {
+    expect(DESKS.length).toBe(16)
     const cells = DESKS.flatMap((d) => [`${d.gx},${d.gy}`, `${d.gx + 1},${d.gy}`])
-    expect(new Set(cells).size).toBe(24)
+    expect(new Set(cells).size).toBe(32)
   })
-  test('every stand spot is reachable from the door', () => {
-    for (let i = 0; i < 12; i++) {
-      const s = seatSpots(i).stand
-      expect(bfs(walkable, DOOR_CELL, { x: Math.floor(s.gx), y: Math.floor(s.gy) })).not.toBeNull()
+  test('the four desks of an island form a 2 by 2 block, islands are apart', () => {
+    for (let k = 0; k < 4; k++) {
+      const ds = DESKS.slice(k * ISLAND_SIZE, (k + 1) * ISLAND_SIZE)
+      expect(new Set(ds.map((d) => d.gx)).size).toBe(2)
+      expect(new Set(ds.map((d) => d.gy)).size).toBe(2)
+      expect(Math.max(...ds.map((d) => d.gx)) - Math.min(...ds.map((d) => d.gx))).toBe(2)
+      expect(Math.max(...ds.map((d) => d.gy)) - Math.min(...ds.map((d) => d.gy))).toBe(3)
     }
+    expect(islandOf(5)).toBe(1)
+    expect(DESKS[4]).toEqual({ gx: 10, gy: 2 })
+    expect(DESKS[15]).toEqual({ gx: 12, gy: 11 })
   })
-  test('agent spots stay inside the room', () => {
-    for (let i = 0; i < 12; i++) for (const a of seatSpots(i).agents) {
+  test('every stand spot is on its own free cell and reachable from the door', () => {
+    const cells = new Set<string>()
+    for (let i = 0; i < SEATS; i++) {
+      const s = seatSpots(i).stand
+      expect(walkable(Math.floor(s.gx), Math.floor(s.gy))).toBe(true)
+      expect(bfs(walkable, DOOR_CELL, { x: Math.floor(s.gx), y: Math.floor(s.gy) })).not.toBeNull()
+      cells.add(cell(s))
+    }
+    expect(cells.size).toBe(SEATS)
+  })
+  test('agent spots stay inside the room, on free cells, and apart from each other', () => {
+    const all = Array.from({ length: SEATS }, (_, i) => seatSpots(i).agents).flat()
+    expect(all.length).toBe(SEATS * 3)
+    for (const a of all) {
       expect(a.gx).toBeGreaterThan(0)
       expect(a.gx).toBeLessThan(RW)
       expect(a.gy).toBeGreaterThan(0)
       expect(a.gy).toBeLessThan(RD)
+      expect(walkable(Math.floor(a.gx), Math.floor(a.gy))).toBe(true)
+    }
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      expect(Math.hypot(all[i]!.gx - all[j]!.gx, all[i]!.gy - all[j]!.gy)).toBeGreaterThan(0.85)
     }
   })
+  test('subagent spots sit on the outer side of the island, away from the aisle', () => {
+    expect(seatSpots(0).agents[0]!.gx).toBeCloseTo(2.45)
+    expect(seatSpots(1).agents[0]!.gx).toBeCloseTo(7.45)
+    expect(seatSpots(4).agents[0]!.gx).toBeCloseTo(9.45)
+    expect(seatSpots(5).agents[0]!.gx).toBeCloseTo(14.45)
+  })
   test('the canvas holds the room', () => {
-    expect(CANVAS_W).toBe(328)
-    expect(CANVAS_H).toBe(230)
+    expect(CANVAS_W).toBe(364)
+    expect(CANVAS_H).toBe(248)
   })
 })
 

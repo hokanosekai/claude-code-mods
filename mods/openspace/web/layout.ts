@@ -1,8 +1,8 @@
-// The room: 13x13 cells, 12 desks in 4 rows of 3, a door on the left wall, decor along the walls.
-import { SEATS } from '../shared/wire'
+// The room: 16x13 cells, 16 desks in four islands of 2 by 2, a door on the left wall, decor along the walls.
+import { islandOf, ISLAND_SIZE, SEATS } from '../shared/wire'
 import type { Pt } from './iso'
 
-export const RW = 13
+export const RW = 16
 export const RD = 13
 export const WALL = 46
 export const ORIGIN: Pt = { x: RD * 12 + 8, y: WALL + 14 }
@@ -14,18 +14,23 @@ export const DOOR_POS = { gx: 0.5, gy: 10.5 }
 export type GridPt = { gx: number; gy: number }
 export type Desk = { gx: number; gy: number }
 
-export const DESKS: Desk[] = Array.from({ length: SEATS }, (_, i) => ({ gx: 2 + 4 * (i % 3), gy: 2 + 3 * Math.floor(i / 3) }))
+// Top-left desk of each island: 0 and 1 on the back row, 2 and 3 in front.
+export const ISLAND_ORIGINS: Desk[] = [{ gx: 3, gy: 2 }, { gx: 10, gy: 2 }, { gx: 3, gy: 8 }, { gx: 10, gy: 8 }]
 
+export const DESKS: Desk[] = Array.from({ length: SEATS }, (_, i) => {
+  const o = ISLAND_ORIGINS[islandOf(i)] as Desk
+  const j = i % ISLAND_SIZE
+  return { gx: o.gx + (j % 2) * 2, gy: o.gy + Math.floor(j / 2) * 3 }
+})
+
+// The actor stands behind its desk. A subagent stands beside it, on the island's outer side: left of the left desks, right of the right ones.
 export function seatSpots(seat: number): { desk: Desk; stand: GridPt; agents: GridPt[] } {
-  const d = DESKS[seat]
+  const d = DESKS[seat] as Desk
+  const x = seat % 2 === 1 ? d.gx + 2.45 : d.gx - 0.55
   return {
     desk: d,
     stand: { gx: d.gx + 0.35, gy: d.gy - 0.45 },
-    agents: [
-      { gx: d.gx + 2.45, gy: d.gy + 0.05 },
-      { gx: d.gx + 2.4, gy: d.gy + 1.1 },
-      { gx: d.gx + 2.45, gy: d.gy - 0.9 },
-    ],
+    agents: [0.05, 0.95, 1.85].map((dy) => ({ gx: x, gy: d.gy + dy })),
   }
 }
 
