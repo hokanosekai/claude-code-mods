@@ -1,10 +1,20 @@
 // All pixel art, drawn by code into an RGBA buffer: room, furniture, avatars, bubbles, planes. Original sprites.
+import { fnv1a } from '../shared/hash'
 import type { AgentView, SessionView, Status } from '../shared/wire'
-import { blinking, dots, idleAct, keyLit, lean, pageFrame, phaseOf, poseOf, scroll, sipping, steam, typingHand, waveHand, type Pose } from './anim'
+import { blinking, dots, gaitOf, idleAct, keyLit, lean, pageFrame, phaseOf, phaseOfKey, poseOf, scroll, sipping, steam, typingHand, waveHand, type Pose } from './anim'
+import { avatarRows, miniRows } from './art'
+import { handAngles } from './clock'
+import { DAY_LIGHT, lit, mixHex, moonT, sunT, type Light } from './daycycle'
 import { at, type P } from './proj'
+import { islandOf } from '../shared/wire'
+import { deskItem, deskItems, screen, screenMode, type DeskItem, type ScreenMode } from './desk'
+import { drawEffect, type Effects } from './effects'
+import { glow, tint } from './light'
 import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
-import { FLIGHT_MS, type Scene, type Walker } from './scene'
-import { SPOTS } from './spots'
+import { facingOf } from './facing'
+import { lookOf, type Look } from './look'
+import { FLIGHT_MS, type Actor, type Scene } from './scene'
+import { applyMask, avatarShadow, buildMask, type Mask } from './shadows'
 
 export const INK = '#1c1a24'
 const C = {
@@ -125,7 +135,53 @@ function inside(px: number, py: number, poly: P[]): boolean {
 }
 
 // ---------- room (static) ----------
-export function drawRoom(p: Painter): void {
+const WINDOWS = [[1.4, 3.2], [4.6, 6.4], [7.6, 9.0]] as const
+const WIN_Z0 = 16
+const WIN_Z1 = 38
+// The height on the right wall of the screen pixel (x, y): the wall is the plane gy = 0.
+const winZ = (x: number, y: number): number => ORIGIN.y + ((x - ORIGIN.x) / 12) * 6 - y
+function inWindow(x: number, y: number): boolean {
+  const gx = (x - ORIGIN.x) / 12
+  const z = winZ(x, y)
+  if (z < WIN_Z0 || z > WIN_Z1) return false
+  for (const [a, b] of WINDOWS) if (gx >= a && gx <= b) return true
+  return false
+}
+
+// What shows in the windows: the sun or the moon on their arc across the wall (hidden between two windows), stars by night, clouds by day.
+function windowSky(p: Painter, light: Light): void {
+  const dot = (x: number, y: number, c: string) => { if (inWindow(x, y)) p.px(x, y, c) }
+  const body = (t: number, c: string, bite: boolean) => {
+    const [bx, by] = at(1.4 + t * 7.6, 0, 24 + 9 * Math.sin(Math.PI * t))
+    for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+      if (x * x + y * y > 9 + 1) continue
+      if (bite && (x - 2) ** 2 + (y + 1) ** 2 <= 6) continue
+      dot(Math.round(bx) + x, Math.round(by) + y, c)
+    }
+  }
+  const sun = sunT(light.minutes), moon = moonT(light.minutes)
+  if (sun !== null) body(sun, lit('#fff2a0', light.mul), false)
+  if (moon !== null) body(moon, lit('#f4f1d0', light.mul), true)
+  if (light.night > 0.45) {
+    const n = Math.ceil(light.night * 4)
+    for (const [a, b] of WINDOWS) {
+      for (let i = 0; i < n; i++) {
+        const h = fnv1a(`star:${a}:${i}`)
+        const [x, y] = at(a + (b - a) * ((h % 100) / 100), 0, WIN_Z0 + 3 + ((h >>> 8) % (WIN_Z1 - WIN_Z0 - 6)))
+        dot(Math.round(x), Math.round(y), lit('#ffffff', light.mul))
+      }
+    }
+  }
+  if (light.night < 0.6) {
+    const c = lit(mixHex('#ffffff', light.bottom, light.night), light.mul)
+    for (const u of [2.2, 5.6, 8.4]) {
+      const [x, y] = at(u, 0, 32)
+      for (const [dx, dy, len] of [[-3, 0, 7], [-2, -1, 4], [-4, 1, 9]] as const) for (let i = 0; i < len; i++) dot(Math.round(x) + dx + i, Math.round(y) + dy, c)
+    }
+  }
+}
+
+export function drawRoom(p: Painter, light: Light = DAY_LIGHT): void {
   const fA = at(0, 0), fB = at(RW, 0), fC = at(RW, RD), fD = at(0, RD)
   p.fillPoly([fD, fC, [fC[0], fC[1] + 6], [fD[0], fD[1] + 6]], C.slabL)
   p.fillPoly([fC, fB, [fB[0], fB[1] + 6], [fC[0], fC[1] + 6]], C.slabR)
@@ -143,11 +199,15 @@ export function drawRoom(p: Painter): void {
   p.fillPoly([at(0, 0), at(0, RD), at(0, RD, 3), at(0, 0, 3)], C.base)
   p.fillPoly([at(0, 0), at(RW, 0), at(RW, 0, 3), at(0, 0, 3)], C.base)
 
-  for (const [a, b] of [[1.4, 3.2], [4.6, 6.4], [7.6, 9.0]]) {
-    const w: P[] = [at(a, 0, 16), at(b, 0, 16), at(b, 0, 38), at(a, 0, 38)]
-    p.fillPoly(w, C.glass)
+  const grad = Array.from({ length: WIN_Z1 - WIN_Z0 + 1 }, (_, i) => lit(mixHex(light.top, light.bottom, i / (WIN_Z1 - WIN_Z0)), light.mul))
+  for (const [a, b] of WINDOWS) {
+    p.fillPoly([at(a, 0, WIN_Z0), at(b, 0, WIN_Z0), at(b, 0, WIN_Z1), at(a, 0, WIN_Z1)], (x, y) => grad[Math.max(0, Math.min(grad.length - 1, Math.round(WIN_Z1 - winZ(x, y))))] as string)
+  }
+  windowSky(p, light)
+  for (const [a, b] of WINDOWS) {
+    const w: P[] = [at(a, 0, WIN_Z0), at(b, 0, WIN_Z0), at(b, 0, WIN_Z1), at(a, 0, WIN_Z1)]
     p.line(...at(a + 0.3, 0, 36), ...at(a + 0.9, 0, 24), C.glassHi)
-    p.line(...at((a + b) / 2, 0, 16), ...at((a + b) / 2, 0, 38), C.frame)
+    p.line(...at((a + b) / 2, 0, WIN_Z0), ...at((a + b) / 2, 0, WIN_Z1), C.frame)
     p.line(...at(a, 0, 27), ...at(b, 0, 27), C.frame)
     p.strokePoly(w, C.frame)
     p.line(...at(a, 0, 15), ...at(b, 0, 15), C.trimd)
@@ -175,8 +235,9 @@ export function drawRoom(p: Painter): void {
   const c = at(0, 4.5, 33)
   for (let a = 0; a < 6.28; a += 0.2) p.px(c[0] + Math.cos(a) * 4, c[1] + Math.sin(a) * 4, INK)
   p.fillPoly([[c[0] - 3, c[1] - 2], [c[0] + 3, c[1] - 2], [c[0] + 3, c[1] + 3], [c[0] - 3, c[1] + 3]], '#fffdf3')
-  p.line(c[0], c[1], c[0], c[1] - 3, INK)
-  p.line(c[0], c[1], c[0] + 2, c[1], INK)
+  const hands = handAngles(light.minutes)
+  p.line(c[0], c[1], c[0] + Math.sin(hands.minute) * 3, c[1] - Math.cos(hands.minute) * 3, INK)
+  p.line(c[0], c[1], c[0] + Math.sin(hands.hour) * 2, c[1] - Math.cos(hands.hour) * 2, '#c0392b')
 
   p.fillPoly([at(0, 0, WALL), at(0, RD, WALL), at(-0.35, RD, WALL), at(-0.35, -0.35, WALL), at(0, -0.35, WALL)], C.trim)
   p.fillPoly([at(0, 0, WALL), at(RW, 0, WALL), at(RW, -0.35, WALL), at(0, -0.35, WALL)], C.trim)
@@ -206,16 +267,23 @@ function drawRugs(p: Painter, repos: (string | null)[]): void {
 }
 
 // ---------- furniture ----------
-function desk(p: Painter, gx: number, gy: number, t: number | null = null, skin = ''): void {
+const SEAT_ITEMS = DESKS.map((_, i) => deskItems(i))
+type DeskState = { seat: number; mode: ScreenMode; clock: number; night: boolean; typing: { t: number; skin: string } | null }
+
+function desk(p: Painter, gx: number, gy: number, o: DeskState): void {
+  const items = SEAT_ITEMS[o.seat] as DeskItem[]
   for (const [lx, ly] of [[0.05, 0.75], [1.8, 0.75], [1.8, 0.05]]) p.box(gx + lx, gy + ly, 0.15, 0.15, 0, 9, C.leg, C.leg, C.leg)
   p.box(gx, gy, 2, 0.95, 9, 3, C.deskTop, C.deskL, C.deskR)
+  p.box(gx + 0.2, gy + 0.15, 0.6, 0.22, 12, 1, '#e8e6ef', '#a9a7b4', '#8d8b98')
+  if (items.includes('lamp')) deskItem(p, gx, gy, 'lamp', o.seat, o.night)
   p.box(gx + 1.5, gy + 0.12, 0.45, 0.25, 12, 1, C.monL, C.monL, C.monR)
   p.box(gx + 1.65, gy + 0.2, 0.15, 0.1, 13, 3, C.mon, C.mon, C.monR)
   p.box(gx + 1.45, gy + 0.15, 0.55, 0.12, 16, 8, C.monL, C.mon, C.monR)
-  p.box(gx + 0.2, gy + 0.15, 0.6, 0.22, 12, 1, '#e8e6ef', '#a9a7b4', '#8d8b98')
-  p.box(gx + 1.0, gy + 0.6, 0.18, 0.18, 12, 4, '#ffffff', '#e24b4b', '#c23a3a')
-  if (t === null) return
+  screen(p, gx, gy, o.mode, o.clock)
+  for (const it of items) if (it !== 'lamp') deskItem(p, gx, gy, it, o.seat, o.night)
+  if (!o.typing) return
   // the typist's forearms come from behind the monitor side of the desk: the hands hover over the back of the keyboard, one up while the other is down
+  const { t, skin } = o.typing
   const f = typingHand(t)
   for (const [u, up] of [[0.33, f === 0], [0.68, f === 1]] as const) {
     const [hx, hy] = at(gx + u, gy + 0.1, 14)
@@ -228,12 +296,6 @@ function desk(p: Painter, gx: number, gy: number, t: number | null = null, skin 
   for (const lit of [k, (k + 3) % 6]) {
     const [x, y] = at(gx + 0.25 + lit * 0.09, gy + 0.22, 13)
     p.px(x, y, GOLD)
-  }
-  const sc = scroll(t)
-  for (let i = 0; i < 3; i++) {
-    const z = 17 + ((i * 2 + sc) % 6)
-    const a = at(gx + 1.55, gy + 0.27, z), b = at(gx + 1.75 + (i % 2) * 0.1, gy + 0.27, z)
-    p.line(a[0], a[1], b[0], b[1], '#7dff9a')
   }
 }
 
@@ -288,44 +350,57 @@ const DECOR: ((p: Painter, steamFrame: number | null) => Item)[] = [
 ]
 
 // ---------- characters ----------
-const AV = [
-  '....OOOOOO....', '...OHHHHHHO...', '..OHHHHHHHHO..', '.OHHHHHHHHHhO.', '.OHHSSSSSSHhO.', '.OHSSSSSSSShO.',
-  '.OSSESSSSESsO.', '.OSSESSSSESsO.', '.OSSSSSSSSSsO.', '.OsSSSSmmSSsO.', '..OsSSSSSSsO..', '...OOsSSsOO...',
-  '..OTTTSSTTTO..', '.OTTTTTTTTTtO.', '.OTTTTTTTTTtO.', 'OSOTTTTTTTtOSO', 'OSOTTTTTTTtOSO', 'OsOTTTTTTTtOsO',
-  '.OOPPPPPPPPOO.', '..OPPPPPPPPO..', '..OPPPPOPPPO..', '..OPPPO.OPPO..', '..OPPPO.OPPO..', '..OBBBO.OBBO..',
-  '.OBBBBO.OBBBO.', '.OOOOOO.OOOOO.',
-]
-const MINI = [
-  '..OOOOOO..', '.OHHHHHHO.', 'OHHHHHHHhO', 'OHSSSSSShO', 'OSESSSSESO', 'OSSSSSSSsO', '.OsSmmSsO.', '..OOSSOO..',
-  '.OTTTTTTO.', 'OSTTTTTtSO', 'OSTTTTTtSO', '.OPPPPPPO.', '.OPPOOPPO.', '.OPO..OPO.', '.OBO..OBO.', '.OOO..OOO.',
-]
-
-export type Look = { hair: string; skin: string; shirt: string; pants?: string }
-const HAIR = ['#2b1d14', '#e8c547', '#7a4bd1', '#c2452d', '#eeeeee', '#3b2a20', '#1f6fb2', '#e07bd1']
-const SKIN = ['#f3cfa6', '#d9a06e', '#9a6440', '#f0c094']
-const SHIRT = ['#3d7be0', '#e64c3c', '#3cb371', '#f4c430', '#e07bd1', '#ff8c2b', '#2ec4b6', '#8a5cc4']
-
-export function lookOf(pid: number): Look {
-  const h = Math.imul(pid, 2654435761) >>> 0
-  return { hair: HAIR[h % HAIR.length], skin: SKIN[(h >>> 8) % SKIN.length], shirt: SHIRT[(h >>> 16) % SHIRT.length] }
-}
-
 export type Box = { x: number; y: number; w: number; h: number }
 
-export function sprite(p: Painter, rows: string[], fx: number, fy: number, look: Look, raise = false, flip = false, hand: 0 | 1 = 0, stretch = false): Box {
-  const pal: Record<string, string> = {
-    O: INK, E: INK, H: look.hair, h: shade(look.hair, 0.75), S: look.skin, s: shade(look.skin, 0.85), m: shade(look.skin, 0.7),
-    T: look.shirt, t: shade(look.shirt, 0.78), P: look.pants ?? '#34406a', B: '#2a2a33',
+const PALS = new WeakMap<Look, Record<string, string>>()
+function palOf(look: Look): Record<string, string> {
+  let pal = PALS.get(look)
+  if (!pal) {
+    pal = {
+      O: INK, E: INK, H: look.hair, h: shade(look.hair, 0.75), S: look.skin, s: shade(look.skin, 0.85), m: shade(look.skin, 0.7),
+      T: look.shirt, t: shade(look.shirt, 0.78), P: look.pants ?? '#34406a', B: '#2a2a33',
+      A: look.accent, a: shade(look.accent, 0.75), K: '#3a3d4a', W: '#ffffff', U: '#f1e7cf', D: shade(look.hair, 0.6), L: '#bfe9ff',
+    }
+    PALS.set(look, pal)
   }
-  const w = rows[0].length, h = rows.length
+  return pal
+}
+
+const MINIS = new WeakMap<Look, Look>()
+// A subagent wears the look of its agent id with darker pants: one object per look, so its palette is cached too.
+const miniLook = (look: Look): Look => {
+  let m = MINIS.get(look)
+  if (!m) { m = { ...look, pants: '#4a4f63' }; MINIS.set(look, m) }
+  return m
+}
+
+export function sprite(p: Painter, rows: string[], fx: number, fy: number, look: Look, raise = false, flip = false, hand: 0 | 1 = 0, stretch = false, halo = '', haloAlpha = 1): Box {
+  const pal = palOf(look)
+  const w = (rows[0] as string).length, h = rows.length
   // A raised hand or a stretch takes the arm off the side: the overlay draws it up in the air instead.
   const lift = (r: string, i: number, both: boolean) => {
     if (i === 18) return `${both ? `${r[0]}.${r.slice(2, 12)}` : r.slice(0, 12)}${r.slice(12).replace('O', '.')}` // the bottom of the arm's outline goes with it
     return i >= 15 && i <= 17 ? `${both ? '..O' : r.slice(0, 3)}${r.slice(3, 11)}O..` : r
   }
-  const rs = raise || stretch ? rows.map((r, i) => lift(r, i, stretch)) : rows
   const x0 = Math.round(fx - w / 2), y0 = Math.round(fy - h + 1)
-  rs.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') p.px(x0 + (flip ? w - 1 - x : x), y0 + y, pal[ch]) }))
+  const arms = (raise || stretch) && h === 26
+  if (halo) { // the selection outline: one pixel around every filled cell, under the sprite
+    const a = p.alpha
+    p.alpha = haloAlpha
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if ((rows[y] as string)[x] === '.') continue
+      const dx = x0 + (flip ? w - 1 - x : x), dy = y0 + y
+      p.px(dx - 1, dy, halo); p.px(dx + 1, dy, halo); p.px(dx, dy - 1, halo); p.px(dx, dy + 1, halo)
+    }
+    p.alpha = a
+  }
+  for (let y = 0; y < h; y++) {
+    const r = arms ? lift(rows[y] as string, y, stretch) : (rows[y] as string)
+    for (let x = 0; x < w; x++) {
+      const ch = r[x] as string
+      if (ch !== '.') p.px(x0 + (flip ? w - 1 - x : x), y0 + y, pal[ch] as string)
+    }
+  }
   if (raise) {
     for (let y = 7; y <= 15; y++) { p.px(x0 + 12, y0 + y, INK); p.px(x0 + 13, y0 + y, look.skin); p.px(x0 + 14, y0 + y, INK) }
     const sx = hand === 1 ? -1 : 0 // the hand tilts toward the body on the second frame, staying inside the box
@@ -388,7 +463,8 @@ function armUp(q: (dx: number, dy: number, c: string) => void, cx: number, skin:
 }
 
 // Frame-dependent pixels drawn over the base avatar. x0,y0 is the sprite's top-left, flip mirrors it like the sprite.
-export function overlay(p: Painter, pose: Pose, t: number, x0: number, y0: number, look: Look, flip: boolean): void {
+export function overlay(p: Painter, pose: Pose, t: number, x0: number, y0: number, look: Look, flip: boolean, back = false): void {
+  if (back) return // seen from behind there is no face and no hand in front of the body: writing on the board is the raised arm of the sprite itself
   const q = (dx: number, dy: number, c: string) => p.px(x0 + (flip ? 13 - dx : dx), y0 + dy, c)
   const skin = look.skin
   const eyes = (shift: number) => {
@@ -466,6 +542,13 @@ function kindOf(type: string): string {
   return ''
 }
 
+// A subagent wears a badge on its chest in the colour of its session's rug: a 4 by 3 patch, outlined so it shows on a top of any colour.
+function chestBadge(p: Painter, x0: number, y0: number, c: string): void {
+  for (let x = 3; x <= 6; x++) p.px(x0 + x, y0 + 8, INK)
+  for (let y = 9; y <= 10; y++) { p.px(x0 + 3, y0 + y, INK); p.px(x0 + 6, y0 + y, INK); p.px(x0 + 4, y0 + y, c); p.px(x0 + 5, y0 + y, c) }
+}
+const rugColorOf = (repo: string | null | undefined): string | null => (repo ? rugColor(repo) : null)
+
 function plane(p: Painter, x: number, y: number, left: boolean): void {
   const rows = ['O.......', 'OWO.....', 'OWWOO...', 'OWWWWOO.', 'OWWwwwwO', 'OWwwOO..', 'OwO.....', 'O.......']
   rows.forEach((r, yy) => [...r].forEach((ch, xx) => { if (ch !== '.') p.px(x + (left ? 7 - xx : xx), y + yy, ch === 'O' ? INK : ch === 'W' ? '#ffffff' : '#c9d6e8') }))
@@ -476,46 +559,77 @@ const deskDepth = (d: { gx: number; gy: number }): number => d.gx + 1 + d.gy + 0
 
 export type Hit = { key: string; pid: number; box: Box; label: { x: number; y: number }; name: string; kind: 'session' | 'agent'; status: Status; task?: string }
 
-// The sprite is a single front view: facing is a mirror. Walking, it faces where it goes; standing at a spot, the furniture.
-function faceFlip(w: Pick<Walker, 'pos' | 'path' | 'spot'>): boolean {
-  const next = w.path[0]
-  if (next !== undefined) return next.gx - w.pos.gx - (next.gy - w.pos.gy) < 0
-  return w.spot !== null ? (SPOTS[w.spot] as (typeof SPOTS)[number]).flip : false
+let mask: Mask | null = null // the furniture's shadows, baked on first use
+export type FrameOpts = { light?: Light; effects?: Effects; selected?: number | null }
+export const HALO = '#fff3a0'
+
+// By night the monitor of a typist lights the face and the desk, and a lit lamp the desk top. Drawn after the tint, so it stays bright.
+function nightLights(p: Painter, typists: Map<number, Actor>, night: number): void {
+  for (const [seat, a] of typists) {
+    const d = DESKS[seat] as (typeof DESKS)[number]
+    const [fx, fy] = at(a.pos.gx, a.pos.gy)
+    glow(p, fx, fy - 17, 5, 5, '#8fd8ff', 0.16 * night)
+    glow(p, ...at(d.gx + 0.8, d.gy + 0.45, 12), 11, 4, '#8fd8ff', 0.14 * night)
+  }
+  SEAT_ITEMS.forEach((its, seat) => {
+    if (!its.includes('lamp')) return
+    const d = DESKS[seat] as (typeof DESKS)[number]
+    glow(p, ...at(d.gx + 1.04, d.gy + 0.45, 12), 12, 5, '#ffd27a', 0.22 * night)
+  })
 }
 
-export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, SessionView>, now: number, names: ReadonlyMap<number, string> = new Map()): Hit[] {
+export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, SessionView>, now: number, names: ReadonlyMap<number, string> = new Map(), opts: FrameOpts = {}): Hit[] {
   const items: Item[] = []
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
-  drawRugs(p, rugRepos(sessions.values()))
-  const typists = new Map<number, number>() // seat -> pid of whoever types at that desk
+  const repos = rugRepos(sessions.values())
+  drawRugs(p, repos)
+  applyMask(p, (mask ??= buildMask()))
+  const typists = new Map<number, Actor>() // seat -> whoever types at that desk
   let sipper = false
   for (const a of scene.actors.values()) {
     const s = sessions.get(a.pid)
     if (!s || s.seat === null || a.path.length > 0 || a.leaving) continue
     if (a.place === 'coffee') sipper = true
-    if (a.place === 'desk' && poseOf({ status: s.status, tool: s.tool, place: a.place, walking: false }) === 'type') typists.set(s.seat, a.pid)
+    if (a.place === 'desk' && poseOf({ status: s.status, tool: s.tool, place: a.place, walking: false }) === 'type') typists.set(s.seat, a)
   }
-  DESKS.forEach((d, i) => items.push({ depth: deskDepth(d), draw: () => { const pid = typists.get(i); if (pid === undefined) desk(p, d.gx, d.gy); else desk(p, d.gx, d.gy, now + phaseOf(pid), lookOf(pid).skin) } }))
+  const bySeat = new Map<number, SessionView>()
+  for (const s of sessions.values()) if (s.seat !== null) bySeat.set(s.seat, s)
+  const night = opts.light?.night ?? 0
+  DESKS.forEach((d, i) => items.push({ depth: deskDepth(d), draw: () => {
+    const typist = typists.get(i)
+    const s = bySeat.get(i)
+    desk(p, d.gx, d.gy, {
+      seat: i, mode: screenMode(s), clock: now + (s ? phaseOf(s.pid) : 0), night: night > 0.35,
+      typing: typist === undefined ? null : { t: now + phaseOf(typist.pid), skin: lookOf(typist.key, typist.family).skin },
+    })
+  } }))
   for (const make of DECOR) items.push(make(p, sipper ? steam(now) : null))
   for (const a of scene.actors.values()) {
     const s = sessions.get(a.pid)
-    const look = lookOf(a.pid)
+    const look = lookOf(a.key, a.family)
     const status: Status = s?.status ?? 'idle'
     const walking = a.path.length > 0
-    const flip = faceFlip(a)
+    const { flip, back } = facingOf(a)
+    avatarShadow(p, ...at(a.pos.gx, a.pos.gy), 6, 2)
     items.push({ depth: a.pos.gx + a.pos.gy, draw: () => {
       const [fx, fy] = at(a.pos.gx, a.pos.gy)
       if (status === 'stale') { p.alpha = 0.55; p.grey = true }
       const t = now + phaseOf(a.pid)
       const pose = poseOf({ status, tool: s?.tool, place: a.place, walking })
       const lx = pose === 'web' ? lean(t) * (flip ? -1 : 1) : 0
-      const bob = walking ? Math.floor(now / 150) % 2 : 0
-      const box = sprite(p, AV, fx + lx, fy - bob, look, pose === 'wave', flip, waveHand(t), pose === 'idle' && idleAct(t) === 'stretch')
-      overlay(p, pose, t, box.x, box.y, look, flip)
+      const rows = avatarRows(look, back ? 'back' : 'front', walking ? gaitOf(t) : 'stand')
+      const writing = pose === 'type' && back
+      const box = sprite(p, rows, fx + lx, fy, look, pose === 'wave' || writing, flip, writing ? typingHand(t) : waveHand(t), pose === 'idle' && idleAct(t) === 'stretch', opts.selected === a.pid ? HALO : '', 1)
+      overlay(p, pose, t, box.x, box.y, look, flip, back)
       p.alpha = 1
       p.grey = false
       hits.push({ key: `session:${a.pid}`, pid: a.pid, box, label: { x: fx + 5, y: box.y - 1 }, name: names.get(a.pid) ?? s?.displayName ?? '', kind: 'session', status })
+      const eff = opts.effects?.of(a.pid, now)
+      if (eff && s) {
+        if (eff.kind !== 'smoke') overlays.push(() => drawEffect(p, eff.kind, eff.age, box.x + 7, box.y))
+        else if (s.seat !== null) { const d = DESKS[s.seat] as (typeof DESKS)[number]; const [mx, my] = at(d.gx + 1.7, d.gy + 0.2, 26); overlays.push(() => drawEffect(p, 'smoke', eff.age, mx, my)) }
+      }
       if (walking || !s) return
       if (status === 'working') { const g = s.tool ? glyphOf(s.tool) : `think${dots(t)}`; overlays.push(() => bubble(p, fx + 10, box.y + 2, g)) }
       if (status === 'waiting_perm' && Math.floor(now / 400) % 3 !== 2) overlays.push(() => bubble(p, fx + 13, box.y - 1, 'bang', '#ff9a1f', INK, '#ffffff'))
@@ -526,13 +640,18 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     const s = sessions.get(h.pid)
     const ag: AgentView | undefined = s?.agents.find((x) => x.id === h.agentId) ?? (h.leaving ? { id: h.agentId, type: h.type, desc: '', startedAt: 0 } : undefined)
     if (!ag || (!s && !h.leaving)) continue
-    const look = lookOf(h.pid)
+    const look = miniLook(lookOf(h.agentId, h.family))
+    const { flip, back } = facingOf(h)
+    const walking = h.path.length > 0
+    avatarShadow(p, ...at(h.pos.gx, h.pos.gy), 4, 1.5)
+    const badge = s && s.seat !== null ? rugColorOf(repos[islandOf(s.seat)]) ?? look.shirt : look.shirt
     // The left-side spots sort before their own desk: at home, a subagent is drawn just after the desk so its top cannot cover it.
     const desk = s && s.seat !== null && h.place === 'desk' ? (DESKS[s.seat] as (typeof DESKS)[number]) : null
     const depth = desk ? Math.max(h.pos.gx + h.pos.gy, deskDepth(desk) + 0.01) : h.pos.gx + h.pos.gy
     items.push({ depth, draw: () => {
       const [x, y] = at(h.pos.gx, h.pos.gy)
-      const box = sprite(p, MINI, x, y, { ...look, pants: '#4a4f63' })
+      const box = sprite(p, miniRows(back ? 'back' : 'front', walking ? gaitOf(now + phaseOfKey(h.agentId)) : 'stand'), x, y, look, false, flip, 0, false, opts.selected === h.pid ? HALO : '', 0.55)
+      chestBadge(p, box.x, box.y, badge)
       const kind = kindOf(ag.type)
       accessory(p, kind, box.x + box.w - 1, box.y + 8)
       if (kind) box.w += 4
@@ -541,6 +660,10 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     } })
   }
   items.sort((a, b) => a.depth - b.depth).forEach((i) => i.draw())
+  if (opts.light) {
+    tint(p, opts.light.mul)
+    if (night > 0.35) nightLights(p, typists, night)
+  }
   overlays.forEach((f) => f())
   for (const f of scene.flights) {
     if (now - f.t0 > FLIGHT_MS) continue
