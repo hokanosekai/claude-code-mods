@@ -50,3 +50,28 @@ describe('sky', () => {
     expect(p.data).toEqual(q.data)
   })
 })
+
+describe('sky weather', () => {
+  const noon = (kind?: 'clear' | 'cloudy' | 'rain' | 'storm') => {
+    const p = new Painter(320, 180)
+    drawSky(p, lightAt(12 * 60), kind)
+    return p
+  }
+  const sum = (p: Painter) => { let n = 0; for (let i = 0; i < p.data.length; i += 4) n += p.data[i]! + p.data[i + 1]! + p.data[i + 2]!; return n }
+  const SUN: [number, number, number] = [0xff, 0xf2, 0xa0]
+  test('the default is the clear sky of before', () => expect(noon().data).toEqual(noon('clear').data))
+  test('the worse the weather the darker the sky', () => {
+    expect(sum(noon('cloudy'))).toBeLessThan(sum(noon('clear')))
+    expect(sum(noon('rain'))).toBeLessThan(sum(noon('cloudy')))
+    expect(sum(noon('storm'))).toBeLessThan(sum(noon('rain')))
+  })
+  test('the sun is there when clear and gone in a storm', () => {
+    expect(count(noon('clear'), SUN)).toBeGreaterThan(0)
+    expect(count(noon('storm'), SUN)).toBe(0)
+  })
+  test('clouds show at night when it is not clear, and the same light gives the same sky', () => {
+    const night = (k: 'clear' | 'storm') => { const p = new Painter(320, 180); drawSky(p, lightAt(2 * 60), k); return p }
+    expect(night('storm').data).not.toEqual(night('clear').data)
+    expect(noon('rain').data).toEqual(noon('rain').data)
+  })
+})

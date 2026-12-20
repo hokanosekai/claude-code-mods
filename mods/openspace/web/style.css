@@ -61,3 +61,6 @@ body { margin: 0; background: #0f121b; color: #e9e6f2; font-family: system-ui, s
 .slab.alert .r { fill: #a35f0e; }
 .slab .hand { fill: #ffd9a0; stroke: #07080d; stroke-width: 0.5; }
 .slab:hover .top { filter: brightness(1.2); }
+#rain { position: fixed; top: 0; left: 0; display: block; pointer-events: none; image-rendering: pixelated; image-rendering: crisp-edges; z-index: 5; }
+.chip.weather.orange { background: #ff9a1f; color: #1c1a24; font-weight: 700; }
+.chip.weather.red { background: #e64c3c; color: #fff; font-weight: 700; }

@@ -1,6 +1,6 @@
 // Page glue: state from the daemon, the render loop, labels, selection and the HUD.
 import { Pseudos } from '../shared/pseudo'
-import type { FloorInfo, Patch, SessionView } from '../shared/wire'
+import type { FloorInfo, Patch, SessionView, Weather } from '../shared/wire'
 import { renderBuilding } from './building'
 import { FLOOR_KEY, flightFloors, floorChoice, resolveFloor, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
 import { minutesOf, parseTimeParam } from './clock'
@@ -16,6 +16,7 @@ import { placeBubbles, type Rect } from './place'
 import { drawFrame, drawRoom, Painter, type Hit } from './sprites'
 import { drawSky } from './sky'
 import { clip } from './text'
+import { chipOf, drawRain, Lightning, usageParam, weatherOf, type WeatherKind } from './weather'
 
 const sessions = new Map<number, SessionView>()
 const pseudos = new Pseudos()
@@ -64,6 +65,21 @@ const background = new Uint8ClampedArray(painter.data.length)
 const skyCanvas = $<HTMLCanvasElement>('sky')
 const skyCtx = skyCanvas.getContext('2d')!
 let skyPainter = new Painter(1, 1)
+const rainCanvas = $<HTMLCanvasElement>('rain')
+const rainCtx = rainCanvas.getContext('2d')!
+const chipEl = $<HTMLElement>('c-weather')
+const chipText = $<HTMLElement>('weather-text')
+const lightning = new Lightning()
+// ?usage=<0..100> forces the percentage of the five hour window (page only, like ?time=): the daemon never sees it.
+const forcedUsage = usageParam(location.search)
+let weather: Weather | null = null
+let skyKind: WeatherKind = 'clear'
+let rainOn = false
+const currentWeather = (): Weather | null => (forcedUsage !== null ? { kind: 'five_hour', pct: forcedUsage } : weather)
+const kindNow = (): WeatherKind => {
+  const w = currentWeather()
+  return w ? weatherOf(w.pct) : 'clear'
+}
 
 // ?time=HH:MM fixes the hour of the page (sky, tint, clock). Page only: the daemon never sees it.
 const fixedMinutes = parseTimeParam(new URLSearchParams(location.search).get('time'))
@@ -81,8 +97,12 @@ function paintSky(): void {
     skyCanvas.height = h
     skyCanvas.style.width = `${w * scale}px`
     skyCanvas.style.height = `${h * scale}px`
+    rainCanvas.width = w
+    rainCanvas.height = h
+    rainCanvas.style.width = `${w * scale}px`
+    rainCanvas.style.height = `${h * scale}px`
   }
-  drawSky(skyPainter, light)
+  drawSky(skyPainter, light, skyKind)
   skyCtx.putImageData(new ImageData(skyPainter.data, w, h), 0, 0)
 }
 // The room's windows and clock are baked into `background`: redone when the light changes and at each minute, never per frame.
@@ -129,9 +149,10 @@ function showFloor(n: number, slide = true): void {
   if (slide && !reduced) wrap.animate(slideFrames(dir), { duration: SLIDE_MS, easing: 'ease-out' })
 }
 
-// floors changed: the page falls back to the shared floor when the one it shows is gone
-function setMeta(f: FloorInfo[]): void {
+// floors or weather changed: the page falls back to the shared floor when the one it shows is gone
+function setMeta(f: FloorInfo[], w: Weather | null): void {
   floors = f
+  weather = w
   const to = resolveFloor(viewFloor, floors)
   if (to === viewFloor) return
   viewFloor = to
@@ -181,7 +202,7 @@ function apply(p: Patch): void {
     sessions.delete(p.pid)
     effects.forget(p.pid)
     if (selected === p.pid) select(null)
-  } else if (p.kind === 'meta') setMeta(p.floors)
+  } else if (p.kind === 'meta') setMeta(p.floors, p.weather)
   else {
     const [ff, tf] = flightFloors(p.flight.from, p.flight.to, (pid) => lastFloor.get(pid))
     scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now(), ff, tf)
@@ -203,13 +224,14 @@ async function load(): Promise<boolean> {
     const r = await fetch('/state')
     unpaired = r.status === 401
     if (!r.ok) return false
-    const j = (await r.json()) as { sessions: SessionView[]; floors?: FloorInfo[] }
+    const j = (await r.json()) as { sessions: SessionView[]; floors?: FloorInfo[]; weather?: Weather | null }
     sessions.clear()
     for (const s of j.sessions) {
       sessions.set(s.pid, s)
       rememberFloor(s)
     }
     if (Array.isArray(j.floors) && j.floors.length > 0) floors = j.floors
+    weather = j.weather ?? null
     const want = firstLoad ? floorChoice(store.get(FLOOR_KEY), floors) : viewFloor
     firstLoad = false
     viewFloor = resolveFloor(want, floors)
@@ -338,6 +360,27 @@ function tickPhase(): void {
   phaseChip.hidden = false
 }
 
+// The sky follows the weather kind (redrawn when it changes), the chip shows the deciding window, the rain and the lightning run every frame.
+function tickWeather(now: number): void {
+  const k = kindNow()
+  if (k !== skyKind) {
+    skyKind = k
+    paintSky()
+  }
+  const w = currentWeather()
+  chipEl.hidden = w === null
+  if (w) {
+    const c = chipOf(w, Date.now())
+    if (chipText.textContent !== c.text) chipText.textContent = c.text
+    chipEl.className = `chip weather${c.tone === 'grey' ? '' : ` ${c.tone}`}`
+  }
+  const flash = lightning.tick(now, k === 'storm', reduced)
+  if (k === 'rain' || k === 'storm' || rainOn) {
+    drawRain(rainCtx, rainCanvas.width, rainCanvas.height, k, now, reduced, flash, light.night)
+    rainOn = k === 'rain' || k === 'storm'
+  }
+}
+
 let last = performance.now()
 setInterval(() => {
   const now = performance.now()
@@ -348,6 +391,7 @@ setInterval(() => {
   last = now
   tickLight()
   tickPhase()
+  tickWeather(now)
   painter.data.set(background)
   hits = drawFrame(painter, scene, sessions, now, names, { light, effects, selected, floor: viewFloor })
   ctx.putImageData(new ImageData(painter.data, CANVAS_W, CANVAS_H), 0, 0)
