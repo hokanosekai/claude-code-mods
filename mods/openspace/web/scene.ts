@@ -74,9 +74,9 @@ export class Scene {
           a.keyPinned = true
         }
         a.family = modelFamily(s.model)
-        if (a.floor !== s.floor) {
+        if ((a.riding ?? a.floor) !== s.floor) {
           a.leaving = false
-          this.changeFloor(a, s.floor, spot)
+          this.changeFloor(a, s.floor, spot, instant)
         }
       }
       if (!a) {
@@ -84,6 +84,8 @@ export class Scene {
           pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: inst ? { ...spot } : { ...DOOR_POS }, path: inst ? [] : route(DOOR_POS, spot), target: spot, home: spot,
           place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false, floor: s.floor, riding: null,
         })
+      } else if (a.riding !== null) {
+        a.home = spot // a rider keeps walking to the lift; arrive uses the new home
       } else if (a.leaving || !same(a.home, spot)) {
         this.release(a)
         a.hyst = new Hysteresis()
@@ -103,7 +105,7 @@ export class Scene {
         a.path = route(a.pos, DOOR_POS)
       }
     }
-    this.syncHelpers(list)
+    this.syncHelpers(list, instant)
   }
 
   // Called once per frame with the epoch clock: each walker's tool feeds its hysteresis and may change where it goes.
@@ -187,11 +189,20 @@ export class Scene {
 
   // The floor of a session changed. On screen the avatar walks to the lift and is gone from its floor on arrival; the new floor, if it is on screen, shows it coming out of the lift.
   // A floor not on screen plays nothing.
-  private changeFloor(w: Walker, to: number, home: GridPt): void {
+  private changeFloor(w: Walker, to: number, home: GridPt, instant = false): void {
     this.release(w)
     w.hyst = new Hysteresis()
     w.home = home
     w.place = 'desk'
+    if (instant) {
+      // reload or reconnect: no ride
+      w.floor = to
+      w.riding = null
+      w.target = home
+      w.pos = { ...home }
+      w.path = []
+      return
+    }
     if (to === w.floor) {
       // it came back before the lift took it
       w.riding = null
@@ -263,7 +274,7 @@ export class Scene {
     w.path = route(w.pos, w.target)
   }
 
-  private syncHelpers(sessions: Iterable<SessionView>): void {
+  private syncHelpers(sessions: Iterable<SessionView>, instant = false): void {
     const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt; floor: number }>()
     for (const s of sessions) {
       const owner = this.actors.get(s.pid)
@@ -275,6 +286,7 @@ export class Scene {
       if (want.has(key) || h.leaving) continue
       this.release(h)
       if (this.actors.get(h.pid)?.leaving) {
+        h.riding = null
         h.leaving = true
         h.place = 'desk'
         h.target = DOOR_POS
@@ -284,13 +296,15 @@ export class Scene {
     for (const [key, w] of want) {
       const h = this.helpers.get(key)
       if (h) h.family = w.owner.family
-      if (h && h.floor !== w.floor) {
+      if (h && (h.riding ?? h.floor) !== w.floor) {
         h.leaving = false
-        this.changeFloor(h, w.floor, w.home)
+        this.changeFloor(h, w.floor, w.home, instant)
       }
       if (!h) {
         if (w.owner.path.length > 0) continue
         this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis(), floor: w.floor, riding: null })
+      } else if (h.riding !== null) {
+        h.home = w.home
       } else if (h.leaving) {
         h.leaving = false
         h.hyst = new Hysteresis()

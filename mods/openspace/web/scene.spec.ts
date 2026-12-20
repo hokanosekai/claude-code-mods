@@ -500,5 +500,57 @@ describe('the lift', () => {
     const a = sc.actors.get(1)!
     expect(a.leaving).toBe(true)
     expect(a.riding).toBeNull()
+    expect(a.target).toEqual(DOOR_POS)
+    expect(a.path.length).toBeGreaterThan(0)
+  })
+  test('a quick 0 to 1 to 0 before arrival stops the ride and walks back to the seat', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 0, { floor: 1 })])
+    sc.sync([sv(1, 0, { floor: 0 })])
+    const a = sc.actors.get(1)!
+    expect(a.riding).toBeNull()
+    run(sc)
+    expect(a.floor).toBe(0)
+    expect(a.riding).toBeNull()
+    expect(a.pos).toEqual(seatSpots(0).stand)
+  })
+  test('a riding subagent of a departing session stops riding', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    const ag = [{ id: 'a', type: 'Explore', desc: '', startedAt: 0 }]
+    sc.sync([sv(1, 0, { floor: 0, agents: ag })], true)
+    sc.tick(new Map([[1, sv(1, 0, { floor: 0, agents: ag })]]), 0, 0)
+    sc.sync([sv(1, 5, { floor: 1, agents: ag })])
+    sc.sync([])
+    const h = sc.helpers.get('1:a')!
+    expect(h.riding).toBeNull()
+    run(sc)
+    expect(sc.helpers.size).toBe(0)
+  })
+  test('a seat remap while riding does not redirect the rider', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    sc.sync([sv(1, 6, { floor: 1 })])
+    const a = sc.actors.get(1)!
+    expect(a.riding).toBe(1)
+    expect(a.target).toEqual(LIFT_POS)
+    run(sc)
+    expect(a.floor).toBe(1)
+    expect(a.pos).toEqual(seatSpots(6).stand)
+  })
+  test('an instant sync places a floor change directly, no ride', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })], true)
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.riding).toBeNull()
+    expect(a.pos).toEqual(seatSpots(5).stand)
+    expect(a.path.length).toBe(0)
   })
 })
