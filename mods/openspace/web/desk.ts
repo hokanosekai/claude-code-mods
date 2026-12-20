@@ -37,6 +37,19 @@ export function screenMode(s: Pick<SessionView, 'status' | 'tool'> | undefined):
 }
 
 // ---------- art ----------
+// The floor of each item on the desk top, in desk-local grid units. Two items of one desk never overlap whatever the pair: the spec checks it.
+export const DESK_SLOTS: Record<DeskItem, { gx: number; gy: number; w: number; d: number }> = {
+  paper: { gx: 0.3, gy: 0.52, w: 0.42, d: 0.3 },
+  sticky: { gx: 0.74, gy: 0.54, w: 0.29, d: 0.26 },
+  mug: { gx: 1.05, gy: 0.58, w: 0.18, d: 0.18 },
+  plant: { gx: 1.3, gy: 0.6, w: 0.22, d: 0.22 },
+  lamp: { gx: 0.9, gy: 0.1, w: 0.3, d: 0.2 },
+}
+const PLANT: readonly (readonly [number, number, string])[] = [[0, -1, '#2f8a3e'], [-1, -2, '#3fa34d'], [1, -2, '#3fa34d'], [0, -2, '#57bd5f'], [0, -3, '#57bd5f'], [-1, -1, '#2f8a3e'], [1, -1, '#2f8a3e']]
+// A note lying flat: a 4 wide parallelogram of 2 rows, a darker shade on the lower edge only.
+function note(p: Painter, x: number, y: number, fill: string, edge: string): void {
+  for (let i = 0; i < 4; i++) { p.px(x + i, y, fill); p.px(x + i - 1, y + 1, fill); p.px(x + i - 1, y + 2, edge) }
+}
 export function deskItem(p: Painter, gx: number, gy: number, item: DeskItem, seat: number, lit: boolean): void {
   switch (item) {
     case 'mug': {
@@ -52,7 +65,7 @@ export function deskItem(p: Painter, gx: number, gy: number, item: DeskItem, sea
     case 'plant': {
       p.box(gx + 1.3, gy + 0.6, 0.22, 0.22, 12, 3, '#7a3f22', '#c8653a', '#a84f2a')
       const [x, y] = at(gx + 1.41, gy + 0.71, 15)
-      for (const [dx, dy, c] of [[0, -1, '#2f8a3e'], [-1, -2, '#3fa34d'], [1, -2, '#3fa34d'], [0, -2, '#57bd5f'], [0, -3, '#57bd5f'], [-1, -1, '#2f8a3e'], [1, -1, '#2f8a3e']] as const) p.px(x + dx, y + dy, c)
+      for (let i = 0; i < PLANT.length; i++) { const l = PLANT[i] as readonly [number, number, string]; p.px(x + l[0], y + l[1], l[2]) }
       break
     }
     case 'paper': {
@@ -62,14 +75,10 @@ export function deskItem(p: Painter, gx: number, gy: number, item: DeskItem, sea
       break
     }
     case 'sticky': {
-      // Two notes lying flat: a 4 wide parallelogram of 2 rows, a darker shade on the lower edge only.
-      const note = (x: number, y: number, fill: string, edge: string) => {
-        for (let i = 0; i < 4; i++) { p.px(x + i, y, fill); p.px(x + i - 1, y + 1, fill); p.px(x + i - 1, y + 2, edge) }
-      }
-      const [x1, y1] = at(gx + 0.7, gy + 0.62, 12)
-      note(x1, y1, '#fff6a8', '#d9c95c')
-      const [x2, y2] = at(gx + 0.98, gy + 0.72, 12)
-      note(x2, y2, '#ffb3c7', '#d98aa3')
+      const [x1, y1] = at(gx + 0.76, gy + 0.56, 12)
+      note(p, x1, y1, '#fff6a8', '#d9c95c')
+      const [x2, y2] = at(gx + 0.9, gy + 0.74, 12)
+      note(p, x2, y2, '#ffb3c7', '#d98aa3')
       break
     }
     case 'lamp': {

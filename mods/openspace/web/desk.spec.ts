@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { DESK_ITEMS, deskItems, mugColor, MUGS, screenMode } from './desk'
+import { DESK_ITEMS, DESK_SLOTS, deskItems, mugColor, MUGS, screenMode } from './desk'
 import { SEATS } from '../shared/wire'
 
 describe('deskItems', () => {
@@ -21,6 +21,17 @@ describe('deskItems', () => {
   test('a mug has one of the mug colours, stable per seat', () => {
     for (let seat = 0; seat < SEATS; seat++) expect(MUGS).toContain(mugColor(seat))
     expect(mugColor(3)).toBe(mugColor(3))
+  })
+})
+
+describe('desk slots', () => {
+  test('the floors of the five items never intersect, so any pair of one desk stays clear', () => {
+    for (const a of DESK_ITEMS) for (const b of DESK_ITEMS) {
+      if (a >= b) continue
+      const p = DESK_SLOTS[a], q = DESK_SLOTS[b]
+      const apart = p.gx + p.w <= q.gx || q.gx + q.w <= p.gx || p.gy + p.d <= q.gy || q.gy + q.d <= p.gy
+      expect(apart).toBe(true)
+    }
   })
 })
 
