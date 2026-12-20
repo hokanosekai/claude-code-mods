@@ -1,3 +1,189 @@
+// openspace: report this session's activity to the local openspaced daemon. Observes only: every event goes on untouched.
 import type { Register } from 'claude-code'
 
-export const register: Register = () => {}
+import type { Body } from '../shared/wire'
+import { commandText } from './command'
+import { flush, Outbox, type Ctx } from './send'
+import { Tracker } from './tracker'
+
+const FLUSH_MS = 250
+const HB_MS = 15_000
+
+let ctx: Ctx | null = null
+let commandRegistered = false
+
+function portOf(options: any): number {
+  const n = Number(options?.port ?? 7477)
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : 7477
+}
+
+async function guard(f: () => Promise<void>): Promise<void> {
+  try {
+    await f()
+  } catch {
+    // reporting must never disturb the session
+  }
+}
+
+async function readToken($: any): Promise<string> {
+  try {
+    const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${await $.env.get('HOME')}/.claude`
+    return String(await $.fs.read(`${dir}/openspace/token`)).trim()
+  } catch {
+    return ''
+  }
+}
+
+async function sidOf($: any): Promise<string> {
+  try {
+    const id = await $.session.id()
+    if (id) return String(id)
+  } catch {
+    // fall through to the hook env
+  }
+  try {
+    return String((await $.process.hookEnv())?.CLAUDE_CODE_SESSION_ID ?? '')
+  } catch {
+    return ''
+  }
+}
+
+async function usageOf($: any): Promise<{ cost: number; ctxTokens?: number; ctxWindow?: number }> {
+  try {
+    const u = await $.session.usage()
+    return { cost: Number(u?.cost?.usd ?? 0) || 0, ctxTokens: u?.context?.tokens, ctxWindow: u?.context?.window }
+  } catch {
+    return { cost: 0 }
+  }
+}
+
+async function emit($: any, bodies: (Body | null)[]): Promise<void> {
+  if (!ctx) return
+  const sid = await sidOf($)
+  for (const b of bodies) ctx.outbox.push(sid, b)
+}
+
+async function heartbeat($: any): Promise<void> {
+  if (!ctx) return
+  const u = await usageOf($)
+  ctx.tracker.cost = u.cost
+  if (u.ctxTokens !== undefined) ctx.tracker.ctxTokens = u.ctxTokens
+  if (u.ctxWindow) ctx.tracker.ctxWindow = u.ctxWindow
+  await emit($, [ctx.tracker.heartbeat()])
+}
+
+async function boot($: any, e: any, options: any): Promise<void> {
+  const pid = Number(String((await $.process.hookEnv())?.CLAUDE_PID ?? ''))
+  if (!Number.isInteger(pid) || pid <= 0) return
+  if (!ctx) {
+    const c: Ctx = { tracker: new Tracker(), outbox: new Outbox(pid, Math.floor(Number(await $.clock.now()))), port: portOf(options), token: await readToken($), lastOk: null, flushing: false }
+    ctx = c
+    $.clock.every(FLUSH_MS, () => {
+      void flush($, c)
+    })
+    $.clock.every(HB_MS, () => {
+      void heartbeat($)
+    })
+  }
+  if (!commandRegistered) {
+    commandRegistered = true
+    $.command.register({ name: 'openspace', description: 'Status of the link to the openspace daemon', argumentHint: '' }).catch(() => {})
+  }
+  const label = (await $.env.get('CREW_SCOPE')) || (await $.env.get('OPENSPACE_LABEL')) || ''
+  const cwd = String(e?.cwd ?? (await $.session.cwd()) ?? '')
+  await emit($, [ctx.tracker.start(cwd, label ? String(label) : undefined), ctx.tracker.heartbeat()])
+}
+
+async function turnStart($: any): Promise<void> {
+  if (!ctx) return
+  await emit($, [ctx.tracker.turnStart((await usageOf($)).cost)])
+}
+
+async function turnEnd($: any, e: any): Promise<void> {
+  if (!ctx) return
+  if (e.agentId) await emit($, ctx.tracker.agentEnd(String(e.agentId), String(e.reason ?? '')))
+  else await emit($, ctx.tracker.turnEnd(String(e.reason ?? ''), (await usageOf($)).cost))
+}
+
+async function step($: any, e: any): Promise<void> {
+  if (!ctx || e.agentId) return
+  const u = await usageOf($)
+  await emit($, [ctx.tracker.step(undefined, e.model ? String(e.model) : undefined, u.ctxTokens, u.ctxWindow)])
+}
+
+async function spawned($: any, e: any, started: any): Promise<void> {
+  if (!ctx || !started || started.deny !== undefined || !started.agentId) return
+  await emit($, [ctx.tracker.agentStart(String(started.agentId), String(e.subagentType ?? e.name ?? 'agent'), String(e.description ?? ''), started.model ? String(started.model) : undefined)])
+}
+
+async function checked($: any, e: any, verdict: any): Promise<void> {
+  if (!ctx) return
+  await emit($, [ctx.tracker.check(String(e.tool_use_id ?? ''), String(e.tool ?? ''), verdict?.decision, e.agentId ? String(e.agentId) : undefined)])
+}
+
+function toOf(e: any): string | undefined {
+  const v = e?.to ?? e?.input?.to
+  return typeof v === 'string' ? v : undefined
+}
+
+async function callStarted($: any, e: any): Promise<void> {
+  if (!ctx) return
+  await emit($, ctx.tracker.callStart(String(e.tool_use_id ?? ''), String(e.tool ?? ''), e.agentId ? String(e.agentId) : undefined, toOf(e)))
+}
+
+async function callEnded($: any, e: any, denied: boolean): Promise<void> {
+  if (!ctx) return
+  await emit($, ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied))
+}
+
+async function ended($: any, e: any): Promise<void> {
+  if (!ctx) return
+  await emit($, [ctx.tracker.bye(String(e.reason ?? 'other'))])
+  await flush($, ctx)
+}
+
+export const register: Register = (on, options) => {
+  on('session.start', (async ($: any, e: any, next: any) => {
+    await guard(() => boot($, e, options))
+    return next(e)
+  }) as any)
+  on('turn.start', (async ($: any, e: any, next: any) => {
+    if (e.agentId === undefined) await guard(() => turnStart($))
+    return next(e)
+  }) as any)
+  on('turn.step', (async function* ($: any, e: any, next: any) {
+    void guard(() => step($, e))
+    return yield* next(e)
+  }) as any)
+  on('turn.complete', (async ($: any, e: any, next: any) => {
+    const done = await next(e)
+    await guard(() => turnEnd($, e))
+    return done
+  }) as any)
+  on('agent.spawn', (async ($: any, e: any, next: any) => {
+    const started = await next(e)
+    await guard(() => spawned($, e, started))
+    return started
+  }) as any)
+  on('tool.check', (async ($: any, e: any, next: any) => {
+    const verdict = await next(e)
+    await guard(() => checked($, e, verdict))
+    return verdict
+  }) as any)
+  on('tool.call', (async ($: any, e: any, next: any) => {
+    await guard(() => callStarted($, e))
+    let denied = false
+    try {
+      const ran = await next(e)
+      denied = ran?.deny !== undefined
+      return ran
+    } finally {
+      await guard(() => callEnded($, e, denied))
+    }
+  }) as any)
+  on('session.end', (async ($: any, e: any, next: any) => {
+    await guard(() => ended($, e))
+    return next(e)
+  }) as any)
+  on('command.run', { command: 'openspace' }, (async ($: any) => ({ text: await commandText($, ctx) })) as any)
+}
