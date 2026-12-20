@@ -366,3 +366,43 @@ describe('pinned look key', () => {
     expect(sc.actors.get(6)!.key).toBe('first')
   })
 })
+
+describe('floors', () => {
+  test('two sessions on different floors take the same spot index: the spots are per floor', () => {
+    const sc = new Scene()
+    const sessions = new Map([
+      [1, sv(1, 0, { status: 'working', tool: 'Read', floor: 0 })],
+      [2, sv(2, 0, { status: 'working', tool: 'Read', floor: 1 })],
+    ])
+    sc.sync(sessions.values(), true)
+    for (let t = 0; t <= 3000; t += 100) sc.tick(sessions, t, t)
+    const a = sc.actors.get(1)!, b = sc.actors.get(2)!
+    expect(a.spot).not.toBeNull()
+    expect(b.spot).toBe(a.spot)
+  })
+  test('a session that changes floor is placed at its new seat', () => {
+    const sc = new Scene()
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.pos).toEqual(seatSpots(5).stand)
+    expect(a.path.length).toBe(0)
+  })
+  test('its subagent follows it', () => {
+    const sc = new Scene()
+    const ag = [{ id: 'a', type: 'Explore', desc: '', startedAt: 0 }]
+    sc.sync([sv(1, 0, { floor: 0, agents: ag })], true)
+    sc.tick(new Map([[1, sv(1, 0, { floor: 0, agents: ag })]]), 0, 0)
+    sc.sync([sv(1, 5, { floor: 1, agents: ag })])
+    expect(sc.helpers.get('1:a')!.floor).toBe(1)
+  })
+  test('settle puts every walker of a floor at its target', () => {
+    const sc = new Scene()
+    sc.sync([sv(1, 0)])
+    expect(sc.actors.get(1)!.path.length).toBeGreaterThan(0)
+    sc.setView(0)
+    expect(sc.actors.get(1)!.pos).toEqual(seatSpots(0).stand)
+    expect(sc.actors.get(1)!.path.length).toBe(0)
+  })
+})

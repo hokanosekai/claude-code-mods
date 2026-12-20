@@ -27,7 +27,7 @@ export function onBreak(idleFor: number, pid: number, scale = 1): boolean {
   return t % Math.round(PERIOD_MS * scale) < Math.round(BREAK_MS * scale)
 }
 
-export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
+export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis; floor: number }
 // key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
 export type Actor = Walker & { pid: number; leaving: boolean; key: string; keyPinned: boolean; family: Family }
 export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
@@ -35,6 +35,7 @@ export type PlaneFlight = { from: GridPt; to: GridPt; t0: number }
 
 const cellOf = (p: GridPt) => ({ x: Math.floor(p.gx), y: Math.floor(p.gy) })
 const same = (a: GridPt, b: GridPt) => a.gx === b.gx && a.gy === b.gy
+const spotKey = (floor: number, i: number): string => `${floor}:${i}`
 
 export function route(from: GridPt, to: GridPt): GridPt[] {
   const cells = bfs(walkable, cellOf(from), cellOf(to))
@@ -49,7 +50,8 @@ export class Scene {
   actors = new Map<number, Actor>()
   helpers = new Map<string, Helper>() // subagents, key "<pid>:<agentId>"
   flights: PlaneFlight[] = []
-  private taken = new Set<number>() // indexes into SPOTS
+  view = 0 // the floor the page shows
+  private taken = new Set<string>() // floor:index into SPOTS
   private coffeeMs: number
 
   constructor(opts: { coffeeMs?: number } = {}) {
@@ -71,11 +73,15 @@ export class Scene {
           a.keyPinned = true
         }
         a.family = modelFamily(s.model)
+        if (a.floor !== s.floor) {
+          a.leaving = false
+          this.changeFloor(a, s.floor, spot)
+        }
       }
       if (!a) {
         this.actors.set(s.pid, {
           pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
-          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false,
+          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false, floor: s.floor,
         })
       } else if (a.leaving || !same(a.home, spot)) {
         this.release(a)
@@ -160,16 +166,42 @@ export class Scene {
     }
   }
 
+  // The page shows another floor: its walkers stop where they were going, so nothing is caught mid-way between two furniture.
+  setView(floor: number): void {
+    this.view = floor
+    this.settle(floor)
+  }
+
+  settle(floor: number): void {
+    for (const w of [...this.actors.values(), ...this.helpers.values()]) {
+      if (w.floor !== floor) continue
+      w.pos = { ...w.target }
+      w.path = []
+    }
+  }
+
+  // The floor of a session changed: it is at its new seat at once.
+  private changeFloor(w: Walker, to: number, home: GridPt): void {
+    this.release(w)
+    w.floor = to
+    w.hyst = new Hysteresis()
+    w.home = home
+    w.place = 'desk'
+    w.target = home
+    w.pos = { ...home }
+    w.path = []
+  }
+
   private release(w: Walker): void {
-    if (w.spot !== null) this.taken.delete(w.spot)
+    if (w.spot !== null) this.taken.delete(spotKey(w.floor, w.spot))
     w.spot = null
   }
 
-  private nearestFree(kind: Place, from: GridPt): number | null {
+  private nearestFree(kind: Place, from: GridPt, floor: number): number | null {
     let best: number | null = null
     let bestD = Infinity
     SPOTS.forEach((s, i) => {
-      if (s.kind !== kind || this.taken.has(i)) return
+      if (s.kind !== kind || this.taken.has(spotKey(floor, i))) return
       const d = Math.hypot(s.at.gx - from.gx, s.at.gy - from.gy)
       if (d < bestD) {
         best = i
@@ -190,10 +222,10 @@ export class Scene {
       return
     }
     if (w.place === want && w.spot !== null) return
-    const i = this.nearestFree(want, w.pos)
+    const i = this.nearestFree(want, w.pos, w.floor)
     if (i === null) return
     this.release(w)
-    this.taken.add(i)
+    this.taken.add(spotKey(w.floor, i))
     w.spot = i
     w.place = want
     w.target = (SPOTS[i] as (typeof SPOTS)[number]).at
@@ -201,12 +233,12 @@ export class Scene {
   }
 
   private syncHelpers(sessions: Iterable<SessionView>): void {
-    const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt }>()
+    const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt; floor: number }>()
     for (const s of sessions) {
       const owner = this.actors.get(s.pid)
       if (!owner || owner.leaving || s.seat === null) continue
       const homes = seatSpots(s.seat).agents
-      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, type: ag.type, home: homes[i] as GridPt }))
+      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, type: ag.type, home: homes[i] as GridPt, floor: s.floor }))
     }
     for (const [key, h] of [...this.helpers]) {
       if (want.has(key) || h.leaving) continue
@@ -221,9 +253,13 @@ export class Scene {
     for (const [key, w] of want) {
       const h = this.helpers.get(key)
       if (h) h.family = w.owner.family
+      if (h && h.floor !== w.floor) {
+        h.leaving = false
+        this.changeFloor(h, w.floor, w.home)
+      }
       if (!h) {
         if (w.owner.path.length > 0) continue
-        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis() })
+        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis(), floor: w.floor })
       } else if (h.leaving) {
         h.leaving = false
         h.hyst = new Hysteresis()

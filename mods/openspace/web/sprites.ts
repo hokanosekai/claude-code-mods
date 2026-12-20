@@ -620,8 +620,9 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   const items: Item[] = []
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
-  const repos = rugRepos(sessions.values())
   const floor = opts.floor ?? 0
+  const here = [...sessions.values()].filter((s) => s.floor === floor)
+  const repos = rugRepos(here)
   drawRugs(p, repos)
   meetingRugs(p, floor)
   const tables = tablesOn(floor)
@@ -632,12 +633,12 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   let sipper = false
   for (const a of scene.actors.values()) {
     const s = sessions.get(a.pid)
-    if (!s || s.seat === null || a.path.length > 0 || a.leaving) continue
+    if (!s || s.seat === null || a.path.length > 0 || a.leaving || a.floor !== floor) continue
     if (a.place === 'coffee') sipper = true
     if (a.place === 'desk' && poseOf({ status: s.status, tool: s.tool, place: a.place, walking: false }) === 'type') typists.set(s.seat, a)
   }
   const bySeat = new Map<number, SessionView>()
-  for (const s of sessions.values()) if (s.seat !== null) bySeat.set(s.seat, s)
+  for (const s of here) if (s.seat !== null) bySeat.set(s.seat, s)
   const night = opts.light?.night ?? 0
   DESKS.forEach((d, i) => items.push({ depth: deskDepth(d), draw: () => {
     const typist = typists.get(i)
@@ -657,6 +658,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     }
   }
   for (const a of scene.actors.values()) {
+    if (a.floor !== floor) continue
     const s = sessions.get(a.pid)
     const look = lookOf(a.key, a.family)
     const status: Status = s?.status ?? 'idle'
@@ -688,6 +690,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     } })
   }
   for (const h of scene.helpers.values()) {
+    if (h.floor !== floor) continue
     const s = sessions.get(h.pid)
     const ag: AgentView | undefined = s?.agents.find((x) => x.id === h.agentId) ?? (h.leaving ? { id: h.agentId, type: h.type, desc: '', startedAt: 0 } : undefined)
     if (!ag || (!s && !h.leaving)) continue

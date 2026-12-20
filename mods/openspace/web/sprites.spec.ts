@@ -426,3 +426,14 @@ describe('meeting rooms', () => {
     expect(top(1, 1)).not.toEqual(wood)
   })
 })
+
+describe('floor filter', () => {
+  test('a frame shows only the avatars of the floor it is asked for', () => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    const sc = new Scene()
+    const sessions = new Map([[1, sv(1, 0, { floor: 0 })], [2, sv(2, 0, { floor: 1 })]])
+    sc.sync(sessions.values(), true)
+    expect(drawFrame(p, sc, sessions, 0, new Map(), { floor: 1 }).map((h) => h.pid)).toEqual([2])
+    expect(drawFrame(p, sc, sessions, 0, new Map(), { floor: 0 }).map((h) => h.pid)).toEqual([1])
+  })
+})

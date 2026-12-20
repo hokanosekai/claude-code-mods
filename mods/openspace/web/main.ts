@@ -1,6 +1,8 @@
 // Page glue: state from the daemon, the render loop, labels, selection and the HUD.
 import { Pseudos } from '../shared/pseudo'
-import type { Patch, SessionView } from '../shared/wire'
+import type { FloorInfo, Patch, SessionView } from '../shared/wire'
+import { renderBuilding } from './building'
+import { FLOOR_KEY, floorChoice, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
 import { minutesOf, parseTimeParam } from './clock'
 import { lightAt, lightKey, phaseNow, type Phase } from './daycycle'
 import { Effects } from './effects'
@@ -25,6 +27,15 @@ let selected: number | null = null
 let scale = 3
 let hits: Hit[] = []
 const effects = new Effects()
+let floors: FloorInfo[] = [{ n: 0, repo: null, count: 0 }]
+let viewFloor = 0
+let firstLoad = true
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+const store = {
+  get: (k: string): string | null => { try { return localStorage.getItem(k) } catch { return null } },
+  set: (k: string, v: string): void => { try { localStorage.setItem(k, v) } catch { /* storage may be off */ } },
+  del: (k: string): void => { try { localStorage.removeItem(k) } catch { /* storage may be off */ } },
+}
 let hover: { key: string; kind: 'session' | 'agent'; pid: number } | null = null
 let alt = false
 let phase: Phase | null = null
@@ -38,6 +49,7 @@ const wrap = $<HTMLDivElement>('room-wrap')
 const canvas = $<HTMLCanvasElement>('room')
 const labels = $<HTMLDivElement>('labels')
 const panel = $<HTMLElement>('panel')
+const building = $<HTMLElement>('building')
 canvas.width = CANVAS_W
 canvas.height = CANVAS_H
 const ctx = canvas.getContext('2d')!
@@ -102,6 +114,21 @@ const rename = (): void => {
   names = pseudos.assign(sessions.values())
 }
 
+function showFloor(n: number, slide = true): void {
+  if (n === viewFloor || !floors.some((f) => f.n === n)) return
+  const dir = n > viewFloor ? 1 : -1
+  viewFloor = n
+  store.set(FLOOR_KEY, String(n))
+  scene.setView(n)
+  if (slide && !reduced) wrap.animate(slideFrames(dir), { duration: SLIDE_MS, easing: 'ease-out' })
+}
+
+// floors changed: the page falls back to the shared floor when the one it shows is gone
+function setMeta(f: FloorInfo[]): void {
+  floors = f
+  if (!floors.some((x) => x.n === viewFloor)) showFloor(0)
+}
+
 function posOf(pid: number): GridPt {
   const a = scene.actors.get(pid)
   if (a) return a.pos
@@ -127,7 +154,7 @@ function hud(link: Link): void {
   const pe = $('c-perms')
   pe.hidden = perms === 0
   pe.textContent = `${perms} waiting for permission`
-  const corridor = all.filter((s) => s.seat === null).map((s) => nameOf(s.pid))
+  const corridor = all.filter((s) => s.seat === null && s.floor === viewFloor).map((s) => nameOf(s.pid))
   const ce = $('corridor')
   ce.hidden = corridor.length === 0
   ce.textContent = `corridor: ${corridor.join(', ')}`
@@ -144,7 +171,8 @@ function apply(p: Patch): void {
     sessions.delete(p.pid)
     effects.forget(p.pid)
     if (selected === p.pid) select(null)
-  } else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
+  } else if (p.kind === 'meta') setMeta(p.floors)
+  else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
   rename()
   scene.sync(sessions.values())
   if (selected !== null) select(selected)
@@ -162,9 +190,14 @@ async function load(): Promise<boolean> {
     const r = await fetch('/state')
     unpaired = r.status === 401
     if (!r.ok) return false
-    const j = (await r.json()) as { sessions: SessionView[] }
+    const j = (await r.json()) as { sessions: SessionView[]; floors?: FloorInfo[] }
     sessions.clear()
     for (const s of j.sessions) sessions.set(s.pid, s)
+    if (Array.isArray(j.floors) && j.floors.length > 0) floors = j.floors
+    const want = firstLoad ? floorChoice(store.get(FLOOR_KEY), floors) : viewFloor
+    firstLoad = false
+    viewFloor = floors.some((f) => f.n === want) ? want : 0
+    scene.setView(viewFloor)
     effects.prune(performance.now(), new Set(sessions.keys())) // nothing held for a session that left while the page was away
     rename()
     scene.sync(sessions.values(), scene.actors.size === 0)
@@ -271,6 +304,10 @@ canvas.addEventListener('mouseleave', () => { hover = null })
 addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && selected !== null) select(null)
   if (ev.key === 'Alt') alt = true
+  if (ev.key === 'PageUp' || ev.key === 'PageDown') {
+    ev.preventDefault()
+    showFloor(stepFloor(viewFloor, floors, ev.key === 'PageUp' ? 1 : -1))
+  }
 })
 addEventListener('keyup', (ev) => { if (ev.key === 'Alt') alt = false })
 addEventListener('blur', () => { alt = false })
@@ -296,8 +333,10 @@ setInterval(() => {
   tickLight()
   tickPhase()
   painter.data.set(background)
-  hits = drawFrame(painter, scene, sessions, now, names, { light, effects, selected })
+  hits = drawFrame(painter, scene, sessions, now, names, { light, effects, selected, floor: viewFloor })
   ctx.putImageData(new ImageData(painter.data, CANVAS_W, CANVAS_H), 0, 0)
+  building.hidden = floors.length < 2
+  renderBuilding(building, slabsOf(floors, sessions.values(), viewFloor, Date.now()), (n) => showFloor(n))
   renderLabels()
 }, 100)
 

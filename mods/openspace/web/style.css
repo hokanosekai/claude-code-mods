@@ -43,3 +43,21 @@ body { margin: 0; background: #0f121b; color: #e9e6f2; font-family: system-ui, s
 
 .chip.phase { display: inline-flex; align-items: center; gap: 8px; }
 #phase-icon { width: 18px; height: 18px; image-rendering: pixelated; image-rendering: crisp-edges; }
+#building { position: fixed; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; z-index: 10; }
+#building[hidden] { display: none; }
+.slab { all: unset; display: block; width: 66px; height: 39px; margin-top: -12px; cursor: pointer; }
+.slab:first-child { margin-top: 0; }
+.slab:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.slab svg { display: block; overflow: visible; shape-rendering: crispEdges; }
+.slab polygon { stroke: #07080d; stroke-width: 1.5; stroke-linejoin: round; }
+.slab .top { fill: #3a4466; }
+.slab .l { fill: #2b3350; }
+.slab .r { fill: #222a44; }
+.slab.current .top { fill: #f4c430; }
+.slab.current .l { fill: #c9a024; }
+.slab.current .r { fill: #a8831c; }
+.slab.alert .top { fill: #ff9a1f; }
+.slab.alert .l { fill: #c97612; }
+.slab.alert .r { fill: #a35f0e; }
+.slab .hand { fill: #ffd9a0; stroke: #07080d; stroke-width: 0.5; }
+.slab:hover .top { filter: brightness(1.2); }
