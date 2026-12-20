@@ -32,3 +32,25 @@ describe('sprites', () => {
     expect(glyphOf('mcp__x__y')).toBe('dots')
   })
 })
+
+describe('sprites fixes', () => {
+  test('an expired flight draws nothing', () => {
+    const mk = (withFlight: boolean) => {
+      const p = new Painter(CANVAS_W, CANVAS_H)
+      const sc = new Scene()
+      if (withFlight) sc.addFlight({ gx: 3, gy: 6 }, { gx: 7, gy: 6 }, 0)
+      drawFrame(p, sc, new Map(), 5000)
+      return opaque(p)
+    }
+    expect(mk(true)).toBe(mk(false))
+  })
+  test('hit boxes cover the raised arm and the accessory', () => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    const sc = new Scene()
+    const sessions = new Map([[2, sv(2, 4, { status: 'waiting_perm', agents: [{ id: 'a', type: 'Explore', desc: '', startedAt: 0 }] })]])
+    sc.sync(sessions.values(), true)
+    const hits = drawFrame(p, sc, sessions, 0)
+    expect(hits.find((h) => h.kind === 'session')!.box.w).toBe(16)
+    expect(hits.find((h) => h.kind === 'agent')!.box.w).toBe(14)
+  })
+})

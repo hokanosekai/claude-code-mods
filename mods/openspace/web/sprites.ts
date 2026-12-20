@@ -18,7 +18,12 @@ export const at = (gx: number, gy: number, z = 0): P => {
   const q = toScreen(gx, gy, z, ORIGIN)
   return [q.x, q.y]
 }
-const hex = (h: string): [number, number, number] => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]
+const HEX = new Map<string, [number, number, number]>()
+const hex = (h: string): [number, number, number] => {
+  let v = HEX.get(h)
+  if (!v) { v = [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]; HEX.set(h, v) }
+  return v
+}
 const shade = (c: string, k: number) => {
   const f = (v: number) => Math.max(0, Math.min(255, Math.round(v * k))).toString(16).padStart(2, '0')
   const [r, g, b] = hex(c)
@@ -67,8 +72,10 @@ export class Painter {
 
   fillPoly(poly: P[], c: string | ((x: number, y: number) => string)): void {
     const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1])
-    for (let y = Math.floor(Math.min(...ys)); y <= Math.ceil(Math.max(...ys)); y++) {
-      for (let x = Math.floor(Math.min(...xs)); x <= Math.ceil(Math.max(...xs)); x++) {
+    const x0 = Math.floor(Math.min(...xs)), x1 = Math.ceil(Math.max(...xs))
+    const y0 = Math.floor(Math.min(...ys)), y1 = Math.ceil(Math.max(...ys))
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         if (inside(x + 0.5, y + 0.5, poly)) this.px(x, y, typeof c === 'string' ? c : c(x, y))
       }
     }
@@ -263,7 +270,7 @@ function sprite(p: Painter, rows: string[], fx: number, fy: number, look: Look, 
     for (const [dx, dy] of [[12, 4], [13, 4], [14, 4], [11, 5], [15, 5], [11, 6], [15, 6]]) p.px(x0 + dx, y0 + dy, INK)
     for (const [dx, dy] of [[12, 5], [13, 5], [14, 5], [12, 6], [13, 6], [14, 6]]) p.px(x0 + dx, y0 + dy, look.skin)
   }
-  return { x: x0, y: y0, w, h }
+  return { x: x0, y: y0, w: raise ? w + 2 : w, h }
 }
 
 const GLYPH: Record<string, string[]> = {
@@ -365,7 +372,9 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
         items.push({ depth: sp.gx + sp.gy, draw: () => {
           const [x, y] = at(sp.gx, sp.gy)
           const box = sprite(p, MINI, x, y, { ...look, pants: '#4a4f63' })
-          accessory(p, kindOf(ag.type), box.x + box.w - 1, box.y + 8)
+          const kind = kindOf(ag.type)
+          accessory(p, kind, box.x + box.w - 1, box.y + 8)
+          if (kind) box.w += 4
           if (ag.tool) { const g = glyphOf(ag.tool); overlays.push(() => bubble(p, x + 8, box.y + 1, g)) }
           hits.push({ pid: a.pid, box, label: { x: x + 5, y: box.y - 1 }, name: ag.type, kind: 'agent', status })
         } })
@@ -375,6 +384,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   items.sort((a, b) => a.depth - b.depth).forEach((i) => i.draw())
   overlays.forEach((f) => f())
   for (const f of scene.flights) {
+    if (now - f.t0 > FLIGHT_MS) continue
     const t = Math.min(1, Math.max(0, (now - f.t0) / FLIGHT_MS))
     const a = at(f.from.gx, f.from.gy, 34), b = at(f.to.gx, f.to.gy, 34)
     const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t - Math.sin(Math.PI * t) * 12
