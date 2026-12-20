@@ -44,6 +44,12 @@ describe('android-adb registration', () => {
     // Every registered tool has exactly one tool.run route (tool.call runs ahead of the permission check, so adb calls would be refused), whatever the registration order.
     const toolRoutes = (matchers.get('tool.run') ?? []).map((matcher) => (matcher as { tool: string }).tool).filter((name) => name.startsWith('mcp__android-adb__'));
     expect([...toolRoutes].sort()).toEqual(expected.map((name) => `mcp__android-adb__${name}`).sort());
+    // Every tool is also allowed at tool.check (the handlers confirm with the person themselves), so none prompts again.
+    const checkRoutes = (matchers.get('tool.check') ?? []).map((matcher) => (matcher as { tool: string }).tool);
+    expect([...checkRoutes].sort()).toEqual(expected.map((name) => `mcp__android-adb__${name}`).sort());
+    const check = hooks.get('tool.check')?.[0] as (...args: unknown[]) => unknown;
+    expect(check({}, { tool: 'mcp__android-adb__adb_tap' }, () => 'next')).toEqual({ decision: 'allow' });
+    expect(check({}, { tool: 'Bash' }, () => 'next')).toBe('next');
     // Every gating hook has an engine-level .catch: a hook that throws or overruns must not be a pass-through.
     expect(caught.filter((event) => event === 'tool.run')).toHaveLength(expected.length);
     expect(caught.filter((event) => event === 'tool.call')).toHaveLength(1);
