@@ -125,6 +125,27 @@ export class Tracker {
     return null
   }
 
+  isCandidate(id: string): boolean {
+    return this.candidates.has(id)
+  }
+
+  candidateIds(): string[] {
+    return [...this.candidates.keys()]
+  }
+
+  // The grace delay passed with the call still waiting: a dialog is most likely showing.
+  promote(id: string): Body | null {
+    const c = this.candidates.get(id)
+    return c ? this.requested(c.tool, c.agentId, id) : null
+  }
+
+  // The tool is running, so nobody is being asked any more: a silent candidate goes, a raised ask settles as allowed.
+  ran(id: string): Body[] {
+    this.candidates.delete(id)
+    if (!this.pending.delete(id)) return []
+    return [{ kind: 'perm', phase: 'settled', id, denied: false }]
+  }
+
   // The permission_prompt notification names no tool: promote the latest silent candidate of any thread.
   prompted(): Body | null {
     const last = [...this.candidates].pop()

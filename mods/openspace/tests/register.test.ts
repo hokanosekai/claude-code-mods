@@ -141,7 +141,7 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
   }
   const m = hooks()
   expect(m.has('tool.judge')).toBe(true)
-  expect(m.has('tool.run')).toBe(false)
+  expect(m.has('tool.run')).toBe(true)
   expect(m.has('classic.PermissionRequest')).toBe(true)
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => ({ decision: 'ask' }))
@@ -184,4 +184,81 @@ test('a permission_prompt notification raises the hand for a checked call, other
   expect(asks.length).toBe(1)
   expect(asks[0]).toMatchObject({ id: 'nn1', tool: 'mcp__x__y' })
   expect(JSON.stringify(posts)).not.toContain('hello private')
+})
+
+function graceWorld(pid: string, sid: string) {
+  const posts: any[] = []
+  const timers: { ms: number; fn: () => void; cancelled: boolean }[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: pid, CLAUDE_CODE_SESSION_ID: sid }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't' },
+    clock: {
+      now: async () => 1,
+      every: () => {},
+      after: (ms: number, fn: () => void) => {
+        const t = { ms, fn, cancelled: false }
+        timers.push(t)
+        return { cancel: () => void (t.cancelled = true) }
+      },
+    },
+    command: { register: async () => {} },
+    session: { id: async () => sid, cwd: async () => '/w', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const perms = async (m: Map<string, Function>) => {
+    await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+    await new Promise((r) => setTimeout(r, 20))
+    return posts.flat().filter((b: any) => b.kind === 'perm')
+  }
+  return { $, timers, perms }
+}
+
+test('a checked ask that nobody answers is raised after the grace delay, then settled when the tool runs', async () => {
+  const { $, timers, perms } = graceWorld('4248', 's7')
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await m.get('tool.check')!($, { tool: 'Edit', tool_use_id: 'gr1' }, async () => ({ decision: 'ask' }))
+  expect(timers.length).toBe(1)
+  expect(timers[0].ms).toBe(1200)
+  timers[0].fn()
+  await m.get('tool.run')!($, { tool: 'Edit', tool_use_id: 'gr1' }, async () => ({}))
+  expect((await perms(m)).map((b: any) => [b.phase, b.id, b.denied])).toEqual([['ask', 'gr1', undefined], ['settled', 'gr1', false]])
+})
+
+test('a call that runs before the grace delay raises nothing and its timer is cancelled', async () => {
+  const { $, timers, perms } = graceWorld('4249', 's8')
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await m.get('tool.check')!($, { tool: 'Edit', tool_use_id: 'gr2' }, async () => ({ decision: 'ask' }))
+  await m.get('tool.run')!($, { tool: 'Edit', tool_use_id: 'gr2' }, async () => ({}))
+  expect(timers[0].cancelled).toBe(true)
+  timers[0].fn()
+  expect(await perms(m)).toEqual([])
+})
+
+test('a classifier allow before the grace delay raises nothing', async () => {
+  const { $, timers, perms } = graceWorld('4250', 's9')
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'gr3' }, async () => ({ decision: 'ask' }))
+  await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'gr3' }, async () => ({ decision: 'allow' }))
+  expect(timers[0].cancelled).toBe(true)
+  timers[0].fn()
+  expect(await perms(m)).toEqual([])
+})
+
+test('the tool.run matcher leaves out WebFetch and WebSearch only', () => {
+  let matcher: any
+  const on = ((event: string, ...args: unknown[]) => {
+    if (event === 'tool.run') matcher = args[0]
+    return { catch: () => {} }
+  }) as unknown as Parameters<Register>[0]
+  register(on, {} as Parameters<Register>[1])
+  const hit = (t: string) => (matcher.tool as RegExp).test(t)
+  expect(hit('Bash')).toBe(true)
+  expect(hit('mcp__x__y')).toBe(true)
+  expect(hit('WebFetch')).toBe(false)
+  expect(hit('WebSearch')).toBe(false)
 })

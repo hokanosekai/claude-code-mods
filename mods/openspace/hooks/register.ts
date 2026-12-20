@@ -8,9 +8,11 @@ import { Tracker } from './tracker'
 
 const FLUSH_MS = 250
 const HB_MS = 15_000
+export const ASK_GRACE_MS = 1200 // how long a checked ask may stay silent before it counts as a dialog
 
 let ctx: Ctx | null = null
 let commandRegistered = false
+const graceTimers = new Map<string, { cancel: () => void }>()
 const looked = new Set<string>() // agent ids already looked up in $.agent.list(), once each
 
 function portOf(options: any): number {
@@ -62,6 +64,26 @@ async function usageOf($: any): Promise<{ cost: number; ctxTokens?: number; ctxW
 function emit(bodies: (Body | null)[]): void {
   if (!ctx) return
   for (const b of bodies) ctx.outbox.push(ctx.sid, b)
+  // a candidate that went (ran, judged, ended, stepped, promoted) takes its grace timer with it
+  for (const [id, t] of [...graceTimers]) {
+    if (ctx.tracker.isCandidate(id)) continue
+    graceTimers.delete(id)
+    t.cancel()
+  }
+}
+
+function graceOver(id: string): void {
+  graceTimers.delete(id)
+  try {
+    if (ctx) emit([ctx.tracker.promote(id)])
+  } catch {
+    // reporting must never disturb the session
+  }
+}
+
+function ranNow(e: any): void {
+  if (!ctx) return
+  emit(ctx.tracker.ran(String(e?.tool_use_id ?? '')))
 }
 
 async function heartbeat($: any): Promise<void> {
@@ -130,7 +152,9 @@ async function spawned($: any, e: any, started: any): Promise<void> {
 
 async function checked($: any, e: any, verdict: any): Promise<void> {
   if (!ctx) return
-  emit([ctx.tracker.check(String(e.tool_use_id ?? ''), String(e.tool ?? ''), verdict?.decision, e.agentId ? String(e.agentId) : undefined)])
+  const id = String(e.tool_use_id ?? '')
+  emit([ctx.tracker.check(id, String(e.tool ?? ''), verdict?.decision, e.agentId ? String(e.agentId) : undefined)])
+  if (ctx.tracker.isCandidate(id) && !graceTimers.has(id)) graceTimers.set(id, $.clock.after(ASK_GRACE_MS, () => graceOver(id)))
 }
 
 function judged(e: any, verdict: any): void {
@@ -229,6 +253,15 @@ export const register: Register = (on, options) => {
   on('classic.Notification', (async (_$: any, e: any, next: any) => {
     try {
       prompted(e)
+    } catch {
+      // reporting must never disturb the session
+    }
+    return next(e)
+  }) as any)
+  // Not WebFetch or WebSearch: a tool.run hook on them turns off their move to the background.
+  on('tool.run', { tool: /^(?!WebFetch$|WebSearch$)/ }, (async (_$: any, e: any, next: any) => {
+    try {
+      ranNow(e)
     } catch {
       // reporting must never disturb the session
     }
