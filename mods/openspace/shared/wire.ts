@@ -22,21 +22,31 @@ export type Body =
   | { kind: 'tool'; phase: 'start' | 'end'; id: string; tool: string; agentId?: string; to?: string; ok?: false } // ok is sent only when the call failed or was refused
   | { kind: 'msg'; phase: 'in'; agentId?: string }
   | { kind: 'bye'; reason: string }
-  | { kind: 'hb'; agents: AgentSnap[]; turnActive: boolean; pendingPerms: string[]; ctxTokens: number; ctxWindow: number; cost: number; cwdName: string; repo?: string; model: string; label?: string }
+  | { kind: 'hb'; agents: AgentSnap[]; turnActive: boolean; pendingPerms: string[]; ctxTokens: number; ctxWindow: number; cost: number; cwdName: string; repo?: string; model: string; label?: string; limits?: Limit[] }
 export type WireEvent = Base & Body
+
+export type LimitKind = 'five_hour' | 'seven_day'
+export type Limit = { kind: LimitKind; pct: number; resetsAt?: number } // pct 0..100, resetsAt in ms epoch
+export type Weather = Limit // the most used window across the live sessions
+export type FloorInfo = { n: number; repo: string | null; count: number } // floor 0 is shared (repo null)
 
 export type Status = 'working' | 'waiting_perm' | 'idle' | 'stale'
 export type AgentView = { id: string; type: string; desc: string; tool?: string; task?: string; startedAt: number }
 export type RecentEvent = { at: number; text: string }
 export type SessionView = {
   pid: number; sid: string; displayName: string; cwdName: string; repo: string; model: string; status: Status; seat: number | null
+  floor: number // 0 is the shared floor, 1..N the repo floors; seat is per floor
   agents: AgentView[]; tool?: string; ctxTokens: number; ctxWindow: number; cost: number; arrivedAt: number
   idleSince: number | null // ms epoch of the last turn end (or arrival) while the session is idle, null otherwise
   lastToolFailedAt: number | null // ms epoch of the last failed or refused main-thread tool call of the running turn, null otherwise: a flag, never an error text
   recent: RecentEvent[]
 }
 export type Flight = { from: number; to: number | null; at: number }
-export type Patch = { kind: 'session'; session: SessionView } | { kind: 'removed'; pid: number } | { kind: 'flight'; flight: Flight }
+export type Patch =
+  | { kind: 'session'; session: SessionView }
+  | { kind: 'removed'; pid: number }
+  | { kind: 'flight'; flight: Flight }
+  | { kind: 'meta'; floors: FloorInfo[]; weather: Weather | null }
 
 const str = (v: unknown, max = MAX_STR): string | undefined => (typeof v === 'string' ? Array.from(v).slice(0, max).join('') : undefined)
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
@@ -53,6 +63,22 @@ function agentsOf(v: unknown): AgentSnap[] {
     if (!agentId) return []
     return [{ agentId, type: str(r.type) ?? 'agent', desc: str(r.desc) ?? '', ...opt('tool', str(r.tool)), ...opt('task', str(r.task, TASK_MAX)) } as AgentSnap]
   })
+}
+
+const LIMIT_KINDS: readonly string[] = ['five_hour', 'seven_day']
+
+// The two plan windows, one each, pct clamped to 0..100, resetsAt only as a non-negative safe integer; anything else is dropped.
+export function limitsOf(v: unknown): Limit[] {
+  if (!Array.isArray(v)) return []
+  const out: Limit[] = []
+  for (const x of v.slice(0, 8)) {
+    if (!x || typeof x !== 'object') continue
+    const r = x as Record<string, unknown>
+    const pct = num(r.pct)
+    if (typeof r.kind !== 'string' || !LIMIT_KINDS.includes(r.kind) || pct === undefined || out.some((l) => l.kind === r.kind)) continue
+    out.push({ kind: r.kind as LimitKind, pct: Math.min(100, Math.max(0, pct)), ...opt('resetsAt', uint(r.resetsAt)) } as Limit)
+  }
+  return out
 }
 
 function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
@@ -97,10 +123,12 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       return { kind: 'bye', reason: str(o.reason) ?? 'other' }
     case 'hb': {
       const pendingPerms = Array.isArray(o.pendingPerms) ? o.pendingPerms.slice(0, 50).flatMap((p) => { const s = str(p); return s ? [s] : [] }) : []
+      const limits = limitsOf(o.limits)
       return {
         kind: 'hb', agents: agentsOf(o.agents), turnActive: o.turnActive === true, pendingPerms,
         ctxTokens: nonNeg(o.ctxTokens) ?? 0, ctxWindow: nonNeg(o.ctxWindow) ?? 0, cost: nonNeg(o.cost) ?? 0,
         cwdName: str(o.cwdName) ?? '', ...opt('repo', str(o.repo, REPO_MAX)), model: str(o.model) ?? '', ...opt('label', str(o.label)),
+        ...(limits.length > 0 ? { limits } : {}),
       }
     }
     default:

@@ -116,3 +116,31 @@ describe('seats and islands', () => {
     expect([0, 3, 4, 7, 8, 15].map(islandOf)).toEqual([0, 0, 1, 1, 2, 3])
   })
 })
+
+describe('v4 bodies', () => {
+  const hb = { ...base, kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: 'm' }
+  test('quota limits keep the two plan windows, clamp pct to 0..100, accept resetsAt only as a safe integer', () => {
+    const out = parseEvent({
+      ...hb,
+      limits: [
+        { kind: 'five_hour', pct: 142, resetsAt: 1797769652192 },
+        { kind: 'seven_day', pct: -3, resetsAt: -5 },
+        { kind: 'monthly', pct: 10 },
+        { kind: 'five_hour', pct: 5 },
+        { kind: 'seven_day', pct: Number.NaN },
+        null,
+        'x',
+      ],
+    }) as { limits: unknown }
+    expect(out.limits).toEqual([{ kind: 'five_hour', pct: 100, resetsAt: 1797769652192 }, { kind: 'seven_day', pct: 0 }])
+  })
+  test('no valid limit, no field', () => {
+    expect('limits' in (parseEvent({ ...hb, limits: [{ kind: 'x', pct: 1 }] }) as object)).toBe(false)
+    expect('limits' in (parseEvent(hb) as object)).toBe(false)
+    expect('limits' in (parseEvent({ ...hb, limits: 'nope' }) as object)).toBe(false)
+  })
+  test('a fractional resetsAt is dropped, the window stays', () => {
+    expect(parseEvent({ ...hb, limits: [{ kind: 'five_hour', pct: 10, resetsAt: 1.5 }] })).toMatchObject({ limits: [{ kind: 'five_hour', pct: 10 }] })
+    expect((parseEvent({ ...hb, limits: [{ kind: 'five_hour', pct: 10, resetsAt: 1.5 }] }) as { limits: object[] }).limits[0]).not.toHaveProperty('resetsAt')
+  })
+})
