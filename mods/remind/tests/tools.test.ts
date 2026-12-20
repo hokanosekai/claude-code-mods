@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { guard } from '../hooks/guard'
 import { type Reminder, parseFile, serializeFile } from '../hooks/model'
-import { EXPOSED, GUARDED, PREFIX, SPECS, attach, exposed, onToolRun, runTool, toolCheck } from '../hooks/tools'
+import { EXPOSED, GUARDED, PREFIX, SPECS, attach, exposed, onToolRun, runTool } from '../hooks/tools'
 import { parseIso } from '../hooks/time'
 import { fixedLocal } from './locals'
 import { file, port, world } from './harness'
@@ -213,11 +213,6 @@ describe('tools: registration', () => {
     expect(SPECS.find((s) => s.name === 'remind_list')!.isReadOnly).toBe(true)
     expect((SPECS.find((s) => s.name === 'remind_delete') as any).isDestructive).toBe(true)
   })
-  test('tool.check allows exactly the six names', () => {
-    const next = () => 'passed'
-    for (const n of EXPOSED) expect(toolCheck(null, { tool: n }, next)).toEqual({ decision: 'allow' })
-    for (const n of ['Bash', 'mcp__remind__other', 'mcp__other__remind_add', 'remind_add']) expect(toolCheck(null, { tool: n }, next)).toBe('passed')
-  })
   test('runTool never throws', async () => {
     const $: any = { env: { get: async () => { throw new Error('boom') } }, fs: {} }
     expect((await runTool('remind_list', {}, $, ctx)).result).toMatch(/^remind: /)
@@ -402,16 +397,15 @@ describe('guard: update consent and approvals', () => {
     expect(r.result).toMatch(/^added /)
     expect(await onToolRun($, { tool: 'Bash' } as any, pass)).toBe('passed')
   })
-  test('attach registers tool.run, tool.check for six names and the guard for three', () => {
+  test('attach registers tool.run for six names and the guard for three', () => {
     const reg: [string, string][] = []
     const hooks: Record<string, any> = {}
     attach((ev: string, m: any, h: any) => (reg.push([ev, m.tool]), (hooks[`${ev}:${m.tool}`] = h)))
     for (const n of EXPOSED) {
       expect(reg).toContainEqual(['tool.run', n])
-      expect(reg).toContainEqual(['tool.check', n])
     }
     expect(reg.filter(([e]) => e === 'tool.call').map(([, t]) => t)).toEqual(GUARDED.map(exposed))
-    expect(reg).toHaveLength(6 + 6 + 3)
+    expect(reg).toHaveLength(6 + 3)
   })
   test('the engine cannot smuggle a ctx through the guard entry', async () => {
     const w = mk(rem(ID))

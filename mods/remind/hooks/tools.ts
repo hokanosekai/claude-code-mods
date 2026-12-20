@@ -1,4 +1,4 @@
-// The six tools Claude gets (mcp__remind__<name>): schemas, bodies, and the tool.check allow. Done, update and
+// The six tools Claude gets (mcp__remind__<name>): schemas and bodies. Done, update and
 // delete are gated by the tool.call guard in guard.ts. Tool errors come back as results starting with "remind: ",
 // never thrown, and never carry engine error text.
 import type { EngineInterface } from 'claude-code'
@@ -117,10 +117,6 @@ export function registerTools($: EngineInterface): void {
   fireRegister($, 'tool remind_update', () => $.tool.register({ ...spec('remind_update'), name: 'remind_update' } as any))
   fireRegister($, 'tool remind_delete', () => $.tool.register({ ...spec('remind_delete'), name: 'remind_delete' } as any))
 }
-
-// tool.check: allow exactly our six tools (the guard at tool.call is the gate), pass on anything else.
-export const toolCheck = (_$: unknown, e: { tool: string }, next: (e: any) => unknown): unknown =>
-  EXPOSED.has(e.tool) ? { decision: 'allow' } : next(e)
 
 const fail = (m: string) => ({ result: `remind: ${m}` })
 const isObj = (x: unknown): x is Record<string, any> => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -434,7 +430,7 @@ function guardHook($: any, e: any, next: any): Promise<unknown> {
   return Promise.resolve(guard($, e, next, undefined)).catch(() => denyFor(e))
 }
 
-// The one entry point for the wiring task: tool.run, tool.check and the tool.call guard together, per name.
+// The one entry point for the wiring task: tool.run and the tool.call guard together, per name.
 export function attach(on: any): void {
   // Names spelled out as literals: a static read sees exactly which tools are hooked.
   on('tool.run', { tool: 'mcp__remind__remind_add' }, ($: any, e: any, next: any) => onToolRun($, e, next).catch(() => fail('internal error')))
@@ -443,12 +439,6 @@ export function attach(on: any): void {
   on('tool.run', { tool: 'mcp__remind__remind_snooze' }, ($: any, e: any, next: any) => onToolRun($, e, next).catch(() => fail('internal error')))
   on('tool.run', { tool: 'mcp__remind__remind_update' }, ($: any, e: any, next: any) => onToolRun($, e, next).catch(() => fail('internal error')))
   on('tool.run', { tool: 'mcp__remind__remind_delete' }, ($: any, e: any, next: any) => onToolRun($, e, next).catch(() => fail('internal error')))
-  on('tool.check', { tool: 'mcp__remind__remind_add' }, toolCheck)
-  on('tool.check', { tool: 'mcp__remind__remind_list' }, toolCheck)
-  on('tool.check', { tool: 'mcp__remind__remind_done' }, toolCheck)
-  on('tool.check', { tool: 'mcp__remind__remind_snooze' }, toolCheck)
-  on('tool.check', { tool: 'mcp__remind__remind_update' }, toolCheck)
-  on('tool.check', { tool: 'mcp__remind__remind_delete' }, toolCheck)
   on('tool.call', { tool: 'mcp__remind__remind_done' }, ($: any, e: any, next: any) => guardHook($, e, next).catch(() => denyFor(e)))
   on('tool.call', { tool: 'mcp__remind__remind_update' }, ($: any, e: any, next: any) => guardHook($, e, next).catch(() => denyFor(e)))
   on('tool.call', { tool: 'mcp__remind__remind_delete' }, ($: any, e: any, next: any) => guardHook($, e, next).catch(() => denyFor(e)))

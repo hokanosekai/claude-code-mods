@@ -113,9 +113,9 @@ Reminder text goes into Claude's context every day, and Claude can write it, so 
 
 ### Permissions
 
-Claude Code asks for permission on any plugin tool, read-only or not. To avoid a second dialog stacked on the confirmation one, the mod auto-allows its own six tools (`mcp__remind__remind_*`) through a `tool.check` hook. The guard above stays the real gate for done, update and delete.
+Claude Code asks for permission on any plugin tool, read-only or not. The mod does not allow its tools itself, so allow them with your own permission rules to avoid a second dialog stacked on the confirmation one. The guard above stays the real gate for done, update and delete.
 
-If you prefer to state it yourself, add an allow rule in `settings.json`:
+Add an allow rule in `settings.json`:
 
 ```json
 { "permissions": { "allow": ["mcp__remind__*"] } }
@@ -126,7 +126,6 @@ Note: a managed setting can still withhold a plugin's tools, whatever the mod an
 ### What the guard does not cover
 
 - Claude's generic file tools (Write, Edit, Bash) can edit `reminders.json` directly and skip the guard. The file is validated and normalized on load, so what reaches the context stays bounded (one-line titles, no angle brackets, length caps), but `createdBy` and `history` can be forged that way. Treat `by claude` / `by user` as a hint, not proof. A deny rule on that file in your settings closes the gap.
-- The mod auto-allows its six tools through `tool.check`. Whether that outranks a deny rule you wrote for `mcp__remind__*` was not verified: in the tested setup another security plugin decided permissions first. If you want those tools blocked, verify it before relying on it.
 
 ### The six tools
 
