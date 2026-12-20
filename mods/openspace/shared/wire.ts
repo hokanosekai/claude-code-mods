@@ -1,30 +1,38 @@
 // Wire format between the mod and the daemon, and the views the daemon sends to the page.
 export const MAX_STR = 120
-export const SEATS = 12
+export const TASK_MAX = 80
+export const REPO_MAX = 60
+export const SEATS = 16
+export const ISLANDS = 4
+export const ISLAND_SIZE = SEATS / ISLANDS
+export const islandOf = (seat: number): number => Math.floor(seat / ISLAND_SIZE)
 
-export type AgentSnap = { agentId: string; type: string; desc: string; tool?: string }
+export type AgentSnap = { agentId: string; type: string; desc: string; tool?: string; task?: string }
 export type Base = { pid: number; sid: string; epoch: number; seq: number }
 export type Body =
-  | { kind: 'session'; cwdName: string; model?: string; label?: string }
+  | { kind: 'session'; cwdName: string; repo?: string; model?: string; label?: string }
   | { kind: 'turn'; phase: 'start' }
   | { kind: 'turn'; phase: 'end'; reason?: string; costAdded?: number; cost?: number }
   | { kind: 'step'; agentId?: string; ctxTokens?: number; ctxWindow?: number; model?: string }
   | { kind: 'agent'; phase: 'start'; agentId: string; type: string; desc: string; model?: string }
   | { kind: 'agent'; phase: 'end'; agentId: string; reason?: string }
+  | { kind: 'agent'; phase: 'task'; agentId: string; text: string }
   | { kind: 'perm'; phase: 'ask'; id: string; tool: string }
   | { kind: 'perm'; phase: 'settled'; id: string; denied: boolean }
   | { kind: 'tool'; phase: 'start' | 'end'; id: string; tool: string; agentId?: string; to?: string }
   | { kind: 'msg'; phase: 'in'; agentId?: string }
   | { kind: 'bye'; reason: string }
-  | { kind: 'hb'; agents: AgentSnap[]; turnActive: boolean; pendingPerms: string[]; ctxTokens: number; ctxWindow: number; cost: number; cwdName: string; model: string; label?: string }
+  | { kind: 'hb'; agents: AgentSnap[]; turnActive: boolean; pendingPerms: string[]; ctxTokens: number; ctxWindow: number; cost: number; cwdName: string; repo?: string; model: string; label?: string }
 export type WireEvent = Base & Body
 
 export type Status = 'working' | 'waiting_perm' | 'idle' | 'stale'
-export type AgentView = { id: string; type: string; desc: string; tool?: string; startedAt: number }
+export type AgentView = { id: string; type: string; desc: string; tool?: string; task?: string; startedAt: number }
 export type RecentEvent = { at: number; text: string }
 export type SessionView = {
-  pid: number; displayName: string; cwdName: string; model: string; status: Status; seat: number | null
-  agents: AgentView[]; tool?: string; ctxTokens: number; ctxWindow: number; cost: number; arrivedAt: number; recent: RecentEvent[]
+  pid: number; sid: string; displayName: string; cwdName: string; repo: string; model: string; status: Status; seat: number | null
+  agents: AgentView[]; tool?: string; ctxTokens: number; ctxWindow: number; cost: number; arrivedAt: number
+  idleSince: number | null // ms epoch of the last turn end (or arrival) while the session is idle, null otherwise
+  recent: RecentEvent[]
 }
 export type Flight = { from: number; to: number | null; at: number }
 export type Patch = { kind: 'session'; session: SessionView } | { kind: 'removed'; pid: number } | { kind: 'flight'; flight: Flight }
@@ -42,7 +50,7 @@ function agentsOf(v: unknown): AgentSnap[] {
     const r = a as Record<string, unknown>
     const agentId = str(r.agentId)
     if (!agentId) return []
-    return [{ agentId, type: str(r.type) ?? 'agent', desc: str(r.desc) ?? '', ...opt('tool', str(r.tool)) } as AgentSnap]
+    return [{ agentId, type: str(r.type) ?? 'agent', desc: str(r.desc) ?? '', ...opt('tool', str(r.tool)), ...opt('task', str(r.task, TASK_MAX)) } as AgentSnap]
   })
 }
 
@@ -50,7 +58,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
   switch (o.kind) {
     case 'session': {
       const cwdName = str(o.cwdName)
-      return cwdName === undefined ? null : { kind: 'session', cwdName, ...opt('model', str(o.model)), ...opt('label', str(o.label)) }
+      return cwdName === undefined ? null : { kind: 'session', cwdName, ...opt('repo', str(o.repo, REPO_MAX)), ...opt('model', str(o.model)), ...opt('label', str(o.label)) }
     }
     case 'turn':
       if (o.phase === 'start') return { kind: 'turn', phase: 'start' }
@@ -63,6 +71,10 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       if (!agentId) return null
       if (o.phase === 'start') return { kind: 'agent', phase: 'start', agentId, type: str(o.type) ?? 'agent', desc: str(o.desc) ?? '', ...opt('model', str(o.model)) }
       if (o.phase === 'end') return { kind: 'agent', phase: 'end', agentId, ...opt('reason', str(o.reason)) }
+      if (o.phase === 'task') {
+        const text = str(o.text, TASK_MAX)
+        return text === undefined ? null : { kind: 'agent', phase: 'task', agentId, text }
+      }
       return null
     }
     case 'perm': {
@@ -87,7 +99,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       return {
         kind: 'hb', agents: agentsOf(o.agents), turnActive: o.turnActive === true, pendingPerms,
         ctxTokens: nonNeg(o.ctxTokens) ?? 0, ctxWindow: nonNeg(o.ctxWindow) ?? 0, cost: nonNeg(o.cost) ?? 0,
-        cwdName: str(o.cwdName) ?? '', model: str(o.model) ?? '', ...opt('label', str(o.label)),
+        cwdName: str(o.cwdName) ?? '', ...opt('repo', str(o.repo, REPO_MAX)), model: str(o.model) ?? '', ...opt('label', str(o.label)),
       }
     }
     default:

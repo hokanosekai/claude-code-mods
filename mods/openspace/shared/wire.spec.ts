@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { MAX_STR, parseEvent } from './wire'
+import { ISLAND_SIZE, ISLANDS, MAX_STR, SEATS, TASK_MAX, islandOf, parseEvent } from './wire'
 
 const base = { pid: 42, sid: 's1', epoch: 1, seq: 0 }
 
@@ -77,5 +77,34 @@ describe('parseEvent', () => {
     expect(e.pendingPerms.length).toBe(1)
     expect(Array.from(e.pendingPerms[0]).length).toBe(MAX_STR)
     expect(e.pendingPerms[0].isWellFormed()).toBe(true)
+  })
+})
+
+describe('v2 bodies', () => {
+  test('a session event keeps its repo, cut to 60 code points', () => {
+    expect(parseEvent({ ...base, kind: 'session', cwdName: 'app', repo: 'mono' })).toEqual({ ...base, kind: 'session', cwdName: 'app', repo: 'mono' })
+    const e: any = parseEvent({ ...base, kind: 'session', cwdName: 'app', repo: 'r'.repeat(90) })
+    expect(Array.from(e.repo).length).toBe(60)
+  })
+  test('an agent task needs an agent id and a text, cut to TASK_MAX', () => {
+    expect(parseEvent({ ...base, kind: 'agent', phase: 'task', agentId: 'a1', text: 'reading the router' })).toEqual({ ...base, kind: 'agent', phase: 'task', agentId: 'a1', text: 'reading the router' })
+    expect(parseEvent({ ...base, kind: 'agent', phase: 'task', agentId: 'a1' })).toBeNull()
+    expect(parseEvent({ ...base, kind: 'agent', phase: 'task', text: 'x' })).toBeNull()
+    const e: any = parseEvent({ ...base, kind: 'agent', phase: 'task', agentId: 'a1', text: 'y'.repeat(200) })
+    expect(Array.from(e.text).length).toBe(TASK_MAX)
+  })
+  test('a heartbeat keeps the repo and the task of its agents', () => {
+    const e: any = parseEvent({ ...base, kind: 'hb', agents: [{ agentId: 'a1', type: 'Explore', desc: 'find', task: 'reading' }], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'app', model: '', repo: 'mono' })
+    expect(e.repo).toBe('mono')
+    expect(e.agents).toEqual([{ agentId: 'a1', type: 'Explore', desc: 'find', task: 'reading' }])
+  })
+})
+
+describe('seats and islands', () => {
+  test('16 seats in 4 islands of 4', () => {
+    expect(SEATS).toBe(16)
+    expect(ISLANDS).toBe(4)
+    expect(ISLAND_SIZE).toBe(4)
+    expect([0, 3, 4, 7, 8, 15].map(islandOf)).toEqual([0, 0, 1, 1, 2, 3])
   })
 })
