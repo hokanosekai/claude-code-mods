@@ -41,11 +41,13 @@ describe('android-adb registration', () => {
     ];
     expect(order.slice(0, expected.length)).toEqual(expected);
     expect(order[expected.length]).toBe('next');
-    // Every registered tool has exactly one tool.call route, whatever the registration order.
-    const toolRoutes = (matchers.get('tool.call') ?? []).map((matcher) => (matcher as { tool: string }).tool).filter((name) => name.startsWith('mcp__android-adb__'));
+    // Every registered tool has exactly one tool.run route (tool.call runs ahead of the permission check, so adb calls would be refused), whatever the registration order.
+    const toolRoutes = (matchers.get('tool.run') ?? []).map((matcher) => (matcher as { tool: string }).tool).filter((name) => name.startsWith('mcp__android-adb__'));
     expect([...toolRoutes].sort()).toEqual(expected.map((name) => `mcp__android-adb__${name}`).sort());
     // Every gating hook has an engine-level .catch: a hook that throws or overruns must not be a pass-through.
-    expect(caught.filter((event) => event === 'tool.call')).toHaveLength(expected.length + 1);
+    expect(caught.filter((event) => event === 'tool.run')).toHaveLength(expected.length);
+    expect(caught.filter((event) => event === 'tool.call')).toHaveLength(1);
+    expect((matchers.get('tool.call') ?? []).map((matcher) => (matcher as { tool: string }).tool)).toEqual(['Bash']);
     expect(caught).toContain('ui.close');
     expect(hooks.has('command.run')).toBe(true);
     expect(hooks.has('ui.render')).toBe(true);
