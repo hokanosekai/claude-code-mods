@@ -271,11 +271,6 @@ export const register: Register = (on, options) => {
     await guard(() => spawned($, e, started))
     return started
   }) as any)
-  on('tool.check', (async ($: any, e: any, next: any) => {
-    const verdict = await next(e)
-    await guard(() => checked($, e, verdict))
-    return verdict
-  }) as any)
   // Not WebFetch or WebSearch: a tool.run hook on them turns off their move to the background.
   on('tool.run', { tool: /^(?!WebFetch$|WebSearch$)/ }, (async (_$: any, e: any, next: any) => {
     try {
@@ -285,13 +280,15 @@ export const register: Register = (on, options) => {
     }
     return next(e)
   }) as any)
-  on('tool.judge', (async (_$: any, e: any, next: any) => {
+  on('tool.judge', (async ($: any, e: any, next: any) => {
     const verdict = await next(e)
     try {
       judged(e, verdict)
     } catch {
       // reporting must never disturb the session
     }
+    // The classifier could not settle it: a dialog may follow, so the call becomes a candidate with its grace timer.
+    if (verdict?.decision === 'ask') await guard(() => checked($, e, verdict))
     return verdict
   }) as any)
   on('tool.call', (async ($: any, e: any, next: any) => {

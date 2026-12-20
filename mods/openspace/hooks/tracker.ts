@@ -25,7 +25,7 @@ export class Tracker {
   private costAtTurnStart = 0
   private agents = new Map<string, AgentSnap>()
   private pending = new Map<string, string | undefined>() // asks a person was shown (perm asked was emitted)
-  private candidates = new Map<string, { tool: string; agentId?: string }>() // tool.check said ask: a dialog may or may not follow
+  private candidates = new Map<string, { tool: string; agentId?: string }>() // tool.judge said ask: a dialog may or may not follow
   private reqSeq = 0
   private calls = new Map<string, { tool: string; agentId?: string }>()
   private ended = new Set<string>() // last ENDED_MAX agent ids, so a foreground agent that ended first is not shown afterwards

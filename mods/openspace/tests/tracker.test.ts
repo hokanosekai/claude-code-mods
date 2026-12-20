@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { Tracker } from '../hooks/tracker'
 
-// tool.check said ask and a permission dialog showed
+// tool.judge said ask and a permission dialog showed
 const ask = (t: Tracker, id: string, tool: string, agentId?: string) => {
   t.check(id, tool, 'ask', agentId)
   return t.requested(tool, agentId, id)
