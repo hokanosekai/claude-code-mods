@@ -18,7 +18,14 @@ export function isAlive(pid: number): boolean {
 
 export function sweep(state: State, now: number, lastSweep: number, alive: Alive, fx: Effects = noEffects()): Effects {
   if (now - lastSweep > LATE_MS) {
-    for (const s of state.sessions.values()) s.lastSeen = now
+    for (const s of state.sessions.values()) {
+      s.lastSeen = now
+      if (s.stale) {
+        s.stale = false
+        s.staleSince = null
+      }
+      fx.changed.add(s.pid)
+    }
     return fx
   }
   for (const s of [...state.sessions.values()]) {

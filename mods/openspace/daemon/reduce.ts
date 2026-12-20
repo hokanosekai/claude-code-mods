@@ -5,7 +5,7 @@ export type Session = {
   pid: number; sid: string; epoch: number; lastSeq: number
   label: string; cwdName: string; displayName: string; named: boolean
   model: string; seat: number | null; arrivedAt: number
-  agents: Map<string, AgentView>; tool?: string
+  agents: Map<string, AgentView>; tools: Map<string, string>; tool?: string
   ctxTokens: number; ctxWindow: number; cost: number
   pendingPerms: Set<string>; turnActive: boolean
   stale: boolean; staleSince: number | null; lastSeen: number
@@ -15,6 +15,7 @@ export type State = { sessions: Map<number, Session> }
 export type Effects = { changed: Set<number>; removed: number[]; flights: Flight[] }
 
 const RECENT = 20
+const CAP = 50
 
 export const emptyState = (): State => ({ sessions: new Map() })
 export const noEffects = (): Effects => ({ changed: new Set(), removed: [], flights: [] })
@@ -49,7 +50,7 @@ function nameFor(state: State, base: string, self: number): string {
 function create(state: State, pid: number, now: number): Session {
   const s: Session = {
     pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', displayName: '', named: false,
-    model: '', seat: freeSeat(state), arrivedAt: now, agents: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
+    model: '', seat: freeSeat(state), arrivedAt: now, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
     pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [],
   }
   s.displayName = nameFor(state, `pid ${pid}`, pid)
@@ -70,6 +71,18 @@ function identify(state: State, s: Session, cwdName: string, label: string | und
 function note(s: Session, now: number, text: string): void {
   s.recent.unshift({ at: now, text })
   if (s.recent.length > RECENT) s.recent.length = RECENT
+}
+
+// The shown tool is the most recently started main-session call still running.
+function syncTool(s: Session): void {
+  let last: string | undefined
+  for (const name of s.tools.values()) last = name
+  s.tool = last
+}
+
+function clearTools(s: Session): void {
+  s.tools.clear()
+  s.tool = undefined
 }
 
 function reseat(state: State, fx: Effects): void {
@@ -105,6 +118,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
     if (e.kind === 'bye') return fx
     s = create(state, e.pid, now)
   }
+  if (e.epoch < s.epoch) return fx
   if (e.epoch !== s.epoch) {
     s.epoch = e.epoch
     s.lastSeq = -1
@@ -128,7 +142,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       } else {
         s.turnActive = false
         s.pendingPerms.clear()
-        s.tool = undefined
+        clearTools(s)
         if (e.costAdded) s.cost += e.costAdded
         note(s, now, e.costAdded ? `turn done · +$${e.costAdded.toFixed(2)}` : 'turn done')
       }
@@ -142,7 +156,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       break
     case 'agent':
       if (e.phase === 'start') {
-        s.agents.set(e.agentId, { id: e.agentId, type: e.type, desc: e.desc, startedAt: now })
+        if (s.agents.size < CAP || s.agents.has(e.agentId)) s.agents.set(e.agentId, { id: e.agentId, type: e.type, desc: e.desc, startedAt: now })
         note(s, now, `subagent ${e.type} started`)
       } else {
         const a = s.agents.get(e.agentId)
@@ -152,7 +166,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       break
     case 'perm':
       if (e.phase === 'ask') {
-        s.pendingPerms.add(e.id)
+        if (s.pendingPerms.size < CAP) s.pendingPerms.add(e.id)
         note(s, now, `permission asked · ${e.tool}`)
       } else s.pendingPerms.delete(e.id)
       break
@@ -160,12 +174,19 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       const a = e.agentId ? s.agents.get(e.agentId) : undefined
       if (e.phase === 'start') {
         if (a) a.tool = e.tool
-        else if (!e.agentId) s.tool = e.tool
+        else if (!e.agentId) {
+          s.tools.delete(e.id)
+          if (s.tools.size < CAP) s.tools.set(e.id, e.tool)
+          syncTool(s)
+        }
         note(s, now, a ? `${e.tool} · ${a.type}` : e.tool)
         if (e.tool === 'SendMessage' && e.to) fx.flights.push({ from: s.pid, to: resolveTo(state, s.pid, e.to), at: now })
       } else if (a) {
         if (a.tool === e.tool) a.tool = undefined
-      } else if (!e.agentId && s.tool === e.tool) s.tool = undefined
+      } else if (!e.agentId) {
+        s.tools.delete(e.id)
+        syncTool(s)
+      }
       break
     }
     case 'bye':
@@ -173,7 +194,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
         s.agents.clear()
         s.pendingPerms.clear()
         s.turnActive = false
-        s.tool = undefined
+        clearTools(s)
         note(s, now, '/clear')
       } else remove(state, s.pid, fx)
       break
@@ -181,12 +202,13 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       identify(state, s, e.cwdName, e.label)
       if (e.model) s.model = e.model
       s.turnActive = e.turnActive
-      s.pendingPerms = new Set(e.pendingPerms)
+      if (!e.turnActive) clearTools(s)
+      s.pendingPerms = new Set(e.pendingPerms.slice(0, CAP))
       s.ctxTokens = e.ctxTokens
       if (e.ctxWindow) s.ctxWindow = e.ctxWindow
       s.cost = e.cost
       const prev = s.agents
-      s.agents = new Map(e.agents.map((a) => [a.agentId, { id: a.agentId, type: a.type, desc: a.desc, ...(a.tool ? { tool: a.tool } : {}), startedAt: prev.get(a.agentId)?.startedAt ?? now }]))
+      s.agents = new Map(e.agents.slice(0, CAP).map((a) => [a.agentId, { id: a.agentId, type: a.type, desc: a.desc, ...(a.tool ? { tool: a.tool } : {}), startedAt: prev.get(a.agentId)?.startedAt ?? now }]))
       break
     }
   }

@@ -38,3 +38,17 @@ describe('sweep', () => {
     expect(isAlive(2 ** 22 + 12345)).toBe(false)
   })
 })
+
+describe('late sweep and stale', () => {
+  test('a late sweep revives a stale session, then a normal sweep keeps it', () => {
+    const st = start(42, 0)
+    sweep(st, STALE_MS + 1, STALE_MS - 4000, () => true)
+    expect(statusOf(st.sessions.get(42)!)).toBe('stale')
+    const t = 3_600_000
+    const fx = sweep(st, t, 0, () => true)
+    expect(fx.changed.has(42)).toBe(true)
+    sweep(st, t + 6000, t, () => true)
+    expect(st.sessions.size).toBe(1)
+    expect(statusOf(st.sessions.get(42)!)).toBe('idle')
+  })
+})
