@@ -164,6 +164,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
     case 'turn':
       if (e.phase === 'start') {
         s.turnActive = true
+        s.failedAt = null
         note(s, now, 'turn started')
       } else {
         s.turnActive = false

@@ -439,4 +439,12 @@ describe('tool failures', () => {
     reduce(st, ev({ kind: 'bye', reason: 'clear' }), 9000)
     expect(view(one(st)).lastToolFailedAt).toBeNull()
   })
+  test('a new turn that starts without an end clears a stale stamp', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a' }), ev({ kind: 'turn', phase: 'start' }))
+    failing(st)
+    expect(view(one(st)).lastToolFailedAt).toBe(5000)
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 6000)
+    expect(view(one(st)).lastToolFailedAt).toBeNull()
+  })
 })
