@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { FloorInfo } from '../shared/wire'
-import { FAIL_ALERT_MS, floorChoice, resolveFloor, slabsOf, slabTitle, slideFrames, stepFloor } from './floors'
+import { FAIL_ALERT_MS, flightFloors, floorChoice, resolveFloor, slabsOf, slabTitle, slideFrames, stepFloor } from './floors'
 
 const F = (n: number, repo: string | null = null, count = 1): FloorInfo => ({ n, repo, count })
 const floors = [F(0), F(1, 'mono', 2), F(2, 'infra', 3)]
@@ -61,5 +61,19 @@ describe('resolveFloor', () => {
   test('the viewed floor while it exists, else the shared floor', () => {
     expect(resolveFloor(2, floors)).toBe(2)
     expect(resolveFloor(5, floors)).toBe(0)
+  })
+})
+
+describe('flightFloors', () => {
+  const known = new Map([[1, 0], [2, 1], [3, 1]])
+  const of = (pid: number) => known.get(pid)
+  test('each end takes its last known floor, so a session that just left keeps its own', () => {
+    expect(flightFloors(2, 3, of)).toEqual([1, 1])
+    expect(flightFloors(1, 2, of)).toEqual([0, 1])
+  })
+  test('a flight to the door uses the sender floor, an unknown sender the shared floor', () => {
+    expect(flightFloors(2, null, of)).toEqual([1, 1])
+    expect(flightFloors(9, null, of)).toEqual([0, 0])
+    expect(flightFloors(2, 9, of)).toEqual([1, 1])
   })
 })

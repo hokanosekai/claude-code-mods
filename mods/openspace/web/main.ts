@@ -2,7 +2,7 @@
 import { Pseudos } from '../shared/pseudo'
 import type { FloorInfo, Patch, SessionView } from '../shared/wire'
 import { renderBuilding } from './building'
-import { FLOOR_KEY, floorChoice, resolveFloor, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
+import { FLOOR_KEY, flightFloors, floorChoice, resolveFloor, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
 import { minutesOf, parseTimeParam } from './clock'
 import { lightAt, lightKey, phaseNow, type Phase } from './daycycle'
 import { Effects } from './effects'
@@ -30,6 +30,13 @@ const effects = new Effects()
 let floors: FloorInfo[] = [{ n: 0, repo: null, count: 0 }]
 let viewFloor = 0
 let firstLoad = true
+const lastFloor = new Map<number, number>() // last known floor per pid, kept after `removed` so its last plane keeps it
+const LAST_FLOORS = 64
+function rememberFloor(s: SessionView): void {
+  lastFloor.delete(s.pid)
+  lastFloor.set(s.pid, s.floor)
+  if (lastFloor.size > LAST_FLOORS) lastFloor.delete(lastFloor.keys().next().value as number)
+}
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 const store = {
   get: (k: string): string | null => { try { return localStorage.getItem(k) } catch { return null } },
@@ -169,14 +176,14 @@ function apply(p: Patch): void {
   if (p.kind === 'session') {
     effects.observe(sessions.get(p.session.pid), p.session, performance.now())
     sessions.set(p.session.pid, p.session)
+    rememberFloor(p.session)
   } else if (p.kind === 'removed') {
     sessions.delete(p.pid)
     effects.forget(p.pid)
     if (selected === p.pid) select(null)
   } else if (p.kind === 'meta') setMeta(p.floors)
   else {
-    const ff = sessions.get(p.flight.from)?.floor ?? 0
-    const tf = p.flight.to === null ? ff : sessions.get(p.flight.to)?.floor ?? ff
+    const [ff, tf] = flightFloors(p.flight.from, p.flight.to, (pid) => lastFloor.get(pid))
     scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now(), ff, tf)
   }
   rename()
@@ -198,7 +205,10 @@ async function load(): Promise<boolean> {
     if (!r.ok) return false
     const j = (await r.json()) as { sessions: SessionView[]; floors?: FloorInfo[] }
     sessions.clear()
-    for (const s of j.sessions) sessions.set(s.pid, s)
+    for (const s of j.sessions) {
+      sessions.set(s.pid, s)
+      rememberFloor(s)
+    }
     if (Array.isArray(j.floors) && j.floors.length > 0) floors = j.floors
     const want = firstLoad ? floorChoice(store.get(FLOOR_KEY), floors) : viewFloor
     firstLoad = false

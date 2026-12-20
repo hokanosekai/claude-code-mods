@@ -14,6 +14,12 @@ export function floorChoice(stored: string | null, floors: readonly FloorInfo[])
 // The viewed floor while it still exists, else the shared floor (a live fallback: nothing is stored).
 export const resolveFloor = (cur: number, floors: readonly FloorInfo[]): number => (floors.some((f) => f.n === cur) ? cur : 0)
 
+// The floors of the two ends of a plane flight, from the last floor known for each pid (a session that just left is no more in the live list).
+export function flightFloors(from: number, to: number | null, floorOf: (pid: number) => number | undefined): [number, number] {
+  const ff = floorOf(from) ?? 0
+  return [ff, to === null ? ff : floorOf(to) ?? ff]
+}
+
 // PageUp is one floor up, PageDown one down, never past the ends.
 export function stepFloor(cur: number, floors: readonly FloorInfo[], dir: 1 | -1): number {
   const ns = floors.map((f) => f.n).sort((a, b) => a - b)
