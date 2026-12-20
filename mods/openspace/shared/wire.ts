@@ -80,7 +80,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
     case 'bye':
       return { kind: 'bye', reason: str(o.reason) ?? 'other' }
     case 'hb': {
-      const pendingPerms = Array.isArray(o.pendingPerms) ? o.pendingPerms.slice(0, 50).flatMap((p) => (typeof p === 'string' && p ? [p.slice(0, MAX_STR)] : [])) : []
+      const pendingPerms = Array.isArray(o.pendingPerms) ? o.pendingPerms.slice(0, 50).flatMap((p) => { const s = str(p); return s ? [s] : [] }) : []
       return {
         kind: 'hb', agents: agentsOf(o.agents), turnActive: o.turnActive === true, pendingPerms,
         ctxTokens: nonNeg(o.ctxTokens) ?? 0, ctxWindow: nonNeg(o.ctxWindow) ?? 0, cost: nonNeg(o.cost) ?? 0,

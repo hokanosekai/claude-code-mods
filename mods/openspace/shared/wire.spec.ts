@@ -63,4 +63,10 @@ describe('parseEvent', () => {
     expect(Array.from(e.cwdName).length).toBe(MAX_STR)
     expect(e.cwdName.isWellFormed()).toBe(true)
   })
+  test('pending ids are cut by code point', () => {
+    const e: any = parseEvent({ ...base, kind: 'hb', pendingPerms: ['😀'.repeat(MAX_STR + 5), ''] })
+    expect(e.pendingPerms.length).toBe(1)
+    expect(Array.from(e.pendingPerms[0]).length).toBe(MAX_STR)
+    expect(e.pendingPerms[0].isWellFormed()).toBe(true)
+  })
 })
