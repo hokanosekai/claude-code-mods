@@ -63,7 +63,14 @@ export class Tracker {
     return out
   }
 
+  // The usage figure arrives after the turn began: the cost it started from is the fresh one.
+  calibrate(cost: number): void {
+    this.cost = cost
+    if (this.turnActive) this.costAtTurnStart = cost
+  }
+
   turnEnd(reason: string, cost: number): Body[] {
+    reason = redact(reason, 40)
     this.turnActive = false
     const settled = this.settleOf(undefined)
     const added = Math.max(0, cost - this.costAtTurnStart)
@@ -87,6 +94,7 @@ export class Tracker {
   }
 
   agentEnd(agentId: string, reason: string): Body[] {
+    reason = redact(reason, 40)
     const settled = this.settleOf(agentId)
     this.ended.add(agentId)
     if (this.ended.size > ENDED_MAX) this.ended.delete(this.ended.values().next().value as string)
@@ -187,6 +195,7 @@ export class Tracker {
   }
 
   callStart(id: string, tool: string, agentId: string | undefined, to: string | undefined): Body[] {
+    tool = redact(tool, 60)
     this.calls.set(id, { tool, ...(agentId ? { agentId } : {}) })
     const a = agentId ? this.agents.get(agentId) : undefined
     if (a) a.tool = tool
@@ -212,6 +221,7 @@ export class Tracker {
   }
 
   bye(reason: string): Body {
+    reason = redact(reason, 40)
     if (reason === 'clear') {
       this.agents.clear()
       this.pending.clear()

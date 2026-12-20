@@ -34,6 +34,7 @@ test('session.start and tool.call reach the daemon as one batch with the token',
   const seen: unknown[] = []
   const next = async (x: unknown) => (seen.push(x), {})
   await m.get('session.start')!($, { cwd: '/work/infra' }, next)
+  await wait(10)
   await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'c1' }, next)
   expect(seen.length).toBe(2)
   timers[0]?.()
@@ -62,6 +63,7 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
   }
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => ({ decision: 'ask' }))
   graces[0]?.()
   let threw = false
@@ -90,6 +92,7 @@ test('session.receive from a peer emits msg in, others do not, and the delivery 
   const m = hooks()
   expect(m.has('session.receive')).toBe(true)
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   const seen: unknown[] = []
   const next = async (x: unknown) => (seen.push(x), {})
   await m.get('session.receive')!($, { origin: { kind: 'bridge' }, text: 'secret text' }, next)
@@ -119,6 +122,7 @@ test('a tool.call from an unknown agent looks it up once and emits agent start w
   }
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   await m.get('tool.call')!($, { tool: 'Read', tool_use_id: 'x1', agentId: 'ag9' }, async () => ({}))
   await m.get('tool.call')!($, { tool: 'Read', tool_use_id: 'x2', agentId: 'ag9' }, async () => ({}))
   await wait(20)
@@ -149,6 +153,7 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
   expect(m.has('classic.PermissionRequest')).toBe(false)
   expect(m.has('classic.Notification')).toBe(false)
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => ({ decision: 'ask' }))
   graces[0]?.()
   const verdict = { decision: 'allow', reason: 'safe' }
@@ -195,6 +200,7 @@ test('a checked ask that nobody answers is raised after the grace delay, then se
   const { $, timers, perms } = graceWorld('4248', 's7')
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   await m.get('tool.check')!($, { tool: 'Edit', tool_use_id: 'gr1' }, async () => ({ decision: 'ask' }))
   expect(timers.length).toBe(1)
   expect(timers[0]?.ms).toBe(1200)
@@ -207,6 +213,7 @@ test('a call that runs before the grace delay raises nothing and its timer is ca
   const { $, timers, perms } = graceWorld('4249', 's8')
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   await m.get('tool.check')!($, { tool: 'Edit', tool_use_id: 'gr2' }, async () => ({ decision: 'ask' }))
   await m.get('tool.run')!($, { tool: 'Edit', tool_use_id: 'gr2' }, async () => ({}))
   expect(timers[0]?.cancelled).toBe(true)
@@ -218,6 +225,7 @@ test('a classifier allow before the grace delay raises nothing', async () => {
   const { $, timers, perms } = graceWorld('4250', 's9')
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'gr3' }, async () => ({ decision: 'ask' }))
   await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'gr3' }, async () => ({ decision: 'allow' }))
   expect(timers[0]?.cancelled).toBe(true)
@@ -255,6 +263,7 @@ test('the session event carries the repo found with $.fs.exists', async () => {
   const m = hooks()
   const seen: unknown[] = []
   await m.get('session.start')!($, { cwd: '/work/mono/app' }, async (x: unknown) => (seen.push(x), {}))
+  await wait(10)
   expect(seen.length).toBe(1)
   await wait(20)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
@@ -282,6 +291,7 @@ test('a hung .git probe does not delay session.start, and the session goes out w
   const m = hooks()
   const seen: unknown[] = []
   await m.get('session.start')!($, { cwd: '/work/mono/app' }, async (x: unknown) => (seen.push(x), {}))
+  await wait(10)
   expect(seen.length).toBe(1)
   expect(afters.length).toBe(1)
   afters[0]!()

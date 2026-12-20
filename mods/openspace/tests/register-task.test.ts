@@ -34,6 +34,7 @@ test('the heartbeat sends a subagent task once per change, never its prompt or i
   }
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
   // timers: 0 is the flush, 1 the heartbeat
   timers[1]?.()
   await wait(20)
@@ -48,4 +49,52 @@ test('the heartbeat sends a subagent task once per change, never its prompt or i
   expect(all.filter((b: any) => b.kind === 'agent' && b.phase === 'task').map((b: any) => b.text)).toEqual(['reading the router', 'writing the summary'])
   const lastHb = all.filter((b: any) => b.kind === 'hb').at(-1)
   expect(lastHb.agents[0]).toMatchObject({ agentId: 'a1', task: 'writing the summary' })
+})
+
+const never = () => new Promise<never>(() => {})
+
+test('session.start, turn.start and turn.complete resolve while every engine call hangs', async () => {
+  const $: any = {
+    process: { hookEnv: never },
+    env: { get: never },
+    fs: { read: never, exists: never },
+    clock: { now: never, every: () => {}, after: () => ({ cancel: () => {} }) },
+    command: { register: never },
+    session: { id: never, cwd: never, usage: never },
+    http: { fetch: never },
+    store: { get: never, set: never },
+  }
+  const m = hooks()
+  const seen: string[] = []
+  const next = (n: string) => async (x: unknown) => (seen.push(n), x)
+  await m.get('session.start')!($, { cwd: '/w' }, next('start'))
+  await m.get('turn.start')!($, {}, next('turn'))
+  await m.get('turn.complete')!($, { reason: 'stop' }, next('complete'))
+  expect(seen).toEqual(['start', 'turn', 'complete'])
+})
+
+test('a repo found after the budget follows as a second session body', async () => {
+  const posts: any[] = []
+  const afters: (() => void)[] = []
+  let release: (v: boolean) => void = () => {}
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4304', CLAUDE_CODE_SESSION_ID: 's24' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't', exists: (p: string) => (p === '/work/mono/app/.git' ? new Promise<boolean>((r) => (release = r)) : Promise.resolve(p === '/work/mono/.git')) },
+    clock: { now: async () => 1, every: () => {}, after: (_ms: number, fn: () => void) => (afters.push(fn), { cancel: () => {} }) },
+    command: { register: async () => {} },
+    session: { id: async () => 's24', cwd: async () => '/work/mono/app', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/work/mono/app' }, async () => ({}))
+  await wait(10)
+  afters[0]!()
+  release(false)
+  await wait(10)
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await wait(20)
+  const sessions = posts.flat().filter((b: any) => b.kind === 'session')
+  expect(sessions.map((b: any) => b.repo)).toEqual(['app', 'mono'])
 })

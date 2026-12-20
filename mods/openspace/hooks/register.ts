@@ -145,15 +145,26 @@ async function announce($: any, cwd: string, label: string | undefined): Promise
     } catch {
       // no timer: the walk alone decides
     }
-    send(await repoName((p) => $.fs.exists(p), cwd))
+    const repo = await repoName((p) => $.fs.exists(p), cwd)
+    if (sent) {
+      // late: the folder fallback went out, the real repo follows as a second session body
+      if (ctx === c && repo && repo !== c.tracker.repo) emit([c.tracker.start(cwd, label, repo)])
+    } else send(repo)
   } catch {
     send()
   }
 }
 
-async function turnStart($: any): Promise<void> {
+// The turn start goes out at once with the last known cost; the fresh usage only recalibrates it.
+function turnStart(): void {
   if (!ctx) return
-  emit([ctx.tracker.turnStart((await usageOf($)).cost)])
+  emit([ctx.tracker.turnStart(ctx.tracker.cost)])
+}
+
+async function calibrate($: any): Promise<void> {
+  const c = ctx
+  if (!c) return
+  c.tracker.calibrate((await usageOf($)).cost)
 }
 
 async function turnEnd($: any, e: any): Promise<void> {
@@ -228,12 +239,18 @@ async function ended($: any, e: any): Promise<void> {
 
 export const register: Register = (on, options) => {
   on('session.start', (async ($: any, e: any, next: any) => {
-    await guard(() => boot($, e, options))
+    void guard(() => boot($, e, options))
     return next(e)
   }) as any)
   on('turn.start', (async ($: any, e: any, next: any) => {
-    if (e.agentId === undefined) await guard(() => turnStart($))
-    else void guard(() => lookup($, String(e.agentId)))
+    if (e.agentId === undefined) {
+      try {
+        turnStart()
+      } catch {
+        // reporting must never disturb the session
+      }
+      void guard(() => calibrate($))
+    } else void guard(() => lookup($, String(e.agentId)))
     return next(e)
   }) as any)
   on('turn.step', (async function* ($: any, e: any, next: any) {
@@ -246,9 +263,8 @@ export const register: Register = (on, options) => {
     return yield* next(e)
   }) as any)
   on('turn.complete', (async ($: any, e: any, next: any) => {
-    const done = await next(e)
-    await guard(() => turnEnd($, e))
-    return done
+    void guard(() => turnEnd($, e))
+    return next(e)
   }) as any)
   on('agent.spawn', (async ($: any, e: any, next: any) => {
     const started = await next(e)

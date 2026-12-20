@@ -283,4 +283,12 @@ describe('Tracker', () => {
     expect(t.isCandidate('g3')).toBe(false)
     expect(t.promote('g3')).toBeNull()
   })
+  test('tool names and end reasons are redacted and cut', () => {
+    const t = new Tracker()
+    const [start]: any = t.callStart('c1', 'mcp__x__token=abc123', undefined, undefined)
+    expect(start.tool).toBe('***')
+    expect((t.callEnd('c1', false).at(-1) as any).tool).toBe('***')
+    expect((t.turnEnd('/home/me/x token=abc123', 0).at(-1) as any).reason).toBe('~/x ***')
+    expect((t.bye('r'.repeat(90)) as any).reason.length).toBe(40)
+  })
 })

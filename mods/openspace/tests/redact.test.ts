@@ -20,4 +20,12 @@ describe('redact', () => {
     expect(lastSegment('C:\\work\\tensai')).toBe('tensai')
     expect(lastSegment('')).toBe('')
   })
+  test('home folders become ~/, at the end of the string too', () => {
+    expect(redact('/home/bob/code/app')).toBe('~/code/app')
+    expect(redact('open /Users/alice/x.ts now')).toBe('open ~/x.ts now')
+    expect(redact('C:\\Users\\carol\\src')).toBe('~/src')
+    expect(redact('/home/bob')).toBe('~')
+    expect(redact('/Users/alice/')).toBe('~/')
+    expect(redact('/srv/home/bob/x')).toBe('/srv/home/bob/x')
+  })
 })
