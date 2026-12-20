@@ -28,7 +28,7 @@ Sent to the daemon, on your machine only:
 - project folder name, session id
 - model names (session and subagents)
 - session cost, context tokens and context window
-- tool names and their status
+- tool names and their status, and one flag when a tool call failed or was refused (`ok: false`, never the error text)
 - subagent types, with a description redacted and cut to 80 characters
 - the repo name: the folder that holds the nearest `.git`, else the project folder name
 - a one-line progress text of each running subagent (what it is doing), redacted and cut to 80 characters
@@ -51,7 +51,13 @@ A `SendMessage` to a name that matches no session flies out the door.
 - Coffee: a session idle for 10 minutes walks to the coffee machine and goes back to its desk when it works again.
 - Subagents appear at their desk when they start and leave when they finish; they walk out with their session when it leaves.
 - Subagent bubbles: above each subagent, the first 24 characters of its task.
-- Debug: open the page with `?coffee=<seconds>` (1 to 600) to shorten the 10 minutes. It is a page parameter only, the daemon never sees it.
+- Looks: each avatar has its own hair, skin, accessory (glasses, headphones, beanie, beard) and top (tee, hoodie, shirt), derived from its session id. The top takes the colour of the model family (Opus purple, Sonnet blue, Haiku green, other grey). Subagents wear their session's colour, with a small chest badge in the repo colour.
+- Walking and facing: avatars walk with a three-pose step, and turn their back to the room at the bookshelf, the windows and the whiteboard.
+- Light: the windows and a sky behind the room follow your local time (night 21 to 6, dawn, day, dusk), with shadows under the furniture and the avatars. A small sun or moon chip in the header shows the phase.
+- Desks: each desk keeps a few things on it (mug, plant, paper, sticky notes, lamp). The monitor shows code while a session edits, a terminal for Bash, a page for web tools, scrolling lines for other tools and a screensaver when idle. By night a typing avatar is lit by its screen and lamps turn on.
+- Effects: a sparkle when a turn ends, confetti when it ran 10 minutes or more, a puff of smoke when a tool call failed. Page loads do not trigger them.
+- Names: tags show on hover, for the selected session, for sessions waiting for permission, and for everyone while Alt is held. The selected session gets a light outline, its subagents a dimmer one.
+- Debug: `?time=HH:MM` fixes the time of day (sky, light and wall clock). Open the page with `?coffee=<seconds>` (1 to 600) to shorten the 10 minutes. Both are page parameters only, the daemon never sees them.
 
 ## Security
 

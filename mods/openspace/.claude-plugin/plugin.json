@@ -1,6 +1,6 @@
 {
   "name": "openspace",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Every Claude Code session on this machine, and its subagents, live in a pixel-art isometric office in your browser. Sends only metadata (tool names, statuses) to a local daemon on 127.0.0.1.",
   "author": { "name": "Hokanosekai", "url": "https://github.com/hokanosekai" },
   "userConfig": {
