@@ -4,6 +4,7 @@ import type { Register } from 'claude-code'
 import type { Body } from '../shared/wire'
 import { commandText } from './command'
 import { flush, Outbox, type Ctx } from './send'
+import { repoName } from './repo'
 import { Tracker } from './tracker'
 
 const FLUSH_MS = 250
@@ -120,7 +121,8 @@ async function boot($: any, e: any, options: any): Promise<void> {
   }
   const label = (await $.env.get('CREW_SCOPE')) || (await $.env.get('OPENSPACE_LABEL')) || ''
   const cwd = String(e?.cwd ?? (await $.session.cwd()) ?? '')
-  emit([ctx.tracker.start(cwd, label ? String(label) : undefined), ctx.tracker.heartbeat()])
+  const repo = await repoName((p) => $.fs.exists(p), cwd)
+  emit([ctx.tracker.start(cwd, label ? String(label) : undefined, repo), ctx.tracker.heartbeat()])
 }
 
 async function turnStart($: any): Promise<void> {

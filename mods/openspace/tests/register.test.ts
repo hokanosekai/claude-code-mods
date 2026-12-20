@@ -237,3 +237,29 @@ test('the tool.run matcher leaves out WebFetch and WebSearch only', () => {
   expect(hit('WebFetch')).toBe(false)
   expect(hit('WebSearch')).toBe(false)
 })
+
+test('the session event carries the repo found with $.fs.exists', async () => {
+  const posts: any[] = []
+  const probed: string[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4301', CLAUDE_CODE_SESSION_ID: 's21' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't', exists: async (p: string) => (probed.push(p), p === '/work/mono/.git') },
+    clock: { now: async () => 1, every: () => {} },
+    command: { register: async () => {} },
+    session: { id: async () => 's21', cwd: async () => '/work/mono/app', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  const seen: unknown[] = []
+  await m.get('session.start')!($, { cwd: '/work/mono/app' }, async (x: unknown) => (seen.push(x), {}))
+  expect(seen.length).toBe(1)
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await wait(20)
+  const all = posts.flat()
+  expect(all.find((b: any) => b.kind === 'session')).toMatchObject({ cwdName: 'app', repo: 'mono' })
+  expect(all.find((b: any) => b.kind === 'hb')).toMatchObject({ repo: 'mono' })
+  expect(probed).toEqual(['/work/mono/app/.git', '/work/mono/.git'])
+})
+

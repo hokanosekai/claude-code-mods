@@ -9,9 +9,16 @@ const ask = (t: Tracker, id: string, tool: string, agentId?: string) => {
 }
 
 describe('Tracker', () => {
-  test('start sends the folder name only, redacted, and the label', () => {
+  test('start sends the folder name and the repo, redacted, and the label', () => {
     const t = new Tracker()
-    expect(t.start('/home/me/code/infra', 'lead')).toEqual({ kind: 'session', cwdName: 'infra', label: 'lead' })
+    expect(t.start('/home/me/code/infra', 'lead')).toEqual({ kind: 'session', cwdName: 'infra', repo: 'infra', label: 'lead' })
+    expect(new Tracker().start('/home/me/code/infra/app', undefined, 'infra')).toEqual({ kind: 'session', cwdName: 'app', repo: 'infra' })
+  })
+  test('the repo is redacted and cut to 60, and rides on the heartbeat', () => {
+    const t = new Tracker()
+    t.start('/w/app', undefined, 'mono token=abc123')
+    expect((t.heartbeat() as any).repo).toBe('mono ***')
+    expect(Array.from((new Tracker().start('/w/app', undefined, 'r'.repeat(90)) as any).repo).length).toBe(60)
   })
   test('a turn end reports the cost added since its start and clears pending asks', () => {
     const t = new Tracker()

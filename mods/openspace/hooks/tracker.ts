@@ -14,6 +14,7 @@ function startOf(t: Tracker, a: ListedAgent): Body | null {
 
 export class Tracker {
   cwdName = ''
+  repo = ''
   model = ''
   label: string | undefined
   turnActive = false
@@ -28,10 +29,11 @@ export class Tracker {
   private calls = new Map<string, { tool: string; agentId?: string }>()
   private ended = new Set<string>() // last ENDED_MAX agent ids, so a foreground agent that ended first is not shown afterwards
 
-  start(cwd: string, label?: string): Body {
+  start(cwd: string, label?: string, repo?: string): Body {
     this.cwdName = redact(lastSegment(cwd), 60)
+    this.repo = redact(repo || lastSegment(cwd), 60)
     this.label = label ? redact(label, 60) : undefined
-    return { kind: 'session', cwdName: this.cwdName, ...(this.model ? { model: this.model } : {}), ...(this.label ? { label: this.label } : {}) }
+    return { kind: 'session', cwdName: this.cwdName, repo: this.repo, ...(this.model ? { model: this.model } : {}), ...(this.label ? { label: this.label } : {}) }
   }
 
   turnStart(cost: number): Body {
@@ -213,7 +215,7 @@ export class Tracker {
   heartbeat(): Body {
     return {
       kind: 'hb', agents: [...this.agents.values()].map((a) => ({ ...a })), turnActive: this.turnActive, pendingPerms: [...this.pending.keys()],
-      ctxTokens: this.ctxTokens, ctxWindow: this.ctxWindow, cost: this.cost, cwdName: this.cwdName, model: this.model,
+      ctxTokens: this.ctxTokens, ctxWindow: this.ctxWindow, cost: this.cost, cwdName: this.cwdName, ...(this.repo ? { repo: this.repo } : {}), model: this.model,
       ...(this.label ? { label: this.label } : {}),
     }
   }
