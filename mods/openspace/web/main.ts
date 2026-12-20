@@ -10,7 +10,7 @@ import { drawIcon, iconFor } from './icons'
 import { labelVisible, pickHit } from './labels'
 import { fitScale } from './iso'
 import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
-import { PANEL_KEY, clampPanel, posText, startPos, type Pos } from './drag'
+import { PANEL_KEY, clampPanel, endSave, resetPos, startPos, type Pos } from './drag'
 import { renderPanel } from './panel'
 import { Scene } from './scene'
 import { placeBubbles, type Rect } from './place'
@@ -174,7 +174,8 @@ function select(pid: number | null): void {
   const wasHidden = panel.hidden
   selected = pid
   renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, pid === null ? '' : nameOf(pid), () => select(null))
-  if (wasHidden && !panel.hidden) placePanel()
+  if (panel.hidden) stopDrag()
+  else if (wasHidden) placePanel()
   if (same) panel.scrollTop = top
 }
 
@@ -199,10 +200,14 @@ const onHead = (ev: Event): boolean => {
   const t = ev.target as Element
   return t.closest('.panel-head') !== null && t.closest('.close') === null // pressing the close button never starts a drag
 }
-let drag: { id: number; dx: number; dy: number } | null = null
+let drag: { id: number; dx: number; dy: number; x0: number; y0: number } | null = null
+const stopDrag = (): void => {
+  drag = null
+  panel.classList.remove('dragging')
+}
 panel.addEventListener('pointerdown', (ev) => {
-  if (!onHead(ev)) return
-  drag = { id: ev.pointerId, dx: ev.clientX - panel.offsetLeft, dy: ev.clientY - panel.offsetTop }
+  if (ev.button !== 0 || !onHead(ev)) return
+  drag = { id: ev.pointerId, dx: ev.clientX - panel.offsetLeft, dy: ev.clientY - panel.offsetTop, x0: panel.offsetLeft, y0: panel.offsetTop }
   panel.setPointerCapture(ev.pointerId)
   panel.classList.add('dragging')
 })
@@ -212,16 +217,16 @@ panel.addEventListener('pointermove', (ev) => {
 })
 const endDrag = (ev: PointerEvent): void => {
   if (!drag || ev.pointerId !== drag.id) return
-  drag = null
-  panel.classList.remove('dragging')
-  store.set(PANEL_KEY, posText({ x: panel.offsetLeft, y: panel.offsetTop }))
+  const save = endSave({ x: drag.x0, y: drag.y0 }, { x: panel.offsetLeft, y: panel.offsetTop })
+  stopDrag()
+  if (save !== null) store.set(PANEL_KEY, save)
 }
 panel.addEventListener('pointerup', endDrag)
 panel.addEventListener('pointercancel', endDrag)
+panel.addEventListener('lostpointercapture', endDrag)
 panel.addEventListener('dblclick', (ev) => {
   if (!onHead(ev)) return
-  store.del(PANEL_KEY)
-  placePanel()
+  movePanel(resetPos(() => store.del(PANEL_KEY), defaultPanelPos(), panelSize(), panelView()))
 })
 // a smaller window pulls the panel back on screen, without forgetting where the user put it
 addEventListener('resize', () => {

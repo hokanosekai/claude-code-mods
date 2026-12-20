@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { KEEP, clampPanel, parsePos, posText, startPos } from './drag'
+import { KEEP, clampPanel, endSave, parsePos, posText, resetPos, startPos } from './drag'
 
 const size = { w: 340, head: 44 }
 const view = { w: 1280, h: 800 }
@@ -32,5 +32,21 @@ describe('stored position', () => {
     expect(startPos('garbage', dflt, size, view)).toEqual(dflt)
     expect(startPos(posText({ x: 400, y: 300 }), dflt, size, view)).toEqual({ x: 400, y: 300 })
     expect(startPos(posText({ x: 99999, y: 99999 }), dflt, size, view)).toEqual({ x: view.w - KEEP, y: view.h - size.head })
+  })
+})
+
+describe('parsePos on non object JSON', () => {
+  test('a number, a string or true give null', () => {
+    for (const raw of ['5', '"a"', 'true', 'false']) expect(parsePos(raw)).toBeNull()
+  })
+})
+
+describe('drag end and reset', () => {
+  test('no movement saves nothing', () => expect(endSave({ x: 16, y: 80 }, { x: 16, y: 80 })).toBeNull())
+  test('a move saves the new position', () => expect(endSave({ x: 16, y: 80 }, { x: 20, y: 80 })).toBe(posText({ x: 20, y: 80 })))
+  test('a double-click reset clears the stored position and gives the default', () => {
+    let cleared = 0
+    expect(resetPos(() => cleared++, { x: 16, y: 80 }, size, view)).toEqual({ x: 16, y: 80 })
+    expect(cleared).toBe(1)
   })
 })

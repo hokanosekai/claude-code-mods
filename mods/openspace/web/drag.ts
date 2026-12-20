@@ -27,3 +27,12 @@ export const posText = (p: Pos): string => JSON.stringify({ x: p.x, y: p.y })
 
 // The stored position when it reads, else the default, clamped to what the screen is now.
 export const startPos = (raw: string | null, dflt: Pos, size: Size, view: View): Pos => clampPanel(parsePos(raw) ?? dflt, size, view)
+
+// What to store when a drag ends: nothing if the panel did not move (a plain click must not pin the default).
+export const endSave = (start: Pos, end: Pos): string | null => (start.x === end.x && start.y === end.y ? null : posText(end))
+
+// Double-click on the title bar: forget the stored position (via del) and give back the default, clamped.
+export function resetPos(del: () => void, dflt: Pos, size: Size, view: View): Pos {
+  del()
+  return startPos(null, dflt, size, view)
+}
