@@ -297,6 +297,9 @@ function meetingTable(p: Painter, t: GridPt): void {
   p.box(t.gx, t.gy, 2, 1, 8, 3, '#d9c7a0', '#b39e74', '#97835d')
 }
 
+// the seat positions of each table, resolved once
+const CHAIRS: GridPt[][] = TABLES.map((_, i) => Array.from({ length: MEETING_SEATS }, (_, k) => (SPOTS[meetingSpot(i, k)] as (typeof SPOTS)[number]).at))
+
 function chair(p: Painter, gx: number, gy: number): void {
   p.box(gx - 0.2, gy - 0.2, 0.4, 0.4, 0, 7, '#3d7be0', '#2f62b6', '#274f94')
 }
@@ -649,7 +652,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     const t = TABLES[i] as GridPt
     items.push({ depth: t.gx + 1 + t.gy + 0.5, draw: () => meetingTable(p, t) })
     for (let k = 0; k < MEETING_SEATS; k++) {
-      const at0 = (SPOTS[meetingSpot(i, k)] as (typeof SPOTS)[number]).at
+      const at0 = (CHAIRS[i] as GridPt[])[k] as GridPt
       items.push({ depth: at0.gx + at0.gy - 0.05, draw: () => chair(p, at0.gx, at0.gy) })
     }
   }

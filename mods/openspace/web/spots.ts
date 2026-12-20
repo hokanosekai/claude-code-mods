@@ -45,4 +45,8 @@ export const STANDING: { dx: number; dy: number }[] = [
 ]
 
 // The index in SPOTS of a seat of a table.
-export const meetingSpot = (table: number, seat: number): number => SPOTS.findIndex((s) => s.kind === 'meeting' && s.table === table && s.seat === seat)
+export function meetingSpot(table: number, seat: number): number {
+  const i = SPOTS.findIndex((s) => s.kind === 'meeting' && s.table === table && s.seat === seat)
+  if (i < 0) throw new Error(`no meeting seat ${table}/${seat}`)
+  return i
+}

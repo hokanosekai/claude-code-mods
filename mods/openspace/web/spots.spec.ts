@@ -91,6 +91,12 @@ describe('meeting spots', () => {
       }
     })
     expect(STANDING.length).toBe(6)
+    const seatCells = new Set(TABLES.flatMap((_, table) => Array.from({ length: MEETING_SEATS }, (_, k) => cell((SPOTS[meetingSpot(table, k)] as (typeof SPOTS)[number]).at))))
+    for (const t of TABLES) for (const d of STANDING) {
+      const c = cell({ gx: t.gx + d.dx, gy: t.gy + d.dy })
+      expect(tableCells.has(c)).toBe(false)
+      expect(seatCells.has(c)).toBe(false)
+    }
   })
   test('the head sits at the west end, the others face the table', () => {
     const head = SPOTS[meetingSpot(0, 0)] as (typeof SPOTS)[number]
