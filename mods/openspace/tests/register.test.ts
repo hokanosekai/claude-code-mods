@@ -3,6 +3,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { register } from '../hooks/register'
 
+const wait = (ms: number) => new Promise<void>((r) => (globalThis as any).setTimeout(r, ms))
+
 function hooks(): Map<string, Function> {
   const m = new Map<string, Function>()
   const on = ((event: string, ...args: unknown[]) => {
@@ -34,12 +36,12 @@ test('session.start and tool.call reach the daemon as one batch with the token',
   await m.get('session.start')!($, { cwd: '/work/infra' }, next)
   await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'c1' }, next)
   expect(seen.length).toBe(2)
-  timers[0]()
-  await new Promise((r) => setTimeout(r, 20))
+  timers[0]?.()
+  await wait(20)
   expect(posts.length).toBe(1)
-  expect(posts[0].url).toBe('http://127.0.0.1:7477/ingest')
-  expect(posts[0].init.headers['X-Openspace-Token']).toBe('tok-123')
-  const batch = JSON.parse(posts[0].init.body)
+  expect(posts[0]?.url).toBe('http://127.0.0.1:7477/ingest')
+  expect(posts[0]?.init.headers['X-Openspace-Token']).toBe('tok-123')
+  const batch = JSON.parse(posts[0]?.init.body)
   expect(batch.find((b: any) => b.kind === 'session')).toMatchObject({ cwdName: 'infra', pid: 4242, sid: 'sess-1', epoch: 1797769652192 })
   expect(batch.find((b: any) => b.kind === 'tool' && b.phase === 'start')).toMatchObject({ id: 'c1', tool: 'Bash' })
 })
@@ -67,7 +69,7 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
   } catch { threw = true }
   expect(threw).toBe(true)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-  await new Promise((r) => setTimeout(r, 20))
+  await wait(20)
   const all = posts.flat()
   expect(all.find((b: any) => b.kind === 'perm' && b.phase === 'settled')).toMatchObject({ id: 'c9', denied: true })
 })
@@ -94,7 +96,7 @@ test('session.receive from a peer emits msg in, others do not, and the delivery 
   await m.get('session.receive')!($, { origin: { kind: 'peer' }, text: 'secret text' }, next)
   expect(seen.length).toBe(3)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-  await new Promise((r) => setTimeout(r, 20))
+  await wait(20)
   const all = posts.flat()
   expect(all.filter((b: any) => b.kind === 'msg').length).toBe(2)
   expect(JSON.stringify(all)).not.toContain('secret text')
@@ -118,10 +120,10 @@ test('a tool.call from an unknown agent looks it up once and emits agent start w
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.call')!($, { tool: 'Read', tool_use_id: 'x1', agentId: 'ag9' }, async () => ({}))
   await m.get('tool.call')!($, { tool: 'Read', tool_use_id: 'x2', agentId: 'ag9' }, async () => ({}))
-  await new Promise((r) => setTimeout(r, 20))
+  await wait(20)
   expect(listed).toBe(1)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-  await new Promise((r) => setTimeout(r, 20))
+  await wait(20)
   const starts = posts.flat().filter((b: any) => b.kind === 'agent' && b.phase === 'start')
   expect(starts.length).toBe(1)
   expect(starts[0]).toMatchObject({ agentId: 'ag9', type: 'Explore', desc: 'late' })
@@ -150,7 +152,7 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
   const got = await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => verdict)
   expect(got).toBe(verdict)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-  await new Promise((r) => setTimeout(r, 20))
+  await wait(20)
   const perms = posts.flat().filter((b: any) => b.kind === 'perm')
   expect(perms.map((b: any) => b.phase)).toEqual(['ask', 'settled'])
   expect(perms[1]).toMatchObject({ id: 'jj1', denied: false })
@@ -179,7 +181,7 @@ test('a permission_prompt notification raises the hand for a checked call, other
   await m.get('classic.PermissionRequest')!($, { tool_name: 'mcp__x__y', tool_input: {} }, next)
   expect(seen.length).toBe(3)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-  await new Promise((r) => setTimeout(r, 20))
+  await wait(20)
   const asks = posts.flat().filter((b: any) => b.kind === 'perm' && b.phase === 'ask')
   expect(asks.length).toBe(1)
   expect(asks[0]).toMatchObject({ id: 'nn1', tool: 'mcp__x__y' })
@@ -209,7 +211,7 @@ function graceWorld(pid: string, sid: string) {
   }
   const perms = async (m: Map<string, Function>) => {
     await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-    await new Promise((r) => setTimeout(r, 20))
+    await wait(20)
     return posts.flat().filter((b: any) => b.kind === 'perm')
   }
   return { $, timers, perms }
@@ -221,8 +223,8 @@ test('a checked ask that nobody answers is raised after the grace delay, then se
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Edit', tool_use_id: 'gr1' }, async () => ({ decision: 'ask' }))
   expect(timers.length).toBe(1)
-  expect(timers[0].ms).toBe(1200)
-  timers[0].fn()
+  expect(timers[0]?.ms).toBe(1200)
+  timers[0]?.fn()
   await m.get('tool.run')!($, { tool: 'Edit', tool_use_id: 'gr1' }, async () => ({}))
   expect((await perms(m)).map((b: any) => [b.phase, b.id, b.denied])).toEqual([['ask', 'gr1', undefined], ['settled', 'gr1', false]])
 })
@@ -233,8 +235,8 @@ test('a call that runs before the grace delay raises nothing and its timer is ca
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Edit', tool_use_id: 'gr2' }, async () => ({ decision: 'ask' }))
   await m.get('tool.run')!($, { tool: 'Edit', tool_use_id: 'gr2' }, async () => ({}))
-  expect(timers[0].cancelled).toBe(true)
-  timers[0].fn()
+  expect(timers[0]?.cancelled).toBe(true)
+  timers[0]?.fn()
   expect(await perms(m)).toEqual([])
 })
 
@@ -244,8 +246,8 @@ test('a classifier allow before the grace delay raises nothing', async () => {
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'gr3' }, async () => ({ decision: 'ask' }))
   await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'gr3' }, async () => ({ decision: 'allow' }))
-  expect(timers[0].cancelled).toBe(true)
-  timers[0].fn()
+  expect(timers[0]?.cancelled).toBe(true)
+  timers[0]?.fn()
   expect(await perms(m)).toEqual([])
 })
 

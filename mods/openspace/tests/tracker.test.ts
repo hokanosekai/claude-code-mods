@@ -229,7 +229,7 @@ describe('Tracker', () => {
     const t = new Tracker()
     t.check('z1', 'Bash', 'ask')
     expect(t.judged('z1', 'allow')).toEqual([])
-    expect(t.requested('Bash', undefined, undefined)?.id.startsWith('req-')).toBe(true)
+    expect((t.requested('Bash', undefined, undefined) as { id: string } | null)?.id.startsWith('req-')).toBe(true)
   })
   test('a permission_prompt notification promotes the latest candidate of any thread, or an unknown ask', () => {
     const t = new Tracker()

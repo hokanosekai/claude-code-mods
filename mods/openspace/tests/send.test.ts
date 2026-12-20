@@ -2,6 +2,8 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { CAP, flush, Outbox, type Ctx } from '../hooks/send'
 
+const wait = (ms: number) => new Promise<void>((r) => (globalThis as any).setTimeout(r, ms))
+
 function fake(status = 204, fail = false) {
   const calls: { url: string; init: any }[] = []
   const store = new Map<string, unknown>()
@@ -40,10 +42,10 @@ describe('flush', () => {
     o.push('s', { kind: 'turn', phase: 'start' })
     const ctx = ctxOf(o)
     await flush($, ctx)
-    expect(calls[0].url).toBe('http://127.0.0.1:7477/ingest')
-    expect(calls[0].init.method).toBe('POST')
-    expect(calls[0].init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Openspace-Token': 't0k' })
-    expect(JSON.parse(calls[0].init.body)[0].kind).toBe('turn')
+    expect(calls[0]?.url).toBe('http://127.0.0.1:7477/ingest')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.headers).toEqual({ 'Content-Type': 'application/json', 'X-Openspace-Token': 't0k' })
+    expect(JSON.parse(calls[0]?.init.body)[0].kind).toBe('turn')
     expect(ctx.lastOk).toBe(true)
   })
   test('nothing to send, nothing sent', async () => {
@@ -90,7 +92,7 @@ describe('flush in flight', () => {
     o.push('s', { kind: 'turn', phase: 'start' })
     const ctx = ctxOf(o)
     const first = flush($, ctx)
-    await new Promise((r) => setTimeout(r, 5))
+    await wait(5)
     o.push('s', { kind: 'bye', reason: 'exit' })
     await flush($, ctx)
     release()
