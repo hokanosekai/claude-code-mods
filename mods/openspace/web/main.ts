@@ -1,13 +1,19 @@
 // Page glue: state from the daemon, the render loop, labels, selection and the HUD.
+import { Pseudos } from '../shared/pseudo'
 import type { Patch, SessionView } from '../shared/wire'
 import { fitScale } from './iso'
 import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
 import { renderPanel } from './panel'
 import { Scene } from './scene'
 import { drawFrame, drawRoom, Painter, type Hit } from './sprites'
+import { clip } from './text'
 
 const sessions = new Map<number, SessionView>()
-const scene = new Scene()
+const pseudos = new Pseudos()
+let names = new Map<number, string>()
+// ?coffee=<seconds>, 1 to 600, shortens the 10 minute coffee delay so the machine can be checked by eye. Page only: the daemon never sees it.
+const coffeeSec = Number(new URLSearchParams(location.search).get('coffee'))
+const scene = new Scene(coffeeSec >= 1 && coffeeSec <= 600 ? { coffeeMs: coffeeSec * 1000 } : {})
 let selected: number | null = null
 let scale = 3
 let hits: Hit[] = []
@@ -33,6 +39,11 @@ function resize(): void {
 addEventListener('resize', resize)
 resize()
 
+const nameOf = (pid: number): string => names.get(pid) ?? sessions.get(pid)?.displayName ?? ''
+const rename = (): void => {
+  names = pseudos.assign(sessions.values())
+}
+
 function posOf(pid: number): GridPt {
   const a = scene.actors.get(pid)
   if (a) return a.pos
@@ -44,7 +55,7 @@ function select(pid: number | null): void {
   const same = pid !== null && pid === selected
   const top = panel.scrollTop
   selected = pid
-  renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, () => select(null))
+  renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, pid === null ? '' : nameOf(pid), () => select(null))
   if (same) panel.scrollTop = top
 }
 
@@ -58,7 +69,7 @@ function hud(link: Link): void {
   const pe = $('c-perms')
   pe.hidden = perms === 0
   pe.textContent = `${perms} waiting for permission`
-  const corridor = all.filter((s) => s.seat === null).map((s) => s.displayName)
+  const corridor = all.filter((s) => s.seat === null).map((s) => nameOf(s.pid))
   const ce = $('corridor')
   ce.hidden = corridor.length === 0
   ce.textContent = `corridor: ${corridor.join(', ')}`
@@ -73,6 +84,7 @@ function apply(p: Patch): void {
     sessions.delete(p.pid)
     if (selected === p.pid) select(null)
   } else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
+  rename()
   scene.sync(sessions.values())
   if (selected !== null) select(selected)
 }
@@ -92,6 +104,7 @@ async function load(): Promise<boolean> {
     const j = (await r.json()) as { sessions: SessionView[] }
     sessions.clear()
     for (const s of j.sessions) sessions.set(s.pid, s)
+    rename()
     scene.sync(sessions.values(), scene.actors.size === 0)
     if (selected !== null && !sessions.has(selected)) select(null)
     for (const p of buffered) apply(p)
@@ -144,8 +157,7 @@ function connect(): void {
 const tags = new Map<string, HTMLSpanElement>()
 function renderLabels(): void {
   const live = new Set<string>()
-  for (const h of hits) {
-    const key = `${h.kind}:${h.pid}:${h.name}`
+  const tag = (key: string, text: string, cls: string, x: number, y: number): void => {
     live.add(key)
     let t = tags.get(key)
     if (!t) {
@@ -153,10 +165,14 @@ function renderLabels(): void {
       tags.set(key, t)
       labels.append(t)
     }
-    t.textContent = h.name
-    t.className = `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`
-    t.style.left = `${h.label.x * scale}px`
-    t.style.top = `${h.label.y * scale}px`
+    t.textContent = text
+    t.className = cls
+    t.style.left = `${x}px`
+    t.style.top = `${y}px`
+  }
+  for (const h of hits) {
+    tag(h.key, h.name, `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`, h.label.x * scale, h.label.y * scale)
+    if (h.kind === 'agent' && h.task) tag(`${h.key}:task`, clip(h.task, 24), 'tag task', (h.box.x + h.box.w / 2) * scale, h.label.y * scale - 26)
   }
   for (const [k, t] of tags) if (!live.has(k)) { t.remove(); tags.delete(k) }
 }
@@ -179,7 +195,7 @@ setInterval(() => {
   scene.prune(now)
   last = now
   painter.data.set(background)
-  hits = drawFrame(painter, scene, sessions, now)
+  hits = drawFrame(painter, scene, sessions, now, names)
   ctx.putImageData(new ImageData(painter.data, CANVAS_W, CANVAS_H), 0, 0)
   renderLabels()
 }, 100)

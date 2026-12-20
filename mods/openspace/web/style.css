@@ -25,7 +25,7 @@ body { margin: 0; background: #0f121b; color: #e9e6f2; font-family: system-ui, s
 .gauge-top { display: flex; justify-content: space-between; font-size: 12px; color: #5d5970; margin-bottom: 6px; }
 .gauge-bar { height: 14px; border: 2px solid #07080d; background: #fff; border-radius: 3px; overflow: hidden; }
 .gauge-fill { height: 100%; background: #3cb371; }
-.agent { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: #fff; border: 2px solid #07080d; border-radius: 4px; font-size: 13px; }
+.agent { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 10px; background: #fff; border: 2px solid #07080d; border-radius: 4px; font-size: 13px; }
 .agent-type { font: 13px ui-monospace, monospace; padding: 2px 6px; background: #1c1a24; color: #fff; border-radius: 3px; }
 .agent-desc { flex-grow: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-tool { font-size: 12px; color: #5d5970; }
@@ -37,3 +37,5 @@ body { margin: 0; background: #0f121b; color: #e9e6f2; font-family: system-ui, s
 .dot { width: 10px; height: 10px; border: 2px solid #07080d; background: #48d17a; display: inline-block; }
 #daemon.down .dot { background: #e64c3c; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.tag.task { transform: translate(-50%, -100%); font: 500 11px ui-monospace, monospace; padding: 3px 8px; border-radius: 10px; background: #fff; color: #1c1a24; }
+.agent-task { flex-basis: 100%; font-size: 12px; color: #5d5970; overflow-wrap: anywhere; }
