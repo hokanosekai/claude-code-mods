@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { KEEP, clampPanel, endSave, parsePos, posText, resetPos, startPos } from './drag'
+import { KEEP, clampPanel, endSave, onHeadEl, parsePos, posText, resetPos, startPos } from './drag'
 
 const size = { w: 340, head: 44 }
 const view = { w: 1280, h: 800 }
@@ -48,5 +48,15 @@ describe('drag end and reset', () => {
     let cleared = 0
     expect(resetPos(() => cleared++, { x: 16, y: 80 }, size, view)).toEqual({ x: 16, y: 80 })
     expect(cleared).toBe(1)
+  })
+})
+
+describe('onHeadEl', () => {
+  const el = (...inside: string[]) => ({ closest: (sel: string) => (inside.includes(sel) ? {} : null) })
+  test('the title bar counts', () => expect(onHeadEl(el('.panel-head'))).toBe(true))
+  test('the close button inside the title bar does not', () => expect(onHeadEl(el('.panel-head', '.close'))).toBe(false))
+  test('the body, or nothing, does not', () => {
+    expect(onHeadEl(el())).toBe(false)
+    expect(onHeadEl(null)).toBe(false)
   })
 })

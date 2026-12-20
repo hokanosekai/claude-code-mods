@@ -36,3 +36,6 @@ export function resetPos(del: () => void, dflt: Pos, size: Size, view: View): Po
   del()
   return startPos(null, dflt, size, view)
 }
+
+// True when the element is in the title bar but not on the close button (pressing the close button never starts a drag).
+export const onHeadEl = (t: { closest: (sel: string) => unknown } | null): boolean => t !== null && t.closest('.panel-head') !== null && t.closest('.close') === null

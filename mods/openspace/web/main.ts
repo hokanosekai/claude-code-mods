@@ -10,7 +10,7 @@ import { drawIcon, iconFor } from './icons'
 import { labelVisible, pickHit } from './labels'
 import { fitScale } from './iso'
 import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
-import { PANEL_KEY, clampPanel, endSave, resetPos, startPos, type Pos } from './drag'
+import { PANEL_KEY, clampPanel, endSave, onHeadEl, resetPos, startPos, type Pos } from './drag'
 import { renderPanel } from './panel'
 import { Scene } from './scene'
 import { placeBubbles, type Rect } from './place'
@@ -196,10 +196,8 @@ function placePanel(): void {
   if (panel.hidden) return
   movePanel(startPos(store.get(PANEL_KEY), defaultPanelPos(), panelSize(), panelView()))
 }
-const onHead = (ev: Event): boolean => {
-  const t = ev.target as Element
-  return t.closest('.panel-head') !== null && t.closest('.close') === null // pressing the close button never starts a drag
-}
+// pointer capture retargets click and dblclick to the panel, so the hit is read from the pointer position
+const onHead = (ev: MouseEvent): boolean => onHeadEl(document.elementFromPoint(ev.clientX, ev.clientY))
 let drag: { id: number; dx: number; dy: number; x0: number; y0: number } | null = null
 const stopDrag = (): void => {
   drag = null
