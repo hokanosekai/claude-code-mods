@@ -133,6 +133,11 @@ async function checked($: any, e: any, verdict: any): Promise<void> {
   emit([ctx.tracker.check(String(e.tool_use_id ?? ''), String(e.tool ?? ''), verdict?.decision, e.agentId ? String(e.agentId) : undefined)])
 }
 
+function judged(e: any, verdict: any): void {
+  if (!ctx) return
+  emit(ctx.tracker.judged(String(e.tool_use_id ?? ''), verdict?.decision))
+}
+
 function toOf(e: any): string | undefined {
   const v = e?.to ?? e?.input?.to
   return typeof v === 'string' ? v : undefined
@@ -201,6 +206,15 @@ export const register: Register = (on, options) => {
   on('tool.check', (async ($: any, e: any, next: any) => {
     const verdict = await next(e)
     await guard(() => checked($, e, verdict))
+    return verdict
+  }) as any)
+  on('tool.judge', (async (_$: any, e: any, next: any) => {
+    const verdict = await next(e)
+    try {
+      judged(e, verdict)
+    } catch {
+      // reporting must never disturb the session
+    }
     return verdict
   }) as any)
   on('tool.call', (async ($: any, e: any, next: any) => {

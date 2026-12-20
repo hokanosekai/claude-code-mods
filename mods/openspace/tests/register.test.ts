@@ -125,3 +125,28 @@ test('a tool.call from an unknown agent looks it up once and emits agent start w
   expect(starts.length).toBe(1)
   expect(starts[0]).toMatchObject({ agentId: 'ag9', type: 'Explore', desc: 'late' })
 })
+
+test('tool.judge settles an auto-mode allow and returns the verdict untouched', async () => {
+  const posts: any[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4246', CLAUDE_CODE_SESSION_ID: 's5' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't' },
+    clock: { now: async () => 1, every: () => {} },
+    command: { register: async () => {} },
+    session: { id: async () => 's5', cwd: async () => '/w', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  expect(m.has('tool.judge')).toBe(true)
+  expect(m.has('tool.run')).toBe(false)
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => ({ decision: 'ask' }))
+  const verdict = { decision: 'allow', reason: 'safe' }
+  const got = await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => verdict)
+  expect(got).toBe(verdict)
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(posts.flat().find((b: any) => b.kind === 'perm' && b.phase === 'settled')).toMatchObject({ id: 'jj1', denied: false })
+})

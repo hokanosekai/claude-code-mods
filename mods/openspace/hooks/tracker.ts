@@ -125,6 +125,12 @@ export class Tracker {
     return this.settleOf(agentId)
   }
 
+  // Auto mode's classifier decides an ask with no person: allow and deny settle it now, ask stays for a person.
+  judged(id: string, decision: unknown): Body[] {
+    if ((decision !== 'allow' && decision !== 'deny') || !this.pending.delete(id)) return []
+    return [{ kind: 'perm', phase: 'settled', id, denied: decision === 'deny' }]
+  }
+
   callStart(id: string, tool: string, agentId: string | undefined, to: string | undefined): Body[] {
     this.calls.set(id, { tool, ...(agentId ? { agentId } : {}) })
     const a = agentId ? this.agents.get(agentId) : undefined
