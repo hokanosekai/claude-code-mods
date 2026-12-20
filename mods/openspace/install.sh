@@ -7,15 +7,20 @@ DEST="${XDG_DATA_HOME:-$HOME/.local/share}/openspace"
 BIN="$HOME/.local/bin/openspaced"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
-BUN="$(mise which bun 2>/dev/null || command -v bun || true)"
-if [ -z "$BUN" ] || [ ! -x "$BUN" ]; then
-  echo "openspace: bun not found. Install bun, or run this from a folder where mise provides it." >&2
+BUN=""
+for CANDIDATE in "$(mise which bun 2>/dev/null || true)" "$(command -v bun || true)"; do
+  [ -n "$CANDIDATE" ] && [ -x "$CANDIDATE" ] || continue
+  # Ask bun itself: a mise shim answers with the real binary path, a plain bun with its own.
+  REAL="$("$CANDIDATE" -e 'process.stdout.write(process.execPath)' 2>/dev/null || true)"
+  case "$REAL" in
+    */shims/*|"") continue ;;
+  esac
+  if [ -x "$REAL" ] && [ "$(basename "$REAL")" = "bun" ]; then BUN="$REAL"; break; fi
+done
+if [ -z "$BUN" ]; then
+  echo "openspace: no runnable bun found. Install bun (mise or standalone) and run this again." >&2
   exit 1
 fi
-BUN="$(readlink -f "$BUN")"
-case "$BUN" in
-  */shims/*) echo "openspace: $BUN is a shim; run from a folder where 'mise which bun' answers." >&2; exit 1 ;;
-esac
 
 rm -rf "$DEST.new"
 mkdir -p "$DEST.new"
