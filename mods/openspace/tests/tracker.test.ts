@@ -1,0 +1,65 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { Tracker } from '../hooks/tracker'
+
+describe('Tracker', () => {
+  test('start sends the folder name only, redacted, and the label', () => {
+    const t = new Tracker()
+    expect(t.start('/home/me/code/infra', 'lead')).toEqual({ kind: 'session', cwdName: 'infra', label: 'lead' })
+  })
+  test('a turn end reports the cost added since its start and clears pending asks', () => {
+    const t = new Tracker()
+    t.turnStart(1.0)
+    t.check('p1', 'Bash', 'ask')
+    expect(t.turnEnd('answer', 1.234)).toEqual({ kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.23 })
+    expect(t.heartbeat()).toMatchObject({ pendingPerms: [], turnActive: false, cost: 1.234 })
+  })
+  test('only an ask becomes a perm event', () => {
+    const t = new Tracker()
+    expect(t.check('p1', 'Bash', 'allow')).toBeNull()
+    expect(t.check('p2', 'Bash', 'deny')).toBeNull()
+    expect(t.check('p3', 'Bash', 'ask')).toEqual({ kind: 'perm', phase: 'ask', id: 'p3', tool: 'Bash' })
+  })
+  test('a call settles its pending ask and reports whether it was refused', () => {
+    const t = new Tracker()
+    t.check('c1', 'Bash', 'ask')
+    t.callStart('c1', 'Bash', undefined, undefined)
+    expect(t.callEnd('c1', true)).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'c1', denied: true },
+      { kind: 'tool', phase: 'end', id: 'c1', tool: 'Bash' },
+    ])
+  })
+  test('a subagent tool is tracked on the agent and cleared at the end', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'Explore', 'find walls')
+    t.callStart('c1', 'Grep', 'a1', undefined)
+    expect(t.heartbeat()).toMatchObject({ agents: [{ agentId: 'a1', type: 'Explore', desc: 'find walls', tool: 'Grep' }] })
+    t.callEnd('c1', false)
+    expect((t.heartbeat() as any).agents[0].tool).toBeUndefined()
+    expect(t.agentEnd('a1', 'answer')).toEqual({ kind: 'agent', phase: 'end', agentId: 'a1', reason: 'answer' })
+    expect(t.agentEnd('a1', 'answer')).toBeNull()
+  })
+  test('SendMessage carries its target, other tools never carry input', () => {
+    const t = new Tracker()
+    expect(t.callStart('m1', 'SendMessage', undefined, 'tensai')).toEqual([{ kind: 'tool', phase: 'start', id: 'm1', tool: 'SendMessage', to: 'tensai' }])
+    expect(t.callStart('b1', 'Bash', undefined, 'ignored')).toEqual([{ kind: 'tool', phase: 'start', id: 'b1', tool: 'Bash' }])
+  })
+  test('subagent steps are ignored, main steps carry model and context', () => {
+    const t = new Tracker()
+    expect(t.step('a1', 'haiku', 10, 200)).toBeNull()
+    expect(t.step(undefined, 'opus', 1200, 200000)).toEqual({ kind: 'step', model: 'opus', ctxTokens: 1200, ctxWindow: 200000 })
+  })
+  test('bye clear forgets agents and asks', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'x', '')
+    t.check('p1', 'Bash', 'ask')
+    expect(t.bye('clear')).toEqual({ kind: 'bye', reason: 'clear' })
+    expect(t.heartbeat()).toMatchObject({ agents: [], pendingPerms: [] })
+  })
+  test('descriptions are redacted and cut to 80', () => {
+    const t = new Tracker()
+    const b: any = t.agentStart('a1', 'builder', `deploy with token=abc ${'x'.repeat(200)}`)
+    expect(b.desc.startsWith('deploy with ***')).toBe(true)
+    expect(b.desc.length).toBe(80)
+  })
+})
