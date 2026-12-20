@@ -549,3 +549,16 @@ describe('floor teardown on a stale session', () => {
     expect(floors(st, [1, 2, 3, 4])).toEqual([1, 1, 2, 2])
   })
 })
+
+describe('limits on the heartbeat', () => {
+  const hb = (over: object = {}) => ev({ kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: 'm', ...over } as Body)
+  test('a heartbeat with limits stores them and when they came; one without leaves them alone', () => {
+    const st = emptyState()
+    reduce(st, hb({ limits: [{ kind: 'five_hour', pct: 40 }] }), 5000)
+    expect(one(st).limits).toEqual([{ kind: 'five_hour', pct: 40 }])
+    expect(one(st).limitsAt).toBe(5000)
+    reduce(st, hb(), 6000)
+    expect(one(st).limits).toEqual([{ kind: 'five_hour', pct: 40 }])
+    expect(one(st).limitsAt).toBe(5000)
+  })
+})

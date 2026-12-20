@@ -4,10 +4,12 @@ import { join, normalize, sep } from 'node:path'
 
 import { parseEvent, type Patch } from '../shared/wire'
 import { cookieToken, hostOk, MAX_BODY, MAX_EVENTS, SECURITY_HEADERS } from './guard'
+import { floorInfos, floorsOf } from './floors'
 import { emptyState, noEffects, patches, reduce, view, type State } from './reduce'
 import { Hub } from './sse'
 import { isAlive, sweep, type Alive } from './sweep'
 import { sameToken } from './token'
+import { weatherOf } from './weather'
 
 export type Options = { port: number; token: string; publicDir: string; now?: () => number; alive?: Alive; sweepMs?: number; pingMs?: number }
 
@@ -17,11 +19,19 @@ export function startServer(o: Options) {
   const now = o.now ?? Date.now
   const state: State = emptyState()
   const hub = new Hub()
+  const meta = () => ({ floors: floorInfos(floorsOf(state.sessions.values(), state.floorBorn), state.sessions.values()), weather: weatherOf(state.sessions.values(), now()) })
+  let lastMeta = JSON.stringify(meta())
   const root = normalize(o.publicDir)
   const headers = (extra: Record<string, string> = {}) => ({ ...SECURITY_HEADERS, ...extra })
   const text = (status: number, body = '') => new Response(body, { status, headers: headers({ 'Content-Type': 'text/plain; charset=utf-8' }) })
   const publish = (ps: Patch[]) => {
     for (const p of ps) hub.send('patch', p)
+    // floors and weather change with sessions, with the clock (an old reading, a passed reset): sent only when they differ
+    const m = meta()
+    const text = JSON.stringify(m)
+    if (text === lastMeta) return
+    lastMeta = text
+    hub.send('patch', { kind: 'meta', ...m } satisfies Patch)
   }
 
   let lastSweep = now()
@@ -115,7 +125,7 @@ export function startServer(o: Options) {
       if (!sameToken(cookieToken(req), o.token)) {
         return url.pathname === '/' ? new Response(HELP, { status: 401, headers: headers({ 'Content-Type': 'text/html; charset=utf-8' }) }) : text(401)
       }
-      if (url.pathname === '/state') return Response.json({ sessions: [...state.sessions.values()].map(view) }, { headers: headers() })
+      if (url.pathname === '/state') return Response.json({ sessions: [...state.sessions.values()].map(view), ...meta() }, { headers: headers() })
       if (url.pathname === '/events') return new Response(hub.stream(req.signal), { headers: headers({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }) })
       return serveStatic(url.pathname)
     },

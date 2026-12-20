@@ -147,3 +147,33 @@ describe('hardening', () => {
     expect(srv.hub.size).toBe(0)
   })
 })
+
+describe('floors and weather', () => {
+  const hb = (over: object) => ev({ kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: 'm', ...over })
+  test('/state carries the floors and the weather', async () => {
+    await post([ev({ kind: 'session', cwdName: 'a', repo: 'mono' }), ev({ pid: 43, kind: 'session', cwdName: 'b', repo: 'mono' }), hb({ limits: [{ kind: 'five_hour', pct: 62 }] })])
+    const j: any = await (await fetch(`${base}/state`, { headers: cookie })).json()
+    expect(j.floors).toEqual([{ n: 0, repo: null, count: 0 }, { n: 1, repo: 'mono', count: 2 }])
+    expect(j.weather).toEqual({ kind: 'five_hour', pct: 62 })
+    expect(j.sessions.every((x: any) => x.floor === 1)).toBe(true)
+  })
+  test('a meta patch follows when the floors change', async () => {
+    const res = await fetch(`${base}/events`, { headers: cookie })
+    const reader = res.body!.getReader()
+    await post([ev({ kind: 'session', cwdName: 'a', repo: 'mono' })])
+    await post([ev({ pid: 43, kind: 'session', cwdName: 'b', repo: 'mono' })])
+    const got = await readUntil(reader, '"repo":"mono"')
+    expect(got).toContain('"kind":"meta"')
+    expect(got).toContain('"floors"')
+    await reader.cancel()
+  })
+  test('no meta patch when nothing about floors or weather changed', async () => {
+    await post([ev({ kind: 'session', cwdName: 'a', repo: 'mono' })])
+    const res = await fetch(`${base}/events`, { headers: cookie })
+    const reader = res.body!.getReader()
+    await post([ev({ kind: 'turn', phase: 'start' })])
+    const got = await readUntil(reader, '"kind":"meta"', 400)
+    expect(got).not.toContain('"kind":"meta"')
+    await reader.cancel()
+  })
+})

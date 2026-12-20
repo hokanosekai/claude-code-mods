@@ -1,5 +1,5 @@
 // The daemon's state and the deterministic fold of wire events into it (no I/O, the clock is an argument).
-import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
+import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, type Limit, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
 import { floorFor, floorsOf } from './floors'
 
 export type Session = {
@@ -11,6 +11,8 @@ export type Session = {
   pendingPerms: Set<string>; turnActive: boolean
   stale: boolean; staleSince: number | null; lastSeen: number
   recent: RecentEvent[]
+  limits: Limit[]
+  limitsAt: number
 }
 export type Outbound = { from: number; to: string; at: number }
 export type State = { sessions: Map<number, Session>; outbound: Outbound[]; floorBorn: Map<string, number> }
@@ -73,7 +75,7 @@ function create(state: State, pid: number, now: number): Session {
   const s: Session = {
     pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', repo: '', displayName: '', named: false,
     model: '', seat: null, floor: 0, placed: false, arrivedAt: now, idleSince: now, failedAt: null, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
-    pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [],
+    pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [], limits: [], limitsAt: 0,
   }
   s.displayName = nameFor(state, `pid ${pid}`, pid)
   state.sessions.set(pid, s)
@@ -268,6 +270,10 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       s.ctxTokens = e.ctxTokens
       if (e.ctxWindow) s.ctxWindow = e.ctxWindow
       s.cost = e.cost
+      if (e.limits) {
+        s.limits = e.limits
+        s.limitsAt = now
+      }
       const prev = s.agents
       s.agents = new Map(e.agents.slice(0, CAP).map((a) => {
         const task = a.task ?? prev.get(a.agentId)?.task
