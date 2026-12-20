@@ -5,6 +5,7 @@ import { fitScale } from './iso'
 import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
 import { renderPanel } from './panel'
 import { Scene } from './scene'
+import { placeBubbles, type Rect } from './place'
 import { drawFrame, drawRoom, Painter, type Hit } from './sprites'
 import { clip } from './text'
 
@@ -157,7 +158,7 @@ function connect(): void {
 const tags = new Map<string, HTMLSpanElement>()
 function renderLabels(): void {
   const live = new Set<string>()
-  const tag = (key: string, text: string, cls: string, x: number, y: number): void => {
+  const tag = (key: string, text: string, cls: string, x: number, y: number): HTMLSpanElement => {
     live.add(key)
     let t = tags.get(key)
     if (!t) {
@@ -169,11 +170,30 @@ function renderLabels(): void {
     t.className = cls
     t.style.left = `${x}px`
     t.style.top = `${y}px`
+    return t
   }
+  const fixed: HTMLSpanElement[] = []
+  const bubbles: { el: HTMLSpanElement; top: number }[] = []
   for (const h of hits) {
-    tag(h.key, h.name, `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`, h.label.x * scale, h.label.y * scale)
-    if (h.kind === 'agent' && h.task) tag(`${h.key}:task`, clip(h.task, 24), 'tag task', (h.box.x + h.box.w / 2) * scale, h.label.y * scale - 26)
+    fixed.push(tag(h.key, h.name, `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`, h.label.x * scale, h.label.y * scale))
+    if (h.kind === 'agent' && h.task) {
+      const top = h.label.y * scale - 26
+      bubbles.push({ el: tag(`${h.key}:task`, clip(h.task, 24), 'tag task', (h.box.x + h.box.w / 2) * scale, top), top })
+    }
   }
+  // Session tags win: a bubble that lands on a tag or an earlier bubble moves up, or is hidden for this frame.
+  const box = (e: HTMLElement, cx: boolean): Rect => {
+    const w = e.offsetWidth
+    const h = e.offsetHeight
+    const left = Number.parseFloat(e.style.left)
+    return { x: cx ? left - w / 2 : left - w, y: Number.parseFloat(e.style.top) - h, w, h }
+  }
+  const lifts = placeBubbles(fixed.map((e) => box(e, false)), bubbles.map((b) => box(b.el, true)))
+  bubbles.forEach((b, i) => {
+    const lift = lifts[i]
+    b.el.style.visibility = lift === null ? 'hidden' : ''
+    if (lift) b.el.style.top = `${b.top - lift}px`
+  })
   for (const [k, t] of tags) if (!live.has(k)) { t.remove(); tags.delete(k) }
 }
 
