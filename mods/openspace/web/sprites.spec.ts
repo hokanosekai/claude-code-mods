@@ -437,3 +437,34 @@ describe('floor filter', () => {
     expect(drawFrame(p, sc, sessions, 0, new Map(), { floor: 0 }).map((h) => h.pid)).toEqual([1])
   })
 })
+
+describe('floor filter, flights and helpers', () => {
+  const count = (floor: number, setup: (sc: Scene) => void): number => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    const sc = new Scene()
+    setup(sc)
+    drawFrame(p, sc, new Map(), 500, new Map(), { floor })
+    return opaque(p)
+  }
+  test('a flight between floor-1 sessions is not drawn on floor 0, one between floor-0 sessions is', () => {
+    const none = count(0, () => {})
+    expect(count(0, (sc) => sc.addFlight({ gx: 3, gy: 6 }, { gx: 7, gy: 6 }, 0, 1, 1))).toBe(none)
+    expect(count(0, (sc) => sc.addFlight({ gx: 3, gy: 6 }, { gx: 7, gy: 6 }, 0, 0, 0))).not.toBe(none)
+    expect(count(1, (sc) => sc.addFlight({ gx: 3, gy: 6 }, { gx: 7, gy: 6 }, 0, 1, 1))).not.toBe(count(1, () => {}))
+  })
+  test('a flight between two floors is drawn on neither', () => {
+    const none = count(0, () => {})
+    expect(count(0, (sc) => sc.addFlight({ gx: 3, gy: 6 }, { gx: 7, gy: 6 }, 0, 0, 1))).toBe(none)
+  })
+  test('the subagents of a floor-1 session are not drawn on floor 0', () => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    const sc = new Scene()
+    const ag = [{ id: 'a', type: 'Explore', desc: '', startedAt: 0 }]
+    const sessions = new Map([[1, sv(1, 0, { floor: 1, agents: ag })]])
+    sc.sync(sessions.values(), true)
+    sc.tick(sessions, 0, 0)
+    expect(sc.helpers.size).toBe(1)
+    expect(drawFrame(p, sc, sessions, 0, new Map(), { floor: 0 })).toEqual([])
+    expect(drawFrame(p, sc, sessions, 0, new Map(), { floor: 1 }).some((h) => h.kind === 'agent')).toBe(true)
+  })
+})

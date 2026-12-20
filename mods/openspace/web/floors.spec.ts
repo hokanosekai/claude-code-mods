@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { FloorInfo } from '../shared/wire'
-import { FAIL_ALERT_MS, floorChoice, slabsOf, slabTitle, slideFrames, stepFloor } from './floors'
+import { FAIL_ALERT_MS, floorChoice, resolveFloor, slabsOf, slabTitle, slideFrames, stepFloor } from './floors'
 
 const F = (n: number, repo: string | null = null, count = 1): FloorInfo => ({ n, repo, count })
 const floors = [F(0), F(1, 'mono', 2), F(2, 'infra', 3)]
@@ -54,5 +54,12 @@ describe('labels and slide', () => {
     expect(slideFrames(1)[0]!.transform).toBe('translateY(14%)')
     expect(slideFrames(-1)[0]!.transform).toBe('translateY(-14%)')
     expect(slideFrames(1).at(-1)).toEqual({ transform: 'none', opacity: 1 })
+  })
+})
+
+describe('resolveFloor', () => {
+  test('the viewed floor while it exists, else the shared floor', () => {
+    expect(resolveFloor(2, floors)).toBe(2)
+    expect(resolveFloor(5, floors)).toBe(0)
   })
 })

@@ -2,7 +2,7 @@
 import { Pseudos } from '../shared/pseudo'
 import type { FloorInfo, Patch, SessionView } from '../shared/wire'
 import { renderBuilding } from './building'
-import { FLOOR_KEY, floorChoice, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
+import { FLOOR_KEY, floorChoice, resolveFloor, slabsOf, SLIDE_MS, slideFrames, stepFloor } from './floors'
 import { minutesOf, parseTimeParam } from './clock'
 import { lightAt, lightKey, phaseNow, type Phase } from './daycycle'
 import { Effects } from './effects'
@@ -34,7 +34,6 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 const store = {
   get: (k: string): string | null => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string): void => { try { localStorage.setItem(k, v) } catch { /* storage may be off */ } },
-  del: (k: string): void => { try { localStorage.removeItem(k) } catch { /* storage may be off */ } },
 }
 let hover: { key: string; kind: 'session' | 'agent'; pid: number } | null = null
 let alt = false
@@ -126,7 +125,10 @@ function showFloor(n: number, slide = true): void {
 // floors changed: the page falls back to the shared floor when the one it shows is gone
 function setMeta(f: FloorInfo[]): void {
   floors = f
-  if (!floors.some((x) => x.n === viewFloor)) showFloor(0)
+  const to = resolveFloor(viewFloor, floors)
+  if (to === viewFloor) return
+  viewFloor = to
+  scene.setView(to)
 }
 
 function posOf(pid: number): GridPt {
@@ -172,7 +174,11 @@ function apply(p: Patch): void {
     effects.forget(p.pid)
     if (selected === p.pid) select(null)
   } else if (p.kind === 'meta') setMeta(p.floors)
-  else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
+  else {
+    const ff = sessions.get(p.flight.from)?.floor ?? 0
+    const tf = p.flight.to === null ? ff : sessions.get(p.flight.to)?.floor ?? ff
+    scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now(), ff, tf)
+  }
   rename()
   scene.sync(sessions.values())
   if (selected !== null) select(selected)
@@ -196,7 +202,7 @@ async function load(): Promise<boolean> {
     if (Array.isArray(j.floors) && j.floors.length > 0) floors = j.floors
     const want = firstLoad ? floorChoice(store.get(FLOOR_KEY), floors) : viewFloor
     firstLoad = false
-    viewFloor = floors.some((f) => f.n === want) ? want : 0
+    viewFloor = resolveFloor(want, floors)
     scene.setView(viewFloor)
     effects.prune(performance.now(), new Set(sessions.keys())) // nothing held for a session that left while the page was away
     rename()
@@ -304,7 +310,7 @@ canvas.addEventListener('mouseleave', () => { hover = null })
 addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && selected !== null) select(null)
   if (ev.key === 'Alt') alt = true
-  if (ev.key === 'PageUp' || ev.key === 'PageDown') {
+  if ((ev.key === 'PageUp' || ev.key === 'PageDown') && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
     ev.preventDefault()
     showFloor(stepFloor(viewFloor, floors, ev.key === 'PageUp' ? 1 : -1))
   }

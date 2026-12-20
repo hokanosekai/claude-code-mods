@@ -31,7 +31,7 @@ export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt
 // key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
 export type Actor = Walker & { pid: number; leaving: boolean; key: string; keyPinned: boolean; family: Family }
 export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
-export type PlaneFlight = { from: GridPt; to: GridPt; t0: number }
+export type PlaneFlight = { from: GridPt; to: GridPt; t0: number; fromFloor: number; toFloor: number }
 
 const cellOf = (p: GridPt) => ({ x: Math.floor(p.gx), y: Math.floor(p.gy) })
 const same = (a: GridPt, b: GridPt) => a.gx === b.gx && a.gy === b.gy
@@ -50,7 +50,6 @@ export class Scene {
   actors = new Map<number, Actor>()
   helpers = new Map<string, Helper>() // subagents, key "<pid>:<agentId>"
   flights: PlaneFlight[] = []
-  view = 0 // the floor the page shows
   private taken = new Set<string>() // floor:index into SPOTS
   private coffeeMs: number
 
@@ -140,8 +139,8 @@ export class Scene {
     }
   }
 
-  addFlight(from: GridPt, to: GridPt, now: number): void {
-    this.flights.push({ from: { ...from }, to: { ...to }, t0: now })
+  addFlight(from: GridPt, to: GridPt, now: number, fromFloor = 0, toFloor = fromFloor): void {
+    this.flights.push({ from: { ...from }, to: { ...to }, t0: now, fromFloor, toFloor })
   }
 
   prune(now: number): void {
@@ -168,7 +167,6 @@ export class Scene {
 
   // The page shows another floor: its walkers stop where they were going, so nothing is caught mid-way between two furniture.
   setView(floor: number): void {
-    this.view = floor
     this.settle(floor)
   }
 

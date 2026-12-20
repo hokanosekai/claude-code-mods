@@ -11,6 +11,9 @@ export function floorChoice(stored: string | null, floors: readonly FloorInfo[])
   return Number.isInteger(n) && floors.some((f) => f.n === n) ? n : 0
 }
 
+// The viewed floor while it still exists, else the shared floor (a live fallback: nothing is stored).
+export const resolveFloor = (cur: number, floors: readonly FloorInfo[]): number => (floors.some((f) => f.n === cur) ? cur : 0)
+
 // PageUp is one floor up, PageDown one down, never past the ends.
 export function stepFloor(cur: number, floors: readonly FloorInfo[], dir: 1 | -1): number {
   const ns = floors.map((f) => f.n).sort((a, b) => a - b)

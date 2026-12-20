@@ -720,7 +720,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   }
   overlays.forEach((f) => f())
   for (const f of scene.flights) {
-    if (now - f.t0 > FLIGHT_MS) continue
+    if (now - f.t0 > FLIGHT_MS || f.fromFloor !== floor || f.toFloor !== floor) continue
     const t = Math.min(1, Math.max(0, (now - f.t0) / FLIGHT_MS))
     const a = at(f.from.gx, f.from.gy, 34), b = at(f.to.gx, f.to.gy, 34)
     const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t - Math.sin(Math.PI * t) * 12
