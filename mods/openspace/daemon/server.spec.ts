@@ -43,6 +43,16 @@ describe('ingest', () => {
     const j: any = await (await fetch(`${base}/state`, { headers: cookie })).json()
     expect(j.sessions[0].displayName).toBe('infra')
   })
+  test('the new bodies land in the state: repo, agent task, idle time', async () => {
+    await post([
+      ev({ kind: 'session', cwdName: 'app', repo: 'mono' }),
+      ev({ kind: 'agent', phase: 'start', agentId: 'a1', type: 'Explore', desc: 'find' }),
+      ev({ kind: 'agent', phase: 'task', agentId: 'a1', text: 'reading the router' }),
+    ])
+    const j: any = await (await fetch(`${base}/state`, { headers: cookie })).json()
+    expect(j.sessions[0]).toMatchObject({ repo: 'mono', sid: 's', seat: 0, agents: [{ id: 'a1', task: 'reading the router' }] })
+    expect(typeof j.sessions[0].idleSince).toBe('number')
+  })
   test('401 without the token', async () => expect((await post([], { 'X-Openspace-Token': 'b'.repeat(64) })).status).toBe(401))
   test('415 when not application/json', async () => expect((await post([], { 'Content-Type': 'text/plain' })).status).toBe(415))
   test('403 when an Origin is sent', async () => expect((await post([], { Origin: 'https://evil.example' })).status).toBe(403))

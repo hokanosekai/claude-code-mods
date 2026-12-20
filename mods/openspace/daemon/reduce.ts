@@ -1,10 +1,10 @@
 // The daemon's state and the deterministic fold of wire events into it (no I/O, the clock is an argument).
-import { SEATS, type AgentView, type Flight, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
+import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
 
 export type Session = {
   pid: number; sid: string; epoch: number; lastSeq: number
-  label: string; cwdName: string; displayName: string; named: boolean
-  model: string; seat: number | null; arrivedAt: number
+  label: string; cwdName: string; repo: string; displayName: string; named: boolean
+  model: string; seat: number | null; placed: boolean; arrivedAt: number; idleSince: number
   agents: Map<string, AgentView>; tools: Map<string, string>; tool?: string
   ctxTokens: number; ctxWindow: number; cost: number
   pendingPerms: Set<string>; turnActive: boolean
@@ -30,15 +30,33 @@ export function statusOf(s: Session): Status {
 }
 
 export function view(s: Session): SessionView {
+  const status = statusOf(s)
   return {
-    pid: s.pid, displayName: s.displayName, cwdName: s.cwdName, model: s.model, status: statusOf(s), seat: s.seat,
+    pid: s.pid, sid: s.sid, displayName: s.displayName, cwdName: s.cwdName, repo: s.repo, model: s.model, status, seat: s.seat,
     agents: [...s.agents.values()].map((a) => ({ ...a })), ...(s.tool ? { tool: s.tool } : {}),
-    ctxTokens: s.ctxTokens, ctxWindow: s.ctxWindow, cost: s.cost, arrivedAt: s.arrivedAt, recent: [...s.recent],
+    ctxTokens: s.ctxTokens, ctxWindow: s.ctxWindow, cost: s.cost, arrivedAt: s.arrivedAt,
+    idleSince: status === 'idle' ? s.idleSince : null, recent: [...s.recent],
   }
 }
 
-function freeSeat(state: State): number | null {
-  const used = new Set([...state.sessions.values()].map((s) => s.seat))
+const busy = (s: Session): boolean => s.turnActive || s.pendingPerms.size > 0
+
+// A new session sits in an island already used by its repo, else in an empty island, else on any free seat; null when the room is full.
+export function seatFor(state: State, repo: string): number | null {
+  const seated = [...state.sessions.values()].filter((s) => s.seat !== null)
+  const used = new Set(seated.map((s) => s.seat as number))
+  const freeIn = (island: number): number | null => {
+    for (let i = island * ISLAND_SIZE; i < (island + 1) * ISLAND_SIZE; i++) if (!used.has(i)) return i
+    return null
+  }
+  if (repo) {
+    for (let k = 0; k < ISLANDS; k++) {
+      if (!seated.some((s) => islandOf(s.seat as number) === k && s.repo === repo)) continue
+      const seat = freeIn(k)
+      if (seat !== null) return seat
+    }
+  }
+  for (let k = 0; k < ISLANDS; k++) if (!seated.some((s) => islandOf(s.seat as number) === k)) return k * ISLAND_SIZE
   for (let i = 0; i < SEATS; i++) if (!used.has(i)) return i
   return null
 }
@@ -51,8 +69,8 @@ function nameFor(state: State, base: string, self: number): string {
 
 function create(state: State, pid: number, now: number): Session {
   const s: Session = {
-    pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', displayName: '', named: false,
-    model: '', seat: freeSeat(state), arrivedAt: now, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
+    pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', repo: '', displayName: '', named: false,
+    model: '', seat: null, placed: false, arrivedAt: now, idleSince: now, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
     pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [],
   }
   s.displayName = nameFor(state, `pid ${pid}`, pid)
@@ -60,10 +78,12 @@ function create(state: State, pid: number, now: number): Session {
   return s
 }
 
-// The display name is set once, from the first label or folder seen, and never recomputed.
-function identify(state: State, s: Session, cwdName: string, label: string | undefined): void {
+// The display name is set once, from the first label or folder seen, and never recomputed. The repo is the mod's, else the folder.
+function identify(state: State, s: Session, cwdName: string, label: string | undefined, repo?: string): void {
   if (cwdName) s.cwdName = cwdName
   if (label !== undefined) s.label = label
+  if (repo) s.repo = repo
+  else if (!s.repo && cwdName) s.repo = cwdName
   if (!s.named && (s.label || s.cwdName)) {
     s.displayName = nameFor(state, s.label || s.cwdName, s.pid)
     s.named = true
@@ -88,9 +108,9 @@ function clearTools(s: Session): void {
 }
 
 function reseat(state: State, fx: Effects): void {
-  const waiting = [...state.sessions.values()].filter((s) => s.seat === null).sort((a, b) => a.arrivedAt - b.arrivedAt)
+  const waiting = [...state.sessions.values()].filter((s) => s.placed && s.seat === null).sort((a, b) => a.arrivedAt - b.arrivedAt)
   for (const s of waiting) {
-    const seat = freeSeat(state)
+    const seat = seatFor(state, s.repo)
     if (seat === null) return
     s.seat = seat
     fx.changed.add(s.pid)
@@ -133,9 +153,10 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
   s.stale = false
   s.staleSince = null
   fx.changed.add(s.pid)
+  const wasBusy = busy(s)
   switch (e.kind) {
     case 'session':
-      identify(state, s, e.cwdName, e.label)
+      identify(state, s, e.cwdName, e.label, e.repo)
       if (e.model) s.model = e.model
       break
     case 'turn':
@@ -161,6 +182,9 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       if (e.phase === 'start') {
         if (s.agents.size < CAP || s.agents.has(e.agentId)) s.agents.set(e.agentId, { id: e.agentId, type: e.type, desc: e.desc, startedAt: now })
         note(s, now, `subagent ${e.type} started`)
+      } else if (e.phase === 'task') {
+        const a = s.agents.get(e.agentId)
+        if (a) a.task = e.text
       } else {
         const a = s.agents.get(e.agentId)
         s.agents.delete(e.agentId)
@@ -216,7 +240,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       } else remove(state, s.pid, fx)
       break
     case 'hb': {
-      identify(state, s, e.cwdName, e.label)
+      identify(state, s, e.cwdName, e.label, e.repo)
       if (e.model) s.model = e.model
       s.turnActive = e.turnActive
       if (!e.turnActive) clearTools(s)
@@ -225,10 +249,18 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       if (e.ctxWindow) s.ctxWindow = e.ctxWindow
       s.cost = e.cost
       const prev = s.agents
-      s.agents = new Map(e.agents.slice(0, CAP).map((a) => [a.agentId, { id: a.agentId, type: a.type, desc: a.desc, ...(a.tool ? { tool: a.tool } : {}), startedAt: prev.get(a.agentId)?.startedAt ?? now }]))
+      s.agents = new Map(e.agents.slice(0, CAP).map((a) => {
+        const task = a.task ?? prev.get(a.agentId)?.task
+        return [a.agentId, { id: a.agentId, type: a.type, desc: a.desc, ...(a.tool ? { tool: a.tool } : {}), ...(task ? { task } : {}), startedAt: prev.get(a.agentId)?.startedAt ?? now }] as [string, AgentView]
+      }))
       break
     }
   }
+  if (!s.placed && (e.kind === 'session' || e.kind === 'hb')) {
+    s.seat = seatFor(state, s.repo)
+    s.placed = true
+  }
+  if (wasBusy && !busy(s)) s.idleSince = now
   return fx
 }
 

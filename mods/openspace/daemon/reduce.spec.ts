@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { Body, WireEvent } from '../shared/wire'
-import { emptyState, noEffects, patches, reduce, resolveTo, statusOf, type State } from './reduce'
+import { emptyState, noEffects, patches, reduce, resolveTo, statusOf, view, type State } from './reduce'
 
 let seq = 0
 const ev = (body: Body, over: Partial<WireEvent> = {}): WireEvent => ({ pid: 42, sid: 's1', epoch: 1, seq: seq++, ...body, ...over } as WireEvent)
@@ -112,13 +112,13 @@ describe('leaving, seats and messages', () => {
     expect(st.sessions.size).toBe(0)
     expect(patches(st, fx)).toEqual([{ kind: 'removed', pid: 42 }])
   })
-  test('the 13th session waits in the corridor and takes the first seat freed', () => {
+  test('the 17th session waits in the corridor and takes the first seat freed', () => {
     const st = emptyState()
-    for (let p = 1; p <= 13; p++) feed(st, ev({ kind: 'session', cwdName: `s${p}` }, { pid: p }))
-    expect(one(st, 13).seat).toBeNull()
+    for (let p = 1; p <= 17; p++) feed(st, ev({ kind: 'session', cwdName: `s${p}`, repo: `r${p}` }, { pid: p }))
+    expect(one(st, 17).seat).toBeNull()
     const fx = feed(st, ev({ kind: 'bye', reason: 'exit' }, { pid: 5 }))
-    expect(one(st, 13).seat).toBe(4)
-    expect(fx.changed.has(13)).toBe(true)
+    expect(one(st, 17).seat).toBe(1)
+    expect(fx.changed.has(17)).toBe(true)
   })
   test('SendMessage records an outbound, no flight yet; resolveTo still matches names', () => {
     const st = emptyState()
@@ -222,5 +222,129 @@ describe('pending asks', () => {
     expect(statusOf(one(st))).toBe('waiting_perm')
     feed(st, ev({ kind: 'perm', phase: 'settled', id: 'p1', denied: false }))
     expect(statusOf(one(st))).toBe('idle')
+  })
+})
+
+describe('seats by repo island', () => {
+  const join = (st: State, pid: number, repo: string) => feed(st, ev({ kind: 'session', cwdName: repo, repo }, { pid }))
+  const seatOf = (st: State, pid: number) => st.sessions.get(pid)!.seat
+
+  test('the first session takes island 0, another repo an empty island', () => {
+    const st = emptyState()
+    join(st, 1, 'a')
+    join(st, 2, 'b')
+    expect([seatOf(st, 1), seatOf(st, 2)]).toEqual([0, 4])
+  })
+  test('the same repo fills its island, then spills to the next empty island', () => {
+    const st = emptyState()
+    join(st, 1, 'a')
+    join(st, 2, 'b')
+    for (const pid of [3, 4, 5]) join(st, pid, 'a')
+    expect([3, 4, 5].map((p) => seatOf(st, p))).toEqual([1, 2, 3])
+    join(st, 6, 'a')
+    expect(seatOf(st, 6)).toBe(8)
+  })
+  test('with no empty island left, any free seat, lowest first', () => {
+    const st = emptyState()
+    for (let p = 1; p <= 16; p++) join(st, p, `r${p}`)
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((p) => seatOf(st, p))).toEqual([0, 4, 8, 12, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15])
+  })
+  test('a session joins the island of its repo even when it is not the lowest one', () => {
+    const st = emptyState()
+    join(st, 1, 'a')
+    join(st, 2, 'b')
+    join(st, 3, 'c')
+    join(st, 4, 'b')
+    expect(seatOf(st, 4)).toBe(5)
+  })
+  test('the repo falls back to the folder name', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'infra' }))
+    expect(one(st).repo).toBe('infra')
+    expect(view(one(st)).repo).toBe('infra')
+  })
+  test('a session first seen through a turn event has no seat until a heartbeat names its repo', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'turn', phase: 'start' }))
+    expect(one(st).seat).toBeNull()
+    feed(st, ev({ kind: 'hb', agents: [], turnActive: true, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'infra', model: '', repo: 'mono' }))
+    expect(one(st).seat).toBe(0)
+    expect(one(st).repo).toBe('mono')
+  })
+  test('an unplaced session does not take a freed seat before it is placed', () => {
+    const st = emptyState()
+    for (let p = 1; p <= 16; p++) join(st, p, `r${p}`)
+    feed(st, ev({ kind: 'turn', phase: 'start' }, { pid: 99 }))
+    feed(st, ev({ kind: 'bye', reason: 'exit' }, { pid: 1 }))
+    expect(one(st, 99).seat).toBeNull()
+    feed(st, ev({ kind: 'hb', agents: [], turnActive: true, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'z', model: '', repo: 'z' }, { pid: 99 }))
+    expect(one(st, 99).seat).toBe(0)
+  })
+  test('the view carries sid and repo', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'app', repo: 'mono' }))
+    expect(view(one(st))).toMatchObject({ sid: 's1', repo: 'mono' })
+  })
+})
+
+describe('idleSince', () => {
+  test('arrival, then the end of the last turn, null while busy', () => {
+    const st = emptyState()
+    reduce(st, ev({ kind: 'session', cwdName: 'a' }), 1000)
+    expect(view(one(st)).idleSince).toBe(1000)
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 2000)
+    expect(view(one(st)).idleSince).toBeNull()
+    reduce(st, ev({ kind: 'turn', phase: 'end' }), 5000)
+    expect(view(one(st)).idleSince).toBe(5000)
+  })
+  test('a pending ask keeps the session busy until it settles', () => {
+    const st = emptyState()
+    reduce(st, ev({ kind: 'session', cwdName: 'a' }), 1000)
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 2000)
+    reduce(st, ev({ kind: 'perm', phase: 'ask', id: 'p1', tool: 'Bash' }), 2500)
+    reduce(st, ev({ kind: 'turn', phase: 'end' }), 3000)
+    expect(view(one(st)).idleSince).toBeNull()
+    reduce(st, ev({ kind: 'perm', phase: 'settled', id: 'p1', denied: true }), 4000)
+    expect(view(one(st)).idleSince).toBe(4000)
+  })
+  test('a heartbeat that ends the turn, and /clear, also start the idle time', () => {
+    const st = emptyState()
+    reduce(st, ev({ kind: 'session', cwdName: 'a' }), 1000)
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 2000)
+    reduce(st, ev({ kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: '' }), 6000)
+    expect(view(one(st)).idleSince).toBe(6000)
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 7000)
+    reduce(st, ev({ kind: 'bye', reason: 'clear' }), 8000)
+    expect(view(one(st)).idleSince).toBe(8000)
+  })
+  test('a stale session shows no idle time', () => {
+    const st = emptyState()
+    reduce(st, ev({ kind: 'session', cwdName: 'a' }), 1000)
+    one(st).stale = true
+    expect(view(one(st)).idleSince).toBeNull()
+  })
+})
+
+describe('agent task', () => {
+  test('a task body sets the text on that agent only, an unknown agent is ignored', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'agent', phase: 'start', agentId: 'a1', type: 'Explore', desc: 'find walls' }), ev({ kind: 'agent', phase: 'task', agentId: 'a1', text: 'reading 3 files' }), ev({ kind: 'agent', phase: 'task', agentId: 'ghost', text: 'x' }))
+    expect(view(one(st)).agents).toEqual([{ id: 'a1', type: 'Explore', desc: 'find walls', task: 'reading 3 files', startedAt: 1000 }])
+  })
+  test('a heartbeat takes the task it carries and keeps the one it omits', () => {
+    const st = emptyState()
+    const hb = (agents: object[]) => ev({ kind: 'hb', agents, turnActive: true, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: '' } as any)
+    feed(st, ev({ kind: 'agent', phase: 'start', agentId: 'a1', type: 'Explore', desc: 'd' }), ev({ kind: 'agent', phase: 'task', agentId: 'a1', text: 'first' }))
+    feed(st, hb([{ agentId: 'a1', type: 'Explore', desc: 'd' }]))
+    expect(one(st).agents.get('a1')!.task).toBe('first')
+    feed(st, hb([{ agentId: 'a1', type: 'Explore', desc: 'd', task: 'second' }]))
+    expect(one(st).agents.get('a1')!.task).toBe('second')
+  })
+  test('a task change adds nothing to the recent events', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'agent', phase: 'start', agentId: 'a1', type: 'x', desc: '' }))
+    const before = one(st).recent.length
+    feed(st, ev({ kind: 'agent', phase: 'task', agentId: 'a1', text: 'busy' }))
+    expect(one(st).recent.length).toBe(before)
   })
 })
