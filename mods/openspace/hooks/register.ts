@@ -143,6 +143,11 @@ function requested(e: any): void {
   emit([ctx.tracker.requested(String(e?.tool_name ?? ''), e?.agent_id ? String(e.agent_id) : undefined, e?.tool_use_id ? String(e.tool_use_id) : undefined)])
 }
 
+function prompted(e: any): void {
+  if (!ctx || e?.notification_type !== 'permission_prompt') return
+  emit([ctx.tracker.prompted()])
+}
+
 function toOf(e: any): string | undefined {
   const v = e?.to ?? e?.input?.to
   return typeof v === 'string' ? v : undefined
@@ -216,6 +221,14 @@ export const register: Register = (on, options) => {
   on('classic.PermissionRequest', (async (_$: any, e: any, next: any) => {
     try {
       requested(e)
+    } catch {
+      // reporting must never disturb the session
+    }
+    return next(e)
+  }) as any)
+  on('classic.Notification', (async (_$: any, e: any, next: any) => {
+    try {
+      prompted(e)
     } catch {
       // reporting must never disturb the session
     }

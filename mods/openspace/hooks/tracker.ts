@@ -125,11 +125,21 @@ export class Tracker {
     return null
   }
 
+  // The permission_prompt notification names no tool: promote the latest silent candidate of any thread.
+  prompted(): Body | null {
+    const last = [...this.candidates].pop()
+    if (last) return this.requested(last[1].tool, last[1].agentId, last[0])
+    if (this.pending.size > 0) return null
+    return this.requested('unknown')
+  }
+
   // A permission dialog is showing for this call (classic PermissionRequest). The id is the call's when known, else the
   // latest candidate of the same tool and thread, else a made-up one that the step or turn end settles.
   requested(tool: string, agentId?: string, id?: string): Body | null {
     let key = id && this.candidates.has(id) ? id : undefined
     if (!key) for (const [cid, c] of this.candidates) if (c.tool === tool && c.agentId === agentId) key = cid
+    // already raised by the other signal (notification first, then the request): nothing to add
+    if (!key && !id) for (const owner of this.pending.values()) if (owner === agentId) return null
     const useId = key ?? (id || `req-${this.reqSeq++}`)
     this.candidates.delete(useId)
     if (this.pending.has(useId)) return null
