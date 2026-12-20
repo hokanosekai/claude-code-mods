@@ -86,19 +86,16 @@ export class Tracker {
     return { kind: 'perm', phase: 'ask', id, tool }
   }
 
+  // All calls of one model step finish before the next step of the same thread: what is still asked at a step is refused.
+  stepStart(agentId?: string): Body[] {
+    return this.settleOf(agentId)
+  }
+
   callStart(id: string, tool: string, agentId: string | undefined, to: string | undefined): Body[] {
-    // tool.call fires before tool.check: a new call from a thread means its earlier asked call is over (refused calls never end)
-    const out: Body[] = []
-    for (const [pid, owner] of [...this.pending]) {
-      if (owner !== agentId || pid === id) continue
-      this.pending.delete(pid)
-      out.push({ kind: 'perm', phase: 'settled', id: pid, denied: true })
-    }
     this.calls.set(id, { tool, ...(agentId ? { agentId } : {}) })
     const a = agentId ? this.agents.get(agentId) : undefined
     if (a) a.tool = tool
-    out.push({ kind: 'tool', phase: 'start', id, tool, ...(agentId ? { agentId } : {}), ...(tool === 'SendMessage' && to ? { to: redact(to, 60) } : {}) })
-    return out
+    return [{ kind: 'tool', phase: 'start', id, tool, ...(agentId ? { agentId } : {}), ...(tool === 'SendMessage' && to ? { to: redact(to, 60) } : {}) }]
   }
 
   callEnd(id: string, denied: boolean): Body[] {

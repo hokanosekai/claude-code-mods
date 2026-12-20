@@ -105,25 +105,40 @@ describe('Tracker', () => {
     expect(t.agentStart('a1', 'Explore', 'x')).toBeNull()
     expect((t.heartbeat() as any).agents).toEqual([])
   })
-  test('a new main call settles the earlier asked main call, not a subagent ask', () => {
+  test('parallel asked calls on main are both settled denied at the next main step', () => {
+    const t = new Tracker()
+    t.callStart('m1', 'Bash', undefined, undefined)
+    t.check('m1', 'Bash', 'ask')
+    t.callStart('m2', 'Bash', undefined, undefined)
+    t.check('m2', 'Bash', 'ask')
+    expect(t.stepStart()).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
+      { kind: 'perm', phase: 'settled', id: 'm2', denied: true },
+      { kind: 'tool', phase: 'end', id: 'm1', tool: 'Bash' },
+      { kind: 'tool', phase: 'end', id: 'm2', tool: 'Bash' },
+    ])
+  })
+  test('a call that ended before the step leaves nothing to settle', () => {
+    const t = new Tracker()
+    t.callStart('m1', 'Bash', undefined, undefined)
+    t.check('m1', 'Bash', 'ask')
+    t.callEnd('m1', false)
+    expect(t.stepStart()).toEqual([])
+  })
+  test('an agent step settles that agent only, a main step leaves agents alone', () => {
     const t = new Tracker()
     t.agentStart('a1', 'x', '')
     t.callStart('m1', 'Bash', undefined, undefined)
     t.check('m1', 'Bash', 'ask')
     t.callStart('s1', 'Bash', 'a1', undefined)
     t.check('s1', 'Bash', 'ask', 'a1')
-    expect(t.callStart('m2', 'Read', undefined, undefined)).toEqual([
-      { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
-      { kind: 'tool', phase: 'start', id: 'm2', tool: 'Read' },
+    expect(t.stepStart('a1')).toEqual([
+      { kind: 'perm', phase: 'settled', id: 's1', denied: true },
+      { kind: 'tool', phase: 'end', id: 's1', tool: 'Bash', agentId: 'a1' },
     ])
-    expect((t.heartbeat() as any).pendingPerms).toEqual(['s1'])
-  })
-  test('a new call of an agent settles that agent earlier ask', () => {
-    const t = new Tracker()
-    t.agentStart('a1', 'x', '')
-    t.callStart('s1', 'Bash', 'a1', undefined)
-    t.check('s1', 'Bash', 'ask', 'a1')
-    expect(t.callStart('s2', 'Read', 'a1', undefined)[0]).toEqual({ kind: 'perm', phase: 'settled', id: 's1', denied: true })
+    expect((t.heartbeat() as any).pendingPerms).toEqual(['m1'])
+    expect(t.stepStart().map((b: any) => b.id)).toEqual(['m1', 'm1'])
+    expect((t.heartbeat() as any).agents.length).toBe(1)
   })
   test('the model is redacted wherever it is stored', () => {
     const t = new Tracker()

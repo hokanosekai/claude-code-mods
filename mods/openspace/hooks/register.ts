@@ -106,6 +106,11 @@ async function turnEnd($: any, e: any): Promise<void> {
   else emit(ctx.tracker.turnEnd(String(e.reason ?? ''), (await usageOf($)).cost))
 }
 
+function stepStarted(e: any): void {
+  if (!ctx) return
+  emit(ctx.tracker.stepStart(e.agentId ? String(e.agentId) : undefined))
+}
+
 async function step($: any, e: any): Promise<void> {
   if (!ctx || e.agentId) return
   const u = await usageOf($)
@@ -153,6 +158,11 @@ export const register: Register = (on, options) => {
     return next(e)
   }) as any)
   on('turn.step', (async function* ($: any, e: any, next: any) {
+    try {
+      stepStarted(e)
+    } catch {
+      // reporting must never disturb the session
+    }
     void guard(() => step($, e))
     return yield* next(e)
   }) as any)
