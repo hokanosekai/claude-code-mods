@@ -150,6 +150,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
   s.lastSeq = e.seq
   s.sid = e.sid
   s.lastSeen = now
+  const wasStale = s.stale
   s.stale = false
   s.staleSince = null
   fx.changed.add(s.pid)
@@ -260,7 +261,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
     s.seat = seatFor(state, s.repo)
     s.placed = true
   }
-  if (wasBusy && !busy(s)) s.idleSince = now
+  if ((wasBusy || wasStale) && !busy(s)) s.idleSince = now
   return fx
 }
 

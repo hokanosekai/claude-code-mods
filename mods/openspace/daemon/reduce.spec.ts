@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { Body, WireEvent } from '../shared/wire'
+import { TASK_MAX, parseEvent, type Body, type WireEvent } from '../shared/wire'
 import { emptyState, noEffects, patches, reduce, resolveTo, statusOf, view, type State } from './reduce'
 
 let seq = 0
@@ -346,5 +346,30 @@ describe('agent task', () => {
     const before = one(st).recent.length
     feed(st, ev({ kind: 'agent', phase: 'task', agentId: 'a1', text: 'busy' }))
     expect(one(st).recent.length).toBe(before)
+  })
+})
+
+describe('stale recovery and caps', () => {
+  test('an idle session back from a stale window starts its idle time again', () => {
+    const st = emptyState()
+    reduce(st, ev({ kind: 'session', cwdName: 'a' }), 1000)
+    one(st).stale = true
+    reduce(st, ev({ kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: '' }), 900000)
+    expect(view(one(st)).idleSince).toBe(900000)
+  })
+  test('a busy session back from stale keeps no idle time', () => {
+    const st = emptyState()
+    reduce(st, ev({ kind: 'session', cwdName: 'a' }), 1000)
+    one(st).stale = true
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 5000)
+    expect(view(one(st)).idleSince).toBeNull()
+  })
+  test('the hb repo and the hb agent task are cut', () => {
+    const st = emptyState()
+    const body: any = { kind: 'hb', agents: [{ agentId: 'a1', type: 'x', desc: '', task: 'y'.repeat(200) }], turnActive: true, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: '', repo: 'r'.repeat(90) }
+    const parsed: any = parseEvent({ pid: 42, sid: 's1', epoch: 1, seq: 0, ...body })
+    reduce(st, parsed, 1000)
+    expect(Array.from(one(st).repo).length).toBe(60)
+    expect(Array.from(one(st).agents.get('a1')!.task!).length).toBe(TASK_MAX)
   })
 })
