@@ -75,3 +75,11 @@ describe('walk cycle', () => {
     expect(GAITS.length).toBe(4)
   })
 })
+
+describe('poseOf at a meeting', () => {
+  test('a working session at the table thinks, a session that asked for a permission still raises its hand, walking walks', () => {
+    expect(pose({ status: 'working', tool: 'Agent', place: 'meeting', walking: false })).toBe('think')
+    expect(pose({ status: 'waiting_perm', tool: 'Agent', place: 'meeting', walking: false })).toBe('wave')
+    expect(pose({ status: 'working', tool: 'Agent', place: 'meeting', walking: true })).toBe('walk')
+  })
+})

@@ -10,6 +10,7 @@ export function poseOf(i: PoseIn): Pose {
   if (i.status === 'stale') return 'still'
   if (i.walking) return 'walk'
   if (i.status === 'waiting_perm') return 'wave'
+  if (i.place === 'meeting') return 'think' // at the table: no monitor, no keys
   if (i.place === 'coffee') return 'sip'
   if (i.place === 'read') return 'read'
   if (i.place === 'web') return 'web'

@@ -4,6 +4,7 @@ import { toolKind } from '../shared/tools'
 import type { SessionView } from '../shared/wire'
 import { DOOR_POS, LIFT_POS, seatSpots, walkable, type GridPt } from './layout'
 import { lookKey, modelFamily, type Family } from './look'
+import { destOf, inMeeting, pickTable, type Slot } from './meeting'
 import { Hysteresis } from './moves'
 import { bfs } from './path'
 import { SPOTS, type Place } from './spots'
@@ -52,6 +53,7 @@ export class Scene {
   flights: PlaneFlight[] = []
   private taken = new Set<string>() // floor:index into SPOTS
   private view = 0 // floor on screen: only there walks are played
+  private meets = new Map<number, Slot>() // pid -> the table its meeting holds
   private coffeeMs: number
 
   constructor(opts: { coffeeMs?: number } = {}) {
@@ -111,9 +113,15 @@ export class Scene {
   // Called once per frame with the epoch clock: each walker's tool feeds its hysteresis and may change where it goes.
   tick(sessions: ReadonlyMap<number, SessionView>, wall: number, mono: number = wall): void {
     this.syncHelpers(sessions.values())
+    this.syncMeetings(sessions)
     for (const a of this.actors.values()) {
       const s = sessions.get(a.pid)
       if (a.leaving || a.riding !== null || !s || s.status === 'stale') continue
+      const slot = this.meets.get(a.pid)
+      if (slot) {
+        this.meetGo(a, slot, 0)
+        continue
+      }
       if (s.status === 'waiting_perm') {
         a.hyst = new Hysteresis()
         this.go(a, 'desk')
@@ -128,6 +136,11 @@ export class Scene {
       const s = sessions.get(h.pid)
       const ag = s?.agents.find((x) => x.id === h.agentId)
       if (h.leaving || h.riding !== null || !s || !ag || s.status === 'stale') continue
+      const slot = this.meets.get(h.pid)
+      if (slot) {
+        this.meetGo(h, slot, 1 + s.agents.findIndex((x) => x.id === h.agentId))
+        continue
+      }
       this.go(h, h.hyst.observe(s.status === 'working' && ag.tool ? toolKind(ag.tool) : null, mono))
     }
   }
@@ -272,6 +285,37 @@ export class Scene {
     w.place = want
     w.target = (SPOTS[i] as (typeof SPOTS)[number]).at
     w.path = route(w.pos, w.target)
+  }
+
+  // A meeting starts with the session and its live subagents and ends as soon as either condition fails; it takes the lowest free table of its floor.
+  private syncMeetings(sessions: ReadonlyMap<number, SessionView>): void {
+    for (const [pid, slot] of [...this.meets]) {
+      const s = sessions.get(pid)
+      if (!s || !inMeeting(s) || s.floor !== slot.floor) this.meets.delete(pid)
+    }
+    const starting = [...sessions.values()]
+      .filter((s) => {
+        const a = this.actors.get(s.pid)
+        return inMeeting(s) && !this.meets.has(s.pid) && a !== undefined && !a.leaving && a.riding === null
+      })
+      .sort((a, b) => a.arrivedAt - b.arrivedAt)
+    for (const s of starting) {
+      const used = new Set<number>()
+      for (const slot of this.meets.values()) if (slot.seated && slot.floor === s.floor) used.add(slot.table)
+      this.meets.set(s.pid, pickTable(s.floor, used))
+    }
+  }
+
+  // Participant k (0 is the session) of a meeting goes to its seat, or stands around the table.
+  private meetGo(w: Walker, slot: Slot, k: number): void {
+    const d = destOf(slot, k)
+    if (w.place === 'meeting' && w.spot === d.spot && same(w.target, d.at)) return
+    this.release(w)
+    w.hyst = new Hysteresis()
+    w.place = 'meeting'
+    w.spot = d.spot
+    w.target = d.at
+    w.path = route(w.pos, d.at)
   }
 
   private syncHelpers(sessions: Iterable<SessionView>, instant = false): void {

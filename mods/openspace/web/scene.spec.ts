@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { DOOR_POS, LIFT_POS, seatSpots } from './layout'
 import { BREAK_MS, breakStart, COFFEE_MS, FLIGHT_MS, onBreak, PERIOD_MS, route, Scene, type Actor, type Helper } from './scene'
-import { SPOTS } from './spots'
+import { SPOTS, meetingSpot } from './spots'
 import type { SessionView } from '../shared/wire'
 
 import { sv } from './fixtures'
@@ -552,5 +552,102 @@ describe('the lift', () => {
     expect(a.riding).toBeNull()
     expect(a.pos).toEqual(seatSpots(5).stand)
     expect(a.path.length).toBe(0)
+  })
+})
+
+describe('meetings', () => {
+  const agents = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, type: 'Explore', desc: '', startedAt: i }))
+  const mk = (pid: number, seat: number, over: object = {}) => sv(pid, seat, { status: 'working', tool: 'Agent', agents: agents(2), ...over })
+  const settleAll = (sc: Scene, m: Map<number, SessionView>, from = 0) => { for (let i = 0; i < 200; i++) { sc.tick(m, from + i * 100, from + i * 100); sc.step(100) } }
+  test('a session waiting on its subagents sits at the head of a table, its subagents around it', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0)]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    const a = sc.actors.get(1)!
+    expect(a.place).toBe('meeting')
+    expect(a.spot).toBe(meetingSpot(0, 0))
+    expect(sc.helpers.get('1:a0')!.spot).toBe(meetingSpot(0, 1))
+    expect(sc.helpers.get('1:a1')!.spot).toBe(meetingSpot(0, 2))
+  })
+  test('when the meeting ends everyone walks back to their desk', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0)]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    m.set(1, mk(1, 0, { tool: undefined, status: 'idle' }))
+    settleAll(sc, m, 100_000)
+    expect(sc.actors.get(1)!.place).toBe('desk')
+    expect(sc.actors.get(1)!.pos).toEqual(seatSpots(0).stand)
+    expect(sc.helpers.get('1:a0')!.place).toBe('desk')
+  })
+  test('a subagent that starts during the meeting walks straight to the table', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0, { agents: agents(1) })]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    m.set(1, mk(1, 0, { agents: agents(2) }))
+    sc.sync(m.values())
+    settleAll(sc, m, 100_000)
+    expect(sc.helpers.get('1:a1')!.spot).toBe(meetingSpot(0, 2))
+  })
+  test('two meetings on floor 0 take two tables, a third stands around the first', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0, { arrivedAt: 1 })], [2, mk(2, 4, { arrivedAt: 2 })], [3, mk(3, 8, { arrivedAt: 3 })]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    expect(sc.actors.get(1)!.spot).toBe(meetingSpot(0, 0))
+    expect(sc.actors.get(2)!.spot).toBe(meetingSpot(1, 0))
+    expect(sc.actors.get(3)!.spot).toBeNull()
+    expect(sc.actors.get(3)!.place).toBe('meeting')
+  })
+  test('a repo floor has one table: the second meeting stands', () => {
+    const sc = new Scene()
+    sc.setView(1)
+    const m = new Map([[1, mk(1, 0, { floor: 1, arrivedAt: 1 })], [2, mk(2, 4, { floor: 1, arrivedAt: 2 })]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    expect(sc.actors.get(1)!.spot).toBe(meetingSpot(0, 0))
+    expect(sc.actors.get(2)!.spot).toBeNull()
+  })
+  test('helpers are capped by the desk homes (3), so a lone meeting always seats everybody', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0, { agents: agents(7) })]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    const spots = [...sc.helpers.values()].map((h) => h.spot)
+    expect(spots.length).toBe(3)
+    expect(new Set(spots).size).toBe(3)
+    expect(spots.includes(null)).toBe(false)
+  })
+  test('a meeting wins over a tool spot', () => {
+    const sc = new Scene()
+    const read = new Map([[1, sv(1, 0, { status: 'working', tool: 'Read' })]])
+    sc.sync(read.values(), true)
+    settleAll(sc, read)
+    expect(sc.actors.get(1)!.place).toBe('read')
+    const m = new Map([[1, mk(1, 0)]])
+    settleAll(sc, m, 100_000)
+    expect(sc.actors.get(1)!.place).toBe('meeting')
+  })
+  test('a permission asked during the meeting keeps the session at the table', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0)]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    m.set(1, mk(1, 0, { status: 'waiting_perm' }))
+    settleAll(sc, m, 100_000)
+    expect(sc.actors.get(1)!.place).toBe('meeting')
+  })
+  test('the table is free again once its meeting is over', () => {
+    const sc = new Scene()
+    const m = new Map([[1, mk(1, 0, { arrivedAt: 1 })]])
+    sc.sync(m.values(), true)
+    settleAll(sc, m)
+    m.set(1, mk(1, 0, { tool: undefined, status: 'idle', arrivedAt: 1 }))
+    settleAll(sc, m, 100_000)
+    m.set(1, mk(1, 0, { arrivedAt: 1 }))
+    settleAll(sc, m, 200_000)
+    expect(sc.actors.get(1)!.spot).toBe(meetingSpot(0, 0))
   })
 })
