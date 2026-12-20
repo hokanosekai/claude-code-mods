@@ -11,7 +11,10 @@ describe('Tracker', () => {
     const t = new Tracker()
     t.turnStart(1.0)
     t.check('p1', 'Bash', 'ask')
-    expect(t.turnEnd('answer', 1.234)).toEqual({ kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.23 })
+    expect(t.turnEnd('answer', 1.234)).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'p1', denied: true },
+      { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.23 },
+    ])
     expect(t.heartbeat()).toMatchObject({ pendingPerms: [], turnActive: false, cost: 1.234 })
   })
   test('only an ask becomes a perm event', () => {
@@ -36,8 +39,8 @@ describe('Tracker', () => {
     expect(t.heartbeat()).toMatchObject({ agents: [{ agentId: 'a1', type: 'Explore', desc: 'find walls', tool: 'Grep' }] })
     t.callEnd('c1', false)
     expect((t.heartbeat() as any).agents[0].tool).toBeUndefined()
-    expect(t.agentEnd('a1', 'answer')).toEqual({ kind: 'agent', phase: 'end', agentId: 'a1', reason: 'answer' })
-    expect(t.agentEnd('a1', 'answer')).toBeNull()
+    expect(t.agentEnd('a1', 'answer')).toEqual([{ kind: 'agent', phase: 'end', agentId: 'a1', reason: 'answer' }])
+    expect(t.agentEnd('a1', 'answer')).toEqual([])
   })
   test('SendMessage carries its target, other tools never carry input', () => {
     const t = new Tracker()
@@ -61,5 +64,34 @@ describe('Tracker', () => {
     const b: any = t.agentStart('a1', 'builder', `deploy with token=abc ${'x'.repeat(200)}`)
     expect(b.desc.startsWith('deploy with ***')).toBe(true)
     expect(b.desc.length).toBe(80)
+  })
+  test('a main turn end settles a refused call but leaves subagent asks and calls alone', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'Explore', 'x')
+    t.turnStart(0)
+    t.check('m1', 'Bash', 'ask')
+    t.callStart('m1', 'Bash', undefined, undefined)
+    t.check('s1', 'Bash', 'ask', 'a1')
+    t.callStart('s1', 'Bash', 'a1', undefined)
+    expect(t.turnEnd('answer', 0)).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
+      { kind: 'tool', phase: 'end', id: 'm1', tool: 'Bash' },
+      { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0 },
+    ])
+    expect(t.heartbeat()).toMatchObject({ pendingPerms: ['s1'], agents: [{ agentId: 'a1', tool: 'Bash' }] })
+  })
+  test('an agent end settles that agent only, then ends it', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'Explore', 'x')
+    t.agentStart('a2', 'Explore', 'y')
+    t.check('s1', 'Bash', 'ask', 'a1')
+    t.callStart('s1', 'Bash', 'a1', undefined)
+    t.check('s2', 'Bash', 'ask', 'a2')
+    expect(t.agentEnd('a1', 'answer')).toEqual([
+      { kind: 'perm', phase: 'settled', id: 's1', denied: true },
+      { kind: 'tool', phase: 'end', id: 's1', tool: 'Bash', agentId: 'a1' },
+      { kind: 'agent', phase: 'end', agentId: 'a1', reason: 'answer' },
+    ])
+    expect(t.heartbeat()).toMatchObject({ pendingPerms: ['s2'] })
   })
 })

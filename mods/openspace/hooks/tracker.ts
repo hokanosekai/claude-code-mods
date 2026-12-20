@@ -12,7 +12,7 @@ export class Tracker {
   ctxWindow = 0
   private costAtTurnStart = 0
   private agents = new Map<string, AgentSnap>()
-  private pending = new Set<string>()
+  private pending = new Map<string, string | undefined>()
   private calls = new Map<string, { tool: string; agentId?: string }>()
 
   start(cwd: string, label?: string): Body {
@@ -28,12 +28,30 @@ export class Tracker {
     return { kind: 'turn', phase: 'start' }
   }
 
-  turnEnd(reason: string, cost: number): Body {
+  // A refused call never reaches callEnd: whatever the main thread left open is settled here.
+  private settleOf(agentId: string | undefined): Body[] {
+    const out: Body[] = []
+    for (const [id, owner] of [...this.pending]) {
+      if (owner !== agentId) continue
+      this.pending.delete(id)
+      out.push({ kind: 'perm', phase: 'settled', id, denied: true })
+    }
+    for (const [id, c] of [...this.calls]) {
+      if (c.agentId !== agentId) continue
+      this.calls.delete(id)
+      const a = c.agentId ? this.agents.get(c.agentId) : undefined
+      if (a && a.tool === c.tool) delete a.tool
+      out.push({ kind: 'tool', phase: 'end', id, tool: c.tool, ...(c.agentId ? { agentId: c.agentId } : {}) })
+    }
+    return out
+  }
+
+  turnEnd(reason: string, cost: number): Body[] {
     this.turnActive = false
-    this.pending.clear()
+    const settled = this.settleOf(undefined)
     const added = Math.max(0, cost - this.costAtTurnStart)
     this.cost = cost
-    return { kind: 'turn', phase: 'end', reason, costAdded: Math.round(added * 100) / 100 }
+    return [...settled, { kind: 'turn', phase: 'end', reason, costAdded: Math.round(added * 100) / 100 }]
   }
 
   step(agentId: string | undefined, model: string | undefined, ctxTokens: number | undefined, ctxWindow: number | undefined): Body | null {
@@ -50,14 +68,16 @@ export class Tracker {
     return { kind: 'agent', phase: 'start', agentId, type: a.type, desc: a.desc, ...(model ? { model } : {}) }
   }
 
-  agentEnd(agentId: string, reason: string): Body | null {
-    if (!this.agents.delete(agentId)) return null
-    return { kind: 'agent', phase: 'end', agentId, reason }
+  agentEnd(agentId: string, reason: string): Body[] {
+    if (!this.agents.has(agentId)) return []
+    const settled = this.settleOf(agentId)
+    this.agents.delete(agentId)
+    return [...settled, { kind: 'agent', phase: 'end', agentId, reason }]
   }
 
-  check(id: string, tool: string, decision: unknown): Body | null {
+  check(id: string, tool: string, decision: unknown, agentId?: string): Body | null {
     if (decision !== 'ask' || !id) return null
-    this.pending.add(id)
+    this.pending.set(id, agentId)
     return { kind: 'perm', phase: 'ask', id, tool }
   }
 
@@ -93,7 +113,7 @@ export class Tracker {
 
   heartbeat(): Body {
     return {
-      kind: 'hb', agents: [...this.agents.values()].map((a) => ({ ...a })), turnActive: this.turnActive, pendingPerms: [...this.pending],
+      kind: 'hb', agents: [...this.agents.values()].map((a) => ({ ...a })), turnActive: this.turnActive, pendingPerms: [...this.pending.keys()],
       ctxTokens: this.ctxTokens, ctxWindow: this.ctxWindow, cost: this.cost, cwdName: this.cwdName, model: this.model,
       ...(this.label ? { label: this.label } : {}),
     }
