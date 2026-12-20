@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { floorInfos, floorOf, floorsOf, repoKey, type FloorSession } from './floors'
+import { floorInfos, floorFor, floorsOf, repoKey, type FloorSession } from './floors'
 
 const s = (repo: string, arrivedAt: number, stale = false): FloorSession => ({ repo, cwdName: repo, arrivedAt, stale })
 
@@ -24,15 +24,15 @@ describe('floorsOf', () => {
   test('a stale session does not make a floor but sits on its repo floor when there is one', () => {
     expect(floorsOf([s('a', 1), s('a', 2, true)])).toEqual([{ n: 0, repo: null }])
     const fl = floorsOf([s('a', 1), s('a', 2), s('a', 3, true)])
-    expect(floorOf(fl, s('a', 3, true))).toBe(1)
-    expect(floorOf(floorsOf([s('a', 1), s('a', 2, true)]), s('a', 2, true))).toBe(0)
+    expect(floorFor(fl, s('a', 3, true))).toBe(1)
+    expect(floorFor(floorsOf([s('a', 1), s('a', 2, true)]), s('a', 2, true))).toBe(0)
   })
   test('the repo key is the repo, else the folder name; a session with neither is on floor 0', () => {
     expect(repoKey({ repo: 'mono', cwdName: 'app' })).toBe('mono')
     expect(repoKey({ repo: '', cwdName: 'app' })).toBe('app')
     const fl = floorsOf([{ repo: '', cwdName: 'x', arrivedAt: 1, stale: false }, { repo: '', cwdName: 'x', arrivedAt: 2, stale: false }])
     expect(fl.map((f) => f.repo)).toEqual([null, 'x'])
-    expect(floorOf(fl, { repo: '', cwdName: '' })).toBe(0)
+    expect(floorFor(fl, { repo: '', cwdName: '' })).toBe(0)
   })
   test('floorInfos counts every session on its floor, stale ones too', () => {
     const all = [s('a', 1), s('a', 2), s('a', 3, true), s('b', 4)]

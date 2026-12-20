@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { TASK_MAX, parseEvent, type Body, type WireEvent } from '../shared/wire'
-import { MAX_SESSIONS, emptyState, noEffects, patches, reduce, relayout, resolveTo, seatFor, statusOf, view, type State } from './reduce'
+import { MAX_SESSIONS, emptyState, noEffects, patches, reduce, relayout, resolveTo, seatFor, statusOf, view, type Session, type State } from './reduce'
 
 let seq = 0
 const ev = (body: Body, over: Partial<WireEvent> = {}): WireEvent => ({ pid: 42, sid: 's1', epoch: 1, seq: seq++, ...body, ...over } as WireEvent)
@@ -228,6 +228,12 @@ describe('pending asks', () => {
 describe('seats by repo island', () => {
   const join = (st: State, pid: number, repo: string) => feed(st, ev({ kind: 'session', cwdName: repo, repo }, { pid }))
   const seatOf = (st: State, pid: number) => st.sessions.get(pid)!.seat
+  // a session of repo a built apart (own maps), seated by the test
+  const fresh = (st: State, pid: number): Session => {
+    const other = emptyState()
+    feed(other, ev({ kind: 'session', cwdName: 'a', repo: 'a' }, { pid }))
+    return { ...one(other, pid), arrivedAt: one(st, 1).arrivedAt }
+  }
 
   test('the first session takes island 0, another repo an empty island', () => {
     const st = emptyState()
@@ -240,7 +246,7 @@ describe('seats by repo island', () => {
     join(st, 1, 'a')
     join(st, 2, 'b')
     // two live sessions of one repo share a floor of their own now, so seat the rest of floor 0 by hand
-    for (const pid of [3, 4, 5]) st.sessions.set(pid, { ...one(st, 1), pid, seat: seatFor(st, 0, 'a') })
+    for (const pid of [3, 4, 5]) st.sessions.set(pid, { ...fresh(st, pid), seat: seatFor(st, 0, 'a') })
     expect([3, 4, 5].map((p) => seatOf(st, p))).toEqual([1, 2, 3])
     expect(seatFor(st, 0, 'a')).toBe(8)
   })
@@ -496,5 +502,31 @@ describe('floors', () => {
     reduce(st, ev({ kind: 'session', cwdName: 'mono', repo: 'mono' }, { pid: 2 }), 2000, fx)
     const out = patches(st, fx).flatMap((p) => (p.kind === 'session' ? [p.session.pid + ':' + p.session.floor] : []))
     expect(out.sort()).toEqual(['1:1', '2:1'])
+  })
+})
+
+describe('floor numbers stay while their repo lives', () => {
+  const join = (st: State, pid: number, repo: string, now: number) => reduce(st, ev({ kind: 'session', cwdName: repo, repo }, { pid }), now)
+  const floorOfPid = (st: State, pid: number) => one(st, pid).floor
+  test('an older session leaving does not swap two floors', () => {
+    const st = emptyState()
+    join(st, 1, 'a', 1000)
+    join(st, 2, 'a', 2000)
+    join(st, 3, 'b', 3000)
+    join(st, 4, 'b', 4000)
+    join(st, 5, 'a', 5000)
+    expect([2, 4].map((p) => floorOfPid(st, p))).toEqual([1, 2])
+    reduce(st, ev({ kind: 'bye', reason: 'exit' }, { pid: 1 }), 6000)
+    expect([2, 3, 4, 5].map((p) => floorOfPid(st, p))).toEqual([1, 2, 2, 1])
+  })
+  test('a repo that drops to one and comes back gets a fresh birth', () => {
+    const st = emptyState()
+    join(st, 1, 'a', 1000)
+    join(st, 2, 'a', 2000)
+    join(st, 3, 'b', 3000)
+    join(st, 4, 'b', 4000)
+    reduce(st, ev({ kind: 'bye', reason: 'exit' }, { pid: 2 }), 5000)
+    join(st, 5, 'a', 6000)
+    expect([1, 5, 3, 4].map((p) => floorOfPid(st, p))).toEqual([2, 2, 1, 1])
   })
 })

@@ -1,6 +1,6 @@
 // The daemon's state and the deterministic fold of wire events into it (no I/O, the clock is an argument).
 import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
-import { floorOf, floorsOf } from './floors'
+import { floorFor, floorsOf } from './floors'
 
 export type Session = {
   pid: number; sid: string; epoch: number; lastSeq: number
@@ -13,7 +13,7 @@ export type Session = {
   recent: RecentEvent[]
 }
 export type Outbound = { from: number; to: string; at: number }
-export type State = { sessions: Map<number, Session>; outbound: Outbound[] }
+export type State = { sessions: Map<number, Session>; outbound: Outbound[]; floorBorn: Map<string, number> }
 export type Effects = { changed: Set<number>; removed: number[]; flights: Flight[] }
 
 const RECENT = 20
@@ -21,7 +21,7 @@ const CAP = 50
 export const MAX_SESSIONS = 256
 export const PAIR_MS = 5000
 
-export const emptyState = (): State => ({ sessions: new Map(), outbound: [] })
+export const emptyState = (): State => ({ sessions: new Map(), outbound: [], floorBorn: new Map() })
 export const noEffects = (): Effects => ({ changed: new Set(), removed: [], flights: [] })
 
 export function statusOf(s: Session): Status {
@@ -121,9 +121,9 @@ function reseat(state: State, fx: Effects): void {
 
 // The floors follow the live session count at every change. A session that changes floor drops its seat and takes one on the new floor.
 export function relayout(state: State, fx: Effects): void {
-  const floors = floorsOf(state.sessions.values())
+  const floors = floorsOf(state.sessions.values(), state.floorBorn)
   for (const s of state.sessions.values()) {
-    const n = floorOf(floors, s)
+    const n = floorFor(floors, s)
     if (n === s.floor) continue
     s.floor = n
     s.seat = null
