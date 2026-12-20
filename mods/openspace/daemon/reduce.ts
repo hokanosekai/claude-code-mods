@@ -1,10 +1,11 @@
 // The daemon's state and the deterministic fold of wire events into it (no I/O, the clock is an argument).
 import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
+import { floorOf, floorsOf } from './floors'
 
 export type Session = {
   pid: number; sid: string; epoch: number; lastSeq: number
   label: string; cwdName: string; repo: string; displayName: string; named: boolean
-  model: string; seat: number | null; placed: boolean; arrivedAt: number; idleSince: number; failedAt: number | null
+  model: string; seat: number | null; floor: number; placed: boolean; arrivedAt: number; idleSince: number; failedAt: number | null
   agents: Map<string, AgentView>; tools: Map<string, string>; tool?: string
   ctxTokens: number; ctxWindow: number; cost: number
   pendingPerms: Set<string>; turnActive: boolean
@@ -33,7 +34,7 @@ export function statusOf(s: Session): Status {
 export function view(s: Session): SessionView {
   const status = statusOf(s)
   return {
-    pid: s.pid, sid: s.sid, displayName: s.displayName, cwdName: s.cwdName, repo: s.repo, model: s.model, status, seat: s.seat,
+    pid: s.pid, sid: s.sid, displayName: s.displayName, cwdName: s.cwdName, repo: s.repo, model: s.model, status, seat: s.seat, floor: s.floor,
     agents: [...s.agents.values()].map((a) => ({ ...a })), ...(s.tool ? { tool: s.tool } : {}),
     ctxTokens: s.ctxTokens, ctxWindow: s.ctxWindow, cost: s.cost, arrivedAt: s.arrivedAt,
     idleSince: status === 'idle' ? s.idleSince : null, lastToolFailedAt: s.failedAt, recent: [...s.recent],
@@ -42,9 +43,9 @@ export function view(s: Session): SessionView {
 
 const busy = (s: Session): boolean => s.turnActive || s.pendingPerms.size > 0
 
-// A new session sits in an island already used by its repo, else in an empty island, else on any free seat; null when the room is full.
-export function seatFor(state: State, repo: string): number | null {
-  const seated = [...state.sessions.values()].filter((s) => s.seat !== null)
+// A new session sits in an island already used by its repo on its floor, else in an empty island, else on any free seat of the floor; null when the floor is full.
+export function seatFor(state: State, floor: number, repo: string): number | null {
+  const seated = [...state.sessions.values()].filter((s) => s.seat !== null && s.floor === floor)
   const used = new Set(seated.map((s) => s.seat as number))
   const freeIn = (island: number): number | null => {
     for (let i = island * ISLAND_SIZE; i < (island + 1) * ISLAND_SIZE; i++) if (!used.has(i)) return i
@@ -71,7 +72,7 @@ function nameFor(state: State, base: string, self: number): string {
 function create(state: State, pid: number, now: number): Session {
   const s: Session = {
     pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', repo: '', displayName: '', named: false,
-    model: '', seat: null, placed: false, arrivedAt: now, idleSince: now, failedAt: null, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
+    model: '', seat: null, floor: 0, placed: false, arrivedAt: now, idleSince: now, failedAt: null, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
     pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [],
   }
   s.displayName = nameFor(state, `pid ${pid}`, pid)
@@ -111,11 +112,24 @@ function clearTools(s: Session): void {
 function reseat(state: State, fx: Effects): void {
   const waiting = [...state.sessions.values()].filter((s) => s.placed && s.seat === null).sort((a, b) => a.arrivedAt - b.arrivedAt)
   for (const s of waiting) {
-    const seat = seatFor(state, s.repo)
-    if (seat === null) return
+    const seat = seatFor(state, s.floor, s.repo)
+    if (seat === null) continue
     s.seat = seat
     fx.changed.add(s.pid)
   }
+}
+
+// The floors follow the live session count at every change. A session that changes floor drops its seat and takes one on the new floor.
+export function relayout(state: State, fx: Effects): void {
+  const floors = floorsOf(state.sessions.values())
+  for (const s of state.sessions.values()) {
+    const n = floorOf(floors, s)
+    if (n === s.floor) continue
+    s.floor = n
+    s.seat = null
+    fx.changed.add(s.pid)
+  }
+  reseat(state, fx)
 }
 
 export function remove(state: State, pid: number, fx: Effects): void {
@@ -123,7 +137,7 @@ export function remove(state: State, pid: number, fx: Effects): void {
   state.outbound = state.outbound.filter((o) => o.from !== pid)
   fx.removed.push(pid)
   fx.changed.delete(pid)
-  reseat(state, fx)
+  relayout(state, fx)
 }
 
 export function resolveTo(state: State, from: number, to: string): number | null {
@@ -262,10 +276,8 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       break
     }
   }
-  if (!s.placed && s.repo !== '') {
-    s.seat = seatFor(state, s.repo)
-    s.placed = true
-  }
+  if (!s.placed && s.repo !== '') s.placed = true
+  relayout(state, fx)
   if ((wasBusy || wasStale) && !busy(s)) s.idleSince = now
   return fx
 }

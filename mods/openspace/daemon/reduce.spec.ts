@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { TASK_MAX, parseEvent, type Body, type WireEvent } from '../shared/wire'
-import { MAX_SESSIONS, emptyState, noEffects, patches, reduce, resolveTo, statusOf, view, type State } from './reduce'
+import { MAX_SESSIONS, emptyState, noEffects, patches, reduce, relayout, resolveTo, seatFor, statusOf, view, type State } from './reduce'
 
 let seq = 0
 const ev = (body: Body, over: Partial<WireEvent> = {}): WireEvent => ({ pid: 42, sid: 's1', epoch: 1, seq: seq++, ...body, ...over } as WireEvent)
@@ -239,10 +239,10 @@ describe('seats by repo island', () => {
     const st = emptyState()
     join(st, 1, 'a')
     join(st, 2, 'b')
-    for (const pid of [3, 4, 5]) join(st, pid, 'a')
+    // two live sessions of one repo share a floor of their own now, so seat the rest of floor 0 by hand
+    for (const pid of [3, 4, 5]) st.sessions.set(pid, { ...one(st, 1), pid, seat: seatFor(st, 0, 'a') })
     expect([3, 4, 5].map((p) => seatOf(st, p))).toEqual([1, 2, 3])
-    join(st, 6, 'a')
-    expect(seatOf(st, 6)).toBe(8)
+    expect(seatFor(st, 0, 'a')).toBe(8)
   })
   test('with no empty island left, any free seat, lowest first', () => {
     const st = emptyState()
@@ -254,8 +254,7 @@ describe('seats by repo island', () => {
     join(st, 1, 'a')
     join(st, 2, 'b')
     join(st, 3, 'c')
-    join(st, 4, 'b')
-    expect(seatOf(st, 4)).toBe(5)
+    expect(seatFor(st, 0, 'b')).toBe(5)
   })
   test('the repo falls back to the folder name', () => {
     const st = emptyState()
@@ -446,5 +445,56 @@ describe('tool failures', () => {
     expect(view(one(st)).lastToolFailedAt).toBe(5000)
     reduce(st, ev({ kind: 'turn', phase: 'start' }), 6000)
     expect(view(one(st)).lastToolFailedAt).toBeNull()
+  })
+})
+
+describe('floors', () => {
+  const join = (st: State, pid: number, repo: string, now: number) => reduce(st, ev({ kind: 'session', cwdName: repo, repo }, { pid }), now)
+  test('a repo gets a floor with its second live session, both move to it and are seated there', () => {
+    const st = emptyState()
+    join(st, 1, 'mono', 1000)
+    expect(view(one(st, 1)).floor).toBe(0)
+    join(st, 2, 'mono', 2000)
+    expect([one(st, 1), one(st, 2)].map((x) => view(x).floor)).toEqual([1, 1])
+    expect([one(st, 1).seat, one(st, 2).seat]).toEqual([0, 1])
+  })
+  test('seats are per floor: a lone session on floor 0 takes seat 0 again', () => {
+    const st = emptyState()
+    join(st, 1, 'mono', 1000)
+    join(st, 2, 'mono', 2000)
+    join(st, 3, 'solo', 3000)
+    expect(view(one(st, 3)).floor).toBe(0)
+    expect(one(st, 3).seat).toBe(0)
+  })
+  test('a floor goes when its repo drops under 2: the survivor is back on floor 0 with a seat there', () => {
+    const st = emptyState()
+    join(st, 1, 'mono', 1000)
+    join(st, 2, 'mono', 2000)
+    reduce(st, ev({ kind: 'bye', reason: 'exit' }, { pid: 2 }), 3000)
+    expect(view(one(st, 1)).floor).toBe(0)
+    expect(one(st, 1).seat).toBe(0)
+  })
+  test('a stale session does not count: the floor goes, the pair is back on floor 0', () => {
+    const st = emptyState()
+    join(st, 1, 'mono', 1000)
+    join(st, 2, 'mono', 2000)
+    one(st, 2).stale = true
+    relayout(st, noEffects())
+    expect([one(st, 1), one(st, 2)].map((x) => view(x).floor)).toEqual([0, 0])
+  })
+  test('a full floor leaves the session standing, as a full room does', () => {
+    const st = emptyState()
+    for (let p = 1; p <= 17; p++) join(st, p, 'mono', 1000 + p)
+    expect(st.sessions.size).toBe(17)
+    expect([...st.sessions.values()].every((x) => x.floor === 1)).toBe(true)
+    expect([...st.sessions.values()].filter((x) => x.seat === null).length).toBe(1)
+  })
+  test('a floor change shows in the patch of every moved session', () => {
+    const st = emptyState()
+    join(st, 1, 'mono', 1000)
+    const fx = noEffects()
+    reduce(st, ev({ kind: 'session', cwdName: 'mono', repo: 'mono' }, { pid: 2 }), 2000, fx)
+    const out = patches(st, fx).flatMap((p) => (p.kind === 'session' ? [p.session.pid + ':' + p.session.floor] : []))
+    expect(out.sort()).toEqual(['1:1', '2:1'])
   })
 })
