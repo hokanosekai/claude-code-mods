@@ -1,7 +1,7 @@
 // All pixel art, drawn by code into an RGBA buffer: room, furniture, avatars, bubbles, planes. Original sprites.
 import type { SessionView, Status } from '../shared/wire'
 import { toScreen } from './iso'
-import { DESKS, ORIGIN, RD, RW, seatSpots, WALL } from './layout'
+import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
 import { FLIGHT_MS, type Scene } from './scene'
 
 type P = [number, number]
@@ -172,6 +172,19 @@ export function drawRoom(p: Painter): void {
   p.line(...at(0, 0, WALL), ...at(RW, 0, WALL), C.trimd)
 }
 
+// ---------- rugs (they depend on who sits where, so they are drawn each frame under the furniture) ----------
+function drawRugs(p: Painter, repos: (string | null)[]): void {
+  repos.forEach((repo, k) => {
+    if (repo === null) return
+    const r = ISLAND_RECTS[k] as (typeof ISLAND_RECTS)[number]
+    const base = rugColor(repo)
+    const poly: P[] = [at(r.x0, r.y0), at(r.x1, r.y0), at(r.x1, r.y1), at(r.x0, r.y1)]
+    p.fillPoly(poly, base)
+    p.strokePoly(poly, shade(base, 0.7))
+    p.strokePoly([at(r.x0 + 0.35, r.y0 + 0.35), at(r.x1 - 0.35, r.y0 + 0.35), at(r.x1 - 0.35, r.y1 - 0.35), at(r.x0 + 0.35, r.y1 - 0.35)], shade(base, 1.25))
+  })
+}
+
 // ---------- furniture ----------
 function desk(p: Painter, gx: number, gy: number): void {
   for (const [lx, ly] of [[0.05, 0.75], [1.8, 0.75], [1.8, 0.05]]) p.box(gx + lx, gy + ly, 0.15, 0.15, 0, 9, C.leg, C.leg, C.leg)
@@ -338,6 +351,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   const items: Item[] = []
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
+  drawRugs(p, rugRepos(sessions.values()))
   for (const d of DESKS) items.push({ depth: d.gx + 1 + d.gy + 0.5, draw: () => desk(p, d.gx, d.gy) })
   for (const make of DECOR) items.push(make(p))
   for (const a of scene.actors.values()) {

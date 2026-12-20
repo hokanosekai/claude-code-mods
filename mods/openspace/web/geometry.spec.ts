@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { fitScale, toGrid, toScreen } from './iso'
-import { CANVAS_H, CANVAS_W, DESKS, DOOR_CELL, seatSpots, walkable, RD, RW } from './layout'
+import { CANVAS_H, CANVAS_W, DESKS, DOOR_CELL, ISLAND_RECTS, RUGS, rugColor, rugRepos, seatSpots, walkable, RD, RW } from './layout'
 import { bfs } from './path'
 import { ISLAND_SIZE, SEATS, islandOf } from '../shared/wire'
 
@@ -84,5 +84,41 @@ describe('bfs', () => {
   test('no way, or a blocked target, gives null', () => {
     const walk = (x: number, y: number) => x === 0 && y === 0
     expect(bfs(walk, { x: 0, y: 0 }, { x: 1, y: 0 })).toBeNull()
+  })
+})
+
+describe('rugs', () => {
+  test('rugRepos gives the repo of the oldest occupant of each island, null when empty', () => {
+    const r = rugRepos([
+      { seat: 1, arrivedAt: 50, repo: 'b' },
+      { seat: 0, arrivedAt: 10, repo: 'a' },
+      { seat: 5, arrivedAt: 5, repo: 'c' },
+      { seat: null, arrivedAt: 0, repo: 'z' },
+    ])
+    expect(r).toEqual(['a', 'c', null, null])
+  })
+  test('the colour is stable per repo and comes from the palette', () => {
+    expect(rugColor('infra')).toBe(rugColor('infra'))
+    expect(RUGS).toContain(rugColor('infra'))
+    expect(new Set(['a', 'b', 'c', 'd', 'e'].map(rugColor)).size).toBeGreaterThan(2)
+  })
+  test('the four rugs are apart, inside the room, and cover their own desks', () => {
+    expect(ISLAND_RECTS.length).toBe(4)
+    ISLAND_RECTS.forEach((r, k) => {
+      expect(r.x0).toBeGreaterThan(0)
+      expect(r.x1).toBeLessThan(RW)
+      expect(r.y0).toBeGreaterThan(0)
+      expect(r.y1).toBeLessThan(RD)
+      for (const d of DESKS.slice(k * 4, k * 4 + 4)) {
+        expect(d.gx).toBeGreaterThanOrEqual(r.x0)
+        expect(d.gx + 2).toBeLessThanOrEqual(r.x1)
+        expect(d.gy).toBeGreaterThanOrEqual(r.y0)
+        expect(d.gy + 1).toBeLessThanOrEqual(r.y1)
+      }
+    })
+    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+      const a = ISLAND_RECTS[i]!, b = ISLAND_RECTS[j]!
+      expect(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0).toBe(true)
+    }
   })
 })

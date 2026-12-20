@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { SessionView } from '../shared/wire'
 import { CANVAS_H, CANVAS_W } from './layout'
 import { Scene } from './scene'
-import { drawFrame, drawRoom, glyphOf, lookOf, Painter } from './sprites'
+import { at, drawFrame, drawRoom, glyphOf, lookOf, Painter } from './sprites'
 
 import { sv as fixture } from './fixtures'
 const sv = (pid: number, seat: number, over: Partial<SessionView> = {}): SessionView => fixture(pid, seat, { status: 'working', ...over })
@@ -53,5 +53,21 @@ describe('sprites fixes', () => {
     const hits = drawFrame(p, sc, sessions, 0)
     expect(hits.find((h) => h.kind === 'session')!.box.w).toBe(16)
     expect(hits.find((h) => h.kind === 'agent')!.box.w).toBe(14)
+  })
+})
+
+describe('rugs', () => {
+  const centre = (repo: string | null): number[] => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    drawFrame(p, new Scene(), new Map(repo === null ? [] : [[1, sv(1, 0, { repo })]]), 0)
+    const [x, y] = at(4.2, 3.7)
+    const i = (Math.round(y) * p.w + Math.round(x)) * 4
+    return [p.data[i]!, p.data[i + 1]!, p.data[i + 2]!, p.data[i + 3]!]
+  }
+  test('an empty island has no rug, an occupied one has the colour of its repo', () => {
+    expect(centre(null)).toEqual([0, 0, 0, 0])
+    expect(centre('a')[3]).toBe(255)
+    expect(centre('a')).not.toEqual(centre('b'))
+    expect(centre('a')).toEqual(centre('a'))
   })
 })
