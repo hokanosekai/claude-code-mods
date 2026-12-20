@@ -31,14 +31,26 @@ cp "$SRC/web/index.html" "$SRC/web/style.css" "$DEST.new/dist/"
 rm -rf "$DEST"
 mv "$DEST.new" "$DEST"
 
+# Settings the daemon, `openspaced pair` and the mod must agree on: kept from install time.
+WRAP_ENV=""
+UNIT_ENV=""
+for NAME in CLAUDE_CONFIG_DIR OPENSPACE_PORT; do
+  VALUE="${!NAME:-}"
+  [ -n "$VALUE" ] || continue
+  WRAP_ENV+="export $NAME=$(printf '%q' "$VALUE")"$'\n'
+  UNIT_ENV+="Environment=\"$NAME=$VALUE\""$'\n'
+done
+
 mkdir -p "$(dirname "$BIN")" "$UNIT_DIR"
-cat > "$BIN" <<WRAPPER
-#!/usr/bin/env bash
-exec "$BUN" "$DEST/daemon/main.ts" "\$@"
-WRAPPER
+{
+  echo '#!/usr/bin/env bash'
+  printf '%s' "$WRAP_ENV"
+  echo "exec \"$BUN\" \"$DEST/daemon/main.ts\" \"\$@\""
+} > "$BIN"
 chmod 755 "$BIN"
 
-cat > "$UNIT_DIR/openspaced.service" <<UNIT
+{
+  cat <<UNIT
 [Unit]
 Description=openspace: live view of local Claude Code sessions
 
@@ -47,10 +59,14 @@ ExecStart=$BUN $DEST/daemon/main.ts
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes
+UNIT
+  printf '%s' "$UNIT_ENV"
+  cat <<UNIT
 
 [Install]
 WantedBy=default.target
 UNIT
+} > "$UNIT_DIR/openspaced.service"
 
 systemctl --user daemon-reload
 systemctl --user enable openspaced.service

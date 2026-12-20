@@ -7,7 +7,8 @@ Two parts: a small mod in each session that sends metadata to a local daemon (`o
 ## Install
 
 ```
-/plugin install openspace --marketplace hokanosekai/claude-code-mods
+/plugin marketplace add hokanosekai/claude-code-mods
+/plugin install openspace@hokanosekai-mods
 ```
 
 Then install the daemon. It needs Bun (found through `mise which bun`, then `PATH`) and systemd `--user`:
@@ -18,16 +19,23 @@ bash ~/.claude/plugins/cache/hokanosekai-mods/openspace/<version>/install.sh
 
 The script copies the daemon, builds the page into `~/.local/share/openspace`, writes `~/.local/bin/openspaced` and a user unit, starts it, and prints a pairing link. Open that link once in your browser. Run the script again after a mod update or a Bun upgrade.
 
+`CLAUDE_CONFIG_DIR` and `OPENSPACE_PORT`, if set when you run the script, are written into the unit and the `openspaced` wrapper so the daemon, `openspaced pair` and the mod agree. To change the port: set the plugin option `port` and re-run the script with `OPENSPACE_PORT=<n>`.
+
 ## What leaves the session
 
 Sent to the daemon, on your machine only:
 
-- project folder name, session id, model
+- project folder name, session id
+- model names (session and subagents)
+- session cost, context tokens and context window
 - tool names and their status
 - subagent types, with a description redacted and cut to 80 characters
 - `SendMessage` target names
+- an optional label: `OPENSPACE_LABEL`, or `CREW_SCOPE` when the crew mod is used
 
 Never sent: prompts, tool input, tool output, file contents.
+
+A `SendMessage` to a name that matches no session flies out the door.
 
 ## Security
 
@@ -46,9 +54,10 @@ Never sent: prompts, tool input, tool output, file contents.
 ```
 systemctl --user disable --now openspaced
 rm -rf ~/.local/share/openspace ~/.local/bin/openspaced ~/.config/systemd/user/openspaced.service ~/.claude/openspace
+systemctl --user daemon-reload
 ```
 
-Then `/plugin uninstall openspace`.
+Then `/plugin uninstall openspace`. The paths above are the defaults: `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` move them.
 
 ## Limits
 
