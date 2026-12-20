@@ -530,3 +530,22 @@ describe('floor numbers stay while their repo lives', () => {
     expect([1, 5, 3, 4].map((p) => floorOfPid(st, p))).toEqual([2, 2, 1, 1])
   })
 })
+
+describe('floor teardown on a stale session', () => {
+  const join = (st: State, pid: number, repo: string, now: number) => reduce(st, ev({ kind: 'session', cwdName: repo, repo }, { pid }), now)
+  const floors = (st: State, pids: number[]) => pids.map((p) => one(st, p).floor)
+  test('a stale session takes its floor down at once, and back live it is re-derived in birth order', () => {
+    const st = emptyState()
+    join(st, 1, 'a', 1000)
+    join(st, 2, 'a', 2000)
+    join(st, 3, 'b', 3000)
+    join(st, 4, 'b', 4000)
+    expect(floors(st, [1, 2, 3, 4])).toEqual([1, 1, 2, 2])
+    one(st, 2).stale = true
+    relayout(st, noEffects())
+    expect(floors(st, [1, 2, 3, 4])).toEqual([0, 0, 1, 1])
+    join(st, 2, 'a', 5000)
+    expect(one(st, 2).stale).toBe(false)
+    expect(floors(st, [1, 2, 3, 4])).toEqual([1, 1, 2, 2])
+  })
+})

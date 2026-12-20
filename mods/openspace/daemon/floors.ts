@@ -1,4 +1,4 @@
-// Floors: a repo with two or more live sessions gets its own floor above the shared floor 0. Pure: sessions in, floors out.
+// Floors: a repo with two or more live sessions gets its own floor above the shared floor 0. Sessions in, floors out; the only side effect is the `born` map it is given.
 import type { FloorInfo } from '../shared/wire'
 
 export type FloorSession = { repo: string; cwdName: string; arrivedAt: number; stale: boolean }
