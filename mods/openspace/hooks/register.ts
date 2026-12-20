@@ -1,8 +1,9 @@
 // openspace: report this session's activity to the local openspaced daemon. Observes only: every event goes on untouched.
 import type { Register } from 'claude-code'
 
-import type { Body } from '../shared/wire'
+import type { Body, Limit } from '../shared/wire'
 import { commandText } from './command'
+import { limitsOf } from './limits'
 import { flush, Outbox, type Ctx } from './send'
 import { repoName } from './repo'
 import { Tracker } from './tracker'
@@ -53,12 +54,12 @@ async function sidOf($: any): Promise<string> {
   }
 }
 
-async function usageOf($: any): Promise<{ cost: number; ctxTokens?: number; ctxWindow?: number }> {
+async function usageOf($: any): Promise<{ cost: number; ctxTokens?: number; ctxWindow?: number; limits: Limit[] }> {
   try {
     const u = await $.session.usage()
-    return { cost: Number(u?.cost?.usd ?? 0) || 0, ctxTokens: u?.context?.tokens, ctxWindow: u?.context?.window }
+    return { cost: Number(u?.cost?.usd ?? 0) || 0, ctxTokens: u?.context?.tokens, ctxWindow: u?.context?.window, limits: limitsOf(u) }
   } catch {
-    return { cost: 0 }
+    return { cost: 0, limits: [] }
   }
 }
 
@@ -94,6 +95,7 @@ async function heartbeat($: any): Promise<void> {
   ctx.tracker.cost = u.cost
   if (u.ctxTokens !== undefined) ctx.tracker.ctxTokens = u.ctxTokens
   if (u.ctxWindow) ctx.tracker.ctxWindow = u.ctxWindow
+  ctx.tracker.limits = u.limits
   ctx.sid = (await sidOf($)) || ctx.sid
   try {
     emit(ctx.tracker.reconcile(await $.agent.list()))

@@ -301,4 +301,12 @@ describe('Tracker', () => {
     expect((t.turnEnd('/home/me/x token=abc123', 0).at(-1) as any).reason).toBe('~/x ***')
     expect((t.bye('r'.repeat(90)) as any).reason.length).toBe(40)
   })
+  test('the heartbeat carries the limits when there are some, and no field when there are none', () => {
+    const t = new Tracker()
+    expect('limits' in (t.heartbeat() as object)).toBe(false)
+    t.limits = [{ kind: 'five_hour', pct: 23, resetsAt: 1797769652192 }]
+    expect((t.heartbeat() as any).limits).toEqual([{ kind: 'five_hour', pct: 23, resetsAt: 1797769652192 }])
+    t.limits = []
+    expect('limits' in (t.heartbeat() as object)).toBe(false)
+  })
 })

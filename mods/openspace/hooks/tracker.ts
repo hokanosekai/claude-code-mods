@@ -1,5 +1,5 @@
 // What the mod knows about its session, and the wire bodies each engine fact turns into. No engine calls here.
-import type { AgentSnap, Body } from '../shared/wire'
+import type { AgentSnap, Body, Limit } from '../shared/wire'
 import { lastSegment, redact } from './redact'
 
 const ENDED_MAX = 200
@@ -22,6 +22,7 @@ export class Tracker {
   cost = 0
   ctxTokens = 0
   ctxWindow = 0
+  limits: Limit[] = []
   private costAtTurnStart = 0
   private agents = new Map<string, AgentSnap>()
   private pending = new Map<string, string | undefined>() // asks a person was shown (perm asked was emitted)
@@ -239,6 +240,7 @@ export class Tracker {
       kind: 'hb', agents: [...this.agents.values()].map((a) => ({ ...a })), turnActive: this.turnActive, pendingPerms: [...this.pending.keys()],
       ctxTokens: this.ctxTokens, ctxWindow: this.ctxWindow, cost: this.cost, cwdName: this.cwdName, ...(this.repo ? { repo: this.repo } : {}), model: this.model,
       ...(this.label ? { label: this.label } : {}),
+      ...(this.limits.length > 0 ? { limits: this.limits.map((l) => ({ ...l })) } : {}),
     }
   }
 }
