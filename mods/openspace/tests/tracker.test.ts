@@ -94,4 +94,41 @@ describe('Tracker', () => {
     ])
     expect(t.heartbeat()).toMatchObject({ pendingPerms: ['s2'] })
   })
+  test('an agent end settles the asks of an agent it never saw, and says nothing else', () => {
+    const t = new Tracker()
+    t.check('s1', 'Bash', 'ask', 'ghost')
+    expect(t.agentEnd('ghost', 'answer')).toEqual([{ kind: 'perm', phase: 'settled', id: 's1', denied: true }])
+  })
+  test('an agent that already ended is not started again', () => {
+    const t = new Tracker()
+    t.agentEnd('a1', 'answer')
+    expect(t.agentStart('a1', 'Explore', 'x')).toBeNull()
+    expect((t.heartbeat() as any).agents).toEqual([])
+  })
+  test('a new main call settles the earlier asked main call, not a subagent ask', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'x', '')
+    t.callStart('m1', 'Bash', undefined, undefined)
+    t.check('m1', 'Bash', 'ask')
+    t.callStart('s1', 'Bash', 'a1', undefined)
+    t.check('s1', 'Bash', 'ask', 'a1')
+    expect(t.callStart('m2', 'Read', undefined, undefined)).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
+      { kind: 'tool', phase: 'start', id: 'm2', tool: 'Read' },
+    ])
+    expect((t.heartbeat() as any).pendingPerms).toEqual(['s1'])
+  })
+  test('a new call of an agent settles that agent earlier ask', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'x', '')
+    t.callStart('s1', 'Bash', 'a1', undefined)
+    t.check('s1', 'Bash', 'ask', 'a1')
+    expect(t.callStart('s2', 'Read', 'a1', undefined)[0]).toEqual({ kind: 'perm', phase: 'settled', id: 's1', denied: true })
+  })
+  test('the model is redacted wherever it is stored', () => {
+    const t = new Tracker()
+    t.step(undefined, 'opus' + ' password=hunter2', 1, 2)
+    expect((t.heartbeat() as any).model).toBe('opus ***')
+    expect((t.agentStart('a2', 'x', '', 'm token=abc') as any).model).toBe('m ***')
+  })
 })

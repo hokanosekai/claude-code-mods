@@ -43,3 +43,30 @@ test('session.start and tool.call reach the daemon as one batch with the token',
   expect(batch.find((b: any) => b.kind === 'session')).toMatchObject({ cwdName: 'infra', pid: 4242, sid: 'sess-1', epoch: 1797769652192 })
   expect(batch.find((b: any) => b.kind === 'tool' && b.phase === 'start')).toMatchObject({ id: 'c1', tool: 'Bash' })
 })
+
+test('a tool.call whose next throws ends its call as denied and rethrows', async () => {
+  const posts: any[] = []
+  const timers: (() => void)[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4243', CLAUDE_CODE_SESSION_ID: 's2' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't' },
+    clock: { now: async () => 1, every: (_ms: number, cb: () => void) => void timers.push(cb) },
+    command: { register: async () => {} },
+    session: { id: async () => 's2', cwd: async () => '/w', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => ({ decision: 'ask' }))
+  let threw = false
+  try {
+    await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => { throw new Error('boom') })
+  } catch { threw = true }
+  expect(threw).toBe(true)
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await new Promise((r) => setTimeout(r, 20))
+  const all = posts.flat()
+  expect(all.find((b: any) => b.kind === 'perm' && b.phase === 'settled')).toMatchObject({ id: 'c9', denied: true })
+})

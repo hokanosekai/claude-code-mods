@@ -11,7 +11,7 @@ function fake(status = 204, fail = false) {
   }
   return { $, calls, store }
 }
-const ctxOf = (outbox: Outbox): Ctx => ({ tracker: null as any, outbox, port: 7477, token: 't0k', lastOk: null, flushing: false })
+const ctxOf = (outbox: Outbox): Ctx => ({ tracker: null as any, outbox, port: 7477, token: 't0k', lastOk: null, flushing: false, sid: 's' })
 
 describe('Outbox', () => {
   test('stamps pid, sid, epoch and a growing seq; skips null', () => {
@@ -74,5 +74,28 @@ describe('overflow', () => {
     await flush($, ctxOf(o))
     expect(store.get('dropped')).toBe(4)
     expect(o.overflow).toBe(0)
+  })
+})
+
+describe('flush in flight', () => {
+  test('a flush asked during another runs once more afterwards', async () => {
+    const calls: any[] = []
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const $ = {
+      http: { fetch: async (_u: string, init: any) => { calls.push(JSON.parse(init.body)); if (calls.length === 1) await gate; return { status: 204 } } },
+      store: { get: async () => 0, set: async () => {} },
+    }
+    const o = new Outbox(1, 1)
+    o.push('s', { kind: 'turn', phase: 'start' })
+    const ctx = ctxOf(o)
+    const first = flush($, ctx)
+    await new Promise((r) => setTimeout(r, 5))
+    o.push('s', { kind: 'bye', reason: 'exit' })
+    await flush($, ctx)
+    release()
+    await first
+    expect(calls.length).toBe(2)
+    expect(calls[1][0].kind).toBe('bye')
   })
 })

@@ -4,7 +4,7 @@ import type { Tracker } from './tracker'
 
 export const CAP = 500
 
-export type Ctx = { tracker: Tracker; outbox: Outbox; port: number; token: string; lastOk: boolean | null; flushing: boolean }
+export type Ctx = { tracker: Tracker; outbox: Outbox; port: number; token: string; lastOk: boolean | null; flushing: boolean; again?: boolean; sid: string }
 
 export class Outbox {
   private buf: WireEvent[] = []
@@ -43,15 +43,31 @@ export async function addDropped($: any, n: number): Promise<void> {
   }
 }
 
+// A flush asked for while another is in flight runs once more when that one ends, so a late batch is not left behind.
 export async function flush($: any, ctx: Ctx): Promise<void> {
-  if (ctx.flushing) return
+  if (ctx.flushing) {
+    ctx.again = true
+    return
+  }
+  ctx.flushing = true
+  try {
+    await flushOnce($, ctx)
+  } finally {
+    ctx.flushing = false
+  }
+  if (ctx.again) {
+    ctx.again = false
+    if (ctx.outbox.size > 0) await flush($, ctx)
+  }
+}
+
+async function flushOnce($: any, ctx: Ctx): Promise<void> {
   if (ctx.outbox.overflow > 0) {
     const n = ctx.outbox.overflow
     ctx.outbox.overflow = 0
     await addDropped($, n)
   }
   if (ctx.outbox.size === 0) return
-  ctx.flushing = true
   const batch = ctx.outbox.take()
   try {
     const r = await $.http.fetch(`http://127.0.0.1:${ctx.port}/ingest`, {
@@ -65,7 +81,5 @@ export async function flush($: any, ctx: Ctx): Promise<void> {
   } catch {
     ctx.lastOk = false
     await addDropped($, batch.length)
-  } finally {
-    ctx.flushing = false
   }
 }

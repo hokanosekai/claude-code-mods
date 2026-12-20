@@ -57,10 +57,10 @@ async function usageOf($: any): Promise<{ cost: number; ctxTokens?: number; ctxW
   }
 }
 
-async function emit($: any, bodies: (Body | null)[]): Promise<void> {
+// Synchronous on purpose: the event and its push stay in order, with the session id cached at boot and refreshed by the heartbeat.
+function emit(bodies: (Body | null)[]): void {
   if (!ctx) return
-  const sid = await sidOf($)
-  for (const b of bodies) ctx.outbox.push(sid, b)
+  for (const b of bodies) ctx.outbox.push(ctx.sid, b)
 }
 
 async function heartbeat($: any): Promise<void> {
@@ -69,21 +69,22 @@ async function heartbeat($: any): Promise<void> {
   ctx.tracker.cost = u.cost
   if (u.ctxTokens !== undefined) ctx.tracker.ctxTokens = u.ctxTokens
   if (u.ctxWindow) ctx.tracker.ctxWindow = u.ctxWindow
-  await emit($, [ctx.tracker.heartbeat()])
+  ctx.sid = (await sidOf($)) || ctx.sid
+  emit([ctx.tracker.heartbeat()])
 }
 
 async function boot($: any, e: any, options: any): Promise<void> {
   const pid = Number(String((await $.process.hookEnv())?.CLAUDE_PID ?? ''))
   if (!Number.isInteger(pid) || pid <= 0) return
   if (!ctx) {
-    const c: Ctx = { tracker: new Tracker(), outbox: new Outbox(pid, Math.floor(Number(await $.clock.now()))), port: portOf(options), token: await readToken($), lastOk: null, flushing: false }
-    ctx = c
+    const c: Ctx = { tracker: new Tracker(), outbox: new Outbox(pid, Math.floor(Number(await $.clock.now()))), port: portOf(options), token: await readToken($), lastOk: null, flushing: false, sid: await sidOf($) }
     $.clock.every(FLUSH_MS, () => {
       void flush($, c)
     })
     $.clock.every(HB_MS, () => {
       void heartbeat($)
     })
+    ctx = c
   }
   if (!commandRegistered) {
     commandRegistered = true
@@ -91,34 +92,34 @@ async function boot($: any, e: any, options: any): Promise<void> {
   }
   const label = (await $.env.get('CREW_SCOPE')) || (await $.env.get('OPENSPACE_LABEL')) || ''
   const cwd = String(e?.cwd ?? (await $.session.cwd()) ?? '')
-  await emit($, [ctx.tracker.start(cwd, label ? String(label) : undefined), ctx.tracker.heartbeat()])
+  emit([ctx.tracker.start(cwd, label ? String(label) : undefined), ctx.tracker.heartbeat()])
 }
 
 async function turnStart($: any): Promise<void> {
   if (!ctx) return
-  await emit($, [ctx.tracker.turnStart((await usageOf($)).cost)])
+  emit([ctx.tracker.turnStart((await usageOf($)).cost)])
 }
 
 async function turnEnd($: any, e: any): Promise<void> {
   if (!ctx) return
-  if (e.agentId) await emit($, ctx.tracker.agentEnd(String(e.agentId), String(e.reason ?? '')))
-  else await emit($, ctx.tracker.turnEnd(String(e.reason ?? ''), (await usageOf($)).cost))
+  if (e.agentId) emit(ctx.tracker.agentEnd(String(e.agentId), String(e.reason ?? '')))
+  else emit(ctx.tracker.turnEnd(String(e.reason ?? ''), (await usageOf($)).cost))
 }
 
 async function step($: any, e: any): Promise<void> {
   if (!ctx || e.agentId) return
   const u = await usageOf($)
-  await emit($, [ctx.tracker.step(undefined, e.model ? String(e.model) : undefined, u.ctxTokens, u.ctxWindow)])
+  emit([ctx.tracker.step(undefined, e.model ? String(e.model) : undefined, u.ctxTokens, u.ctxWindow)])
 }
 
 async function spawned($: any, e: any, started: any): Promise<void> {
   if (!ctx || !started || started.deny !== undefined || !started.agentId) return
-  await emit($, [ctx.tracker.agentStart(String(started.agentId), String(e.subagentType ?? e.name ?? 'agent'), String(e.description ?? ''), started.model ? String(started.model) : undefined)])
+  emit([ctx.tracker.agentStart(String(started.agentId), String(e.subagentType ?? e.name ?? 'agent'), String(e.description ?? ''), started.model ? String(started.model) : undefined)])
 }
 
 async function checked($: any, e: any, verdict: any): Promise<void> {
   if (!ctx) return
-  await emit($, [ctx.tracker.check(String(e.tool_use_id ?? ''), String(e.tool ?? ''), verdict?.decision, e.agentId ? String(e.agentId) : undefined)])
+  emit([ctx.tracker.check(String(e.tool_use_id ?? ''), String(e.tool ?? ''), verdict?.decision, e.agentId ? String(e.agentId) : undefined)])
 }
 
 function toOf(e: any): string | undefined {
@@ -128,17 +129,17 @@ function toOf(e: any): string | undefined {
 
 async function callStarted($: any, e: any): Promise<void> {
   if (!ctx) return
-  await emit($, ctx.tracker.callStart(String(e.tool_use_id ?? ''), String(e.tool ?? ''), e.agentId ? String(e.agentId) : undefined, toOf(e)))
+  emit(ctx.tracker.callStart(String(e.tool_use_id ?? ''), String(e.tool ?? ''), e.agentId ? String(e.agentId) : undefined, toOf(e)))
 }
 
 async function callEnded($: any, e: any, denied: boolean): Promise<void> {
   if (!ctx) return
-  await emit($, ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied))
+  emit(ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied))
 }
 
 async function ended($: any, e: any): Promise<void> {
   if (!ctx) return
-  await emit($, [ctx.tracker.bye(String(e.reason ?? 'other'))])
+  emit([ctx.tracker.bye(String(e.reason ?? 'other'))])
   await flush($, ctx)
 }
 
@@ -177,12 +178,15 @@ export const register: Register = (on, options) => {
       const ran = await next(e)
       denied = ran?.deny !== undefined
       return ran
+    } catch (err) {
+      denied = true
+      throw err
     } finally {
       await guard(() => callEnded($, e, denied))
     }
   }) as any)
   on('session.end', (async ($: any, e: any, next: any) => {
-    await guard(() => ended($, e))
+    void guard(() => ended($, e))
     return next(e)
   }) as any)
   on('command.run', { command: 'openspace' }, (async ($: any) => ({ text: await commandText($, ctx) })) as any)

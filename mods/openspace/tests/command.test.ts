@@ -7,7 +7,7 @@ const $of = (status: number | null, dropped = 0) => ({
   http: { fetch: async () => { if (status === null) throw new Error('refused'); return { status, ok: false, headers: {}, text: '' } } },
   store: { get: async () => dropped },
 })
-const ctx = (token: string) => ({ tracker: null as any, outbox: new Outbox(1, 1), port: 7477, token, lastOk: null, flushing: false })
+const ctx = (token: string) => ({ tracker: null as any, outbox: new Outbox(1, 1), port: 7477, token, lastOk: null, flushing: false, sid: 's' })
 
 describe('/openspace', () => {
   test('a 401 from /state means the daemon runs', async () => {

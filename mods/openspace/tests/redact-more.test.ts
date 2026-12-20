@@ -32,4 +32,18 @@ describe('redact, wider', () => {
     expect(Array.from(out).length).toBe(5)
     expect(out).toBe('😀😀😀😀…')
   })
+  test('a long run of letters and underscores is cheap', () => {
+    const big = 'ab_'.repeat(34000)
+    const t0 = performance.now()
+    const out = redact(big)
+    expect(performance.now() - t0).toBeLessThan(50)
+    expect(Array.from(out).length).toBeLessThanOrEqual(80)
+  })
+  test('only the first 4096 code points are looked at', () => {
+    expect(redact('x '.repeat(3000) + 'password=hunter2', 100000)).not.toContain('password')
+  })
+  test('a prefixed key=value still matches and the scheme is the whole run', () => {
+    expect(redact('OPENAI_API_KEY=x')).toBe('***')
+    expect(redact('xhttps://u@h')).toBe('xhttps://***@h')
+  })
 })

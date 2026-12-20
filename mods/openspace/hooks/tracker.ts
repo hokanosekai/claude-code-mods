@@ -2,6 +2,8 @@
 import type { AgentSnap, Body } from '../shared/wire'
 import { lastSegment, redact } from './redact'
 
+const ENDED_MAX = 200
+
 export class Tracker {
   cwdName = ''
   model = ''
@@ -14,6 +16,7 @@ export class Tracker {
   private agents = new Map<string, AgentSnap>()
   private pending = new Map<string, string | undefined>()
   private calls = new Map<string, { tool: string; agentId?: string }>()
+  private ended = new Set<string>() // last ENDED_MAX agent ids, so a foreground agent that ended first is not shown afterwards
 
   start(cwd: string, label?: string): Body {
     this.cwdName = redact(lastSegment(cwd), 60)
@@ -56,22 +59,24 @@ export class Tracker {
 
   step(agentId: string | undefined, model: string | undefined, ctxTokens: number | undefined, ctxWindow: number | undefined): Body | null {
     if (agentId) return null
-    if (model) this.model = model
+    if (model) this.model = redact(model, 60)
     if (ctxTokens !== undefined) this.ctxTokens = ctxTokens
     if (ctxWindow) this.ctxWindow = ctxWindow
-    return { kind: 'step', ...(model ? { model } : {}), ...(ctxTokens !== undefined ? { ctxTokens } : {}), ...(ctxWindow ? { ctxWindow } : {}) }
+    return { kind: 'step', ...(model ? { model: this.model } : {}), ...(ctxTokens !== undefined ? { ctxTokens } : {}), ...(ctxWindow ? { ctxWindow } : {}) }
   }
 
-  agentStart(agentId: string, type: string, desc: string, model?: string): Body {
+  agentStart(agentId: string, type: string, desc: string, model?: string): Body | null {
+    if (this.ended.has(agentId)) return null
     const a: AgentSnap = { agentId, type: redact(type, 40), desc: redact(desc, 80) }
     this.agents.set(agentId, a)
-    return { kind: 'agent', phase: 'start', agentId, type: a.type, desc: a.desc, ...(model ? { model } : {}) }
+    return { kind: 'agent', phase: 'start', agentId, type: a.type, desc: a.desc, ...(model ? { model: redact(model, 60) } : {}) }
   }
 
   agentEnd(agentId: string, reason: string): Body[] {
-    if (!this.agents.has(agentId)) return []
     const settled = this.settleOf(agentId)
-    this.agents.delete(agentId)
+    this.ended.add(agentId)
+    if (this.ended.size > ENDED_MAX) this.ended.delete(this.ended.values().next().value as string)
+    if (!this.agents.delete(agentId)) return settled
     return [...settled, { kind: 'agent', phase: 'end', agentId, reason }]
   }
 
@@ -82,10 +87,18 @@ export class Tracker {
   }
 
   callStart(id: string, tool: string, agentId: string | undefined, to: string | undefined): Body[] {
+    // tool.call fires before tool.check: a new call from a thread means its earlier asked call is over (refused calls never end)
+    const out: Body[] = []
+    for (const [pid, owner] of [...this.pending]) {
+      if (owner !== agentId || pid === id) continue
+      this.pending.delete(pid)
+      out.push({ kind: 'perm', phase: 'settled', id: pid, denied: true })
+    }
     this.calls.set(id, { tool, ...(agentId ? { agentId } : {}) })
     const a = agentId ? this.agents.get(agentId) : undefined
     if (a) a.tool = tool
-    return [{ kind: 'tool', phase: 'start', id, tool, ...(agentId ? { agentId } : {}), ...(tool === 'SendMessage' && to ? { to: redact(to, 60) } : {}) }]
+    out.push({ kind: 'tool', phase: 'start', id, tool, ...(agentId ? { agentId } : {}), ...(tool === 'SendMessage' && to ? { to: redact(to, 60) } : {}) })
+    return out
   }
 
   callEnd(id: string, denied: boolean): Body[] {
@@ -106,6 +119,7 @@ export class Tracker {
       this.agents.clear()
       this.pending.clear()
       this.calls.clear()
+      this.ended.clear()
       this.turnActive = false
     }
     return { kind: 'bye', reason }
