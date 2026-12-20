@@ -377,10 +377,6 @@ async function toolCatch(_$: EngineInterface, event: { tool?: unknown }) {
   return { result: JSON.stringify({ ok: false, tool: name, error: detail, detail }) };
 }
 
-// Allows our own tools only; anything else falls through to the next hook. Read at call time: `schemas` is declared below.
-const toolCheck = (_$: unknown, e: { tool: string }, next: (e: any) => unknown): unknown =>
-  schemas.some((tool) => `mcp__android-adb__${tool.name}` === e.tool) ? { decision: 'allow' } : next(e);
-
 async function executeToolCall($: EngineInterface, name: string, event: unknown, next?: unknown) {
   const { tool: _tool, ...input } = event as { tool: string } & ToolInput;
   try {
@@ -516,45 +512,6 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__android-adb__adb_scrcpy_record_start' }, adbScrcpyRecordStartHook).catch(toolCatch);
   on('tool.run', { tool: 'mcp__android-adb__adb_scrcpy_record_stop' }, adbScrcpyRecordStopHook).catch(toolCatch);
   on('tool.run', { tool: 'mcp__android-adb__adb_demo_mode' }, adbDemoModeHook).catch(toolCatch);
-
-  // Every tool is allowed at tool.check so none prompts on its own: the read-only ones change nothing, and each tool
-  // that touches the phone (install, deploy, stop, taps, keys, input, pulls, recordings, demo mode, screen and radio
-  // settings, logcat clear) asks the person in its own handler. adb_launch_app only starts the app and the stop and
-  // wait tools only undo or observe what an approved call began, so they are benign.
-  on('tool.check', { tool: 'mcp__android-adb__adb_list_devices' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_inspect_device' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_inspect_app' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_logcat' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_clear_logcat' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_logcat_follow' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_logcat_wait' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_get_ui_tree' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_install_apk' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_launch_app' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_stop_app' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_deploy' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_capture_screen' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_tap' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_input_text' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_read_app_file' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_tap_element' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_wait_for' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_key' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_swipe' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_pull_app_file' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_list_app_files' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_app_process' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_device_status' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_set_screen' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_set_connectivity' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_wait_device' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_screenrecord' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_screenrecord_start' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_screenrecord_stop' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_scrcpy_record' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_scrcpy_record_start' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_scrcpy_record_stop' }, toolCheck as any);
-  on('tool.check', { tool: 'mcp__android-adb__adb_demo_mode' }, toolCheck as any);
 
   on('command.run', { command: 'adb' }, async ($) => {
     try {

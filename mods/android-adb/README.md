@@ -161,7 +161,7 @@ What `claude plugin validate` reports for the hooks module, and why:
 | `$.command.register` | `/adb`. |
 | Network | No network host is reached. |
 
-The hooks module also gates Bash (`tool.call` on `Bash`, see Bash guard above) and the tools themselves are served at `tool.run`, once the call is allowed (a `tool.call` hook runs ahead of the permission check, where the mod's own adb calls are refused), and each is allowed at `tool.check` so none prompts again: the ones that change the phone ask you in their own dialog; every registration, including the Bash guard, has a `.catch` (and so does `ui.close`), so a hook that throws is answered, not skipped.
+The hooks module also gates Bash (`tool.call` on `Bash`, see Bash guard above) and the tools themselves are served at `tool.run`, once the call is allowed (a `tool.call` hook runs ahead of the permission check, where the mod's own adb calls are refused). The mod does not allow its tools itself: allow them with your own permission rules if you do not want a prompt. The ones that change the phone ask you in their own dialog; every registration, including the Bash guard, has a `.catch` (and so does `ui.close`), so a hook that throws is answered, not skipped.
 
 ## License
 
