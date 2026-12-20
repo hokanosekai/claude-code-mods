@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { runAction } from '../hooks/actions'
-import { toolCheck } from '../hooks/tools'
 import { runActionTool } from '../hooks/toolsActions'
 import { actionCommand } from '../hooks/commandActions'
 import { putPrinter, watchState } from '../hooks/state'
@@ -438,12 +437,6 @@ describe('the tools that act', () => {
     ] as const) expect((await runActionTool(w.$, name, a)).result).toContain('bambu:')
     expect(w.asked.length).toBe(0)
     expect(w.questions.length).toBe(0)
-  })
-
-  test('tool.check lets the call through: the confirmation is in the handler, not the engine prompt', () => {
-    for (const n of ['print', 'pause', 'resume', 'stop', 'set_temp', 'set_ams_slot']) {
-      expect(toolCheck(null, { tool: `mcp__bambu__bambu_${n}` }, () => 'next')).toEqual({ decision: 'allow' })
-    }
   })
 
   test('the slot setting asks, with the filament the helper resolved', async () => {

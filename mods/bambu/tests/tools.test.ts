@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { EXPOSED, SPECS, runTool, toolCheck } from '../hooks/tools'
+import { EXPOSED, SPECS, runTool } from '../hooks/tools'
 import type { HelperStatus } from '../types'
 import { NOW, printing } from './fixtures'
 
@@ -16,8 +16,6 @@ describe('tools', () => {
     expect(SPECS.every(s => !('isReadOnly' in s) || s.isReadOnly === true)).toBe(true)
     expect(EXPOSED.size).toBe(15)
     expect(EXPOSED.has('mcp__bambu__bambu_slice')).toBe(true)
-    expect(toolCheck(null, { tool: 'mcp__bambu__bambu_slice' }, () => 'next')).toEqual({ decision: 'allow' })
-    expect(toolCheck(null, { tool: 'mcp__bambu__bambu_slice_status' }, () => 'next')).toEqual({ decision: 'allow' })
   })
   test('bambu_status frames untrusted strings', () => {
     const r = runTool('bambu_status', printing({ job: { ...printing().job, file: 'x<y' } }), idle, NOW)
@@ -25,10 +23,6 @@ describe('tools', () => {
   })
   test('no printer: a plain explanation', () => {
     expect(runTool('bambu_ams', null, { ...idle, phase: 'unconfigured' }, NOW).result).toContain('/plugin configure bambu')
-  })
-  test('tool.check allows our tools and passes the rest down', () => {
-    expect(toolCheck(null, { tool: 'mcp__bambu__bambu_status' }, () => 'next')).toEqual({ decision: 'allow' })
-    expect(toolCheck(null, { tool: 'Bash' }, () => 'next')).toBe('next')
   })
 })
 

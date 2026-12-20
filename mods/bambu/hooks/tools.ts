@@ -218,9 +218,6 @@ export async function runHelperTool($: EngineInterface, name: ToolName, args: Re
   }
 }
 
-export const toolCheck = (_$: unknown, e: { tool: string }, next: (e: any) => unknown): unknown =>
-  EXPOSED.has(e.tool) ? { decision: 'allow' } : next(e)
-
 // Fired, never awaited: when an agent filters the tools out the engine holds each register until its timeout,
 // and awaiting them would stall session.start (and every later mod's) for minutes. A rejection is logged once.
 export function fireRegister($: EngineInterface, what: string, start: () => Promise<unknown>): void {

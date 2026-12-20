@@ -18,7 +18,7 @@ import { flush, noteSent, notePrintFailed, turnEvent, watchStep, watchTick } fro
 import { env as watchEnv } from './watch'
 import { loadHms, setStudioDir } from './hms'
 import { labelOf } from './report'
-import { NAMES, PREFIX, fireRegister, registerTools, runHelperTool, runTool, toolCheck } from './tools'
+import { NAMES, PREFIX, fireRegister, registerTools, runHelperTool, runTool } from './tools'
 import type { ToolName } from './tools'
 
 type Config = {
@@ -202,23 +202,6 @@ export const register: Register = (on, options) => {
   on('tool.run', { tool: 'mcp__bambu__bambu_set_temp' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_error_info' }, ($, e, next) => runToolHook($, e, next) as any)
   on('tool.run', { tool: 'mcp__bambu__bambu_set_ams_slot' }, ($, e, next) => runToolHook($, e, next) as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_status' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_ams' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_presets' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_preset_detail' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_error_info' }, toolCheck as any)
-
-  on('tool.check', { tool: 'mcp__bambu__bambu_inspect_3mf' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_analyze' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_slice' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_slice_status' }, toolCheck as any)
-  // The six action tools are allowed here because they ask the person themselves, in their handler (actions.ts).
-  on('tool.check', { tool: 'mcp__bambu__bambu_print' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_pause' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_resume' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_stop' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_set_temp' }, toolCheck as any)
-  on('tool.check', { tool: 'mcp__bambu__bambu_set_ams_slot' }, toolCheck as any)
 
   // A model turn is running: no wake-up is submitted until it completes.
   on('turn.start', ($, e, next) => {
