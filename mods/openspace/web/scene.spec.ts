@@ -302,3 +302,24 @@ describe('look keys', () => {
     expect(sc.helpers.get('1:g1')!.family).toBe('opus')
   })
 })
+
+describe('pinned look key', () => {
+  test('a session id arriving late re-keys once, then the key stays', () => {
+    const sc = new Scene()
+    sc.sync([sv(5, 0, { sid: '' })], true)
+    const a = sc.actors.get(5)!
+    expect(a.key).toBe('5')
+    sc.sync([sv(5, 0, { sid: 'late-1' })])
+    expect(a.key).toBe('late-1')
+    sc.sync([sv(5, 0, { sid: 'other' })])
+    expect(a.key).toBe('late-1')
+    sc.sync([sv(5, 0, { sid: '' })])
+    expect(a.key).toBe('late-1')
+  })
+  test('a session that starts with an id never falls back to the pid', () => {
+    const sc = new Scene()
+    sc.sync([sv(6, 0, { sid: 'first' })], true)
+    sc.sync([sv(6, 0, { sid: '' })])
+    expect(sc.actors.get(6)!.key).toBe('first')
+  })
+})

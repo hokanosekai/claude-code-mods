@@ -92,3 +92,14 @@ describe('miniRows', () => {
     expect(new Set(GAITS.map((g) => miniRows('front', g).join())).size).toBe(3)
   })
 })
+
+describe('cache keys', () => {
+  test('every combination has its own rows and the mini does not collide with an avatar', () => {
+    const seen = new Set<string[]>()
+    let n = 0
+    for (const look of everyLook()) for (const view of VIEWS) for (const gait of ['stand', 'stepL', 'stepR'] as const) { seen.add(avatarRows(look, view, gait)); n++ }
+    expect(seen.size).toBe(n)
+    expect(miniRows('front', 'stand').length).toBe(MH)
+    expect(miniRows('back', 'stepR')).not.toBe(miniRows('back', 'stepL'))
+  })
+})

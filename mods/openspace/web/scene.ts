@@ -13,7 +13,7 @@ export const COFFEE_MS = 10 * 60_000 // an idle session this old goes for coffee
 
 export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
 // key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
-export type Actor = Walker & { pid: number; leaving: boolean; key: string; family: Family }
+export type Actor = Walker & { pid: number; leaving: boolean; key: string; keyPinned: boolean; family: Family }
 export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
 export type PlaneFlight = { from: GridPt; to: GridPt; t0: number }
 
@@ -49,12 +49,16 @@ export class Scene {
       const spot = seatSpots(s.seat).stand
       const a = this.actors.get(s.pid)
       if (a) {
-        a.key = lookKey(s)
+        // The look never changes mid-session: the key is the pid until the first session id arrives, then that id for good.
+        if (!a.keyPinned && s.sid) {
+          a.key = s.sid
+          a.keyPinned = true
+        }
         a.family = modelFamily(s.model)
       }
       if (!a) {
         this.actors.set(s.pid, {
-          pid: s.pid, key: lookKey(s), family: modelFamily(s.model), pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
+          pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
           place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false,
         })
       } else if (a.leaving || !same(a.home, spot)) {

@@ -2,7 +2,7 @@
 // Letters: O outline, E eye, H hair, h hair shade, S skin, s skin shade, m mouth, T top, t top shade, P pants, B shoes,
 // A accent (beanie, headphone cups), a accent shade, K dark grey, W white, U cream, D beard, L lens. '.' is empty in a head or body map and "keep what is there" in a patch; '_' erases.
 import type { Gait } from './anim'
-import type { Accessory, HairStyle, Look, TopStyle } from './look'
+import { ACCESSORIES, HAIR_STYLES, TOP_STYLES, type Accessory, type HairStyle, type Look, type TopStyle } from './look'
 
 export const AW = 14
 export const AH = 26
@@ -306,12 +306,14 @@ function apply(grid: string[][], y0: number, rows: readonly string[]): void {
   })
 }
 
-const cache = new Map<string, string[]>()
+// Keys are small integers (style, top, accessory, view and gait indices packed together): a lookup builds no string.
+const cache = new Map<number, string[]>()
+const GAIT_INDEX: Record<Gait, number> = { stand: 0, stepL: 1, stepR: 2 }
 const grid = (rows: readonly string[]): string[][] => rows.map((r) => [...r])
 
 // The 26 rows of an avatar: head, body for the gait, then the top, the hanging hair and the accessory on top of each other.
 export function avatarRows(look: Pick<Look, 'style' | 'top' | 'acc'>, view: View, gait: Gait): string[] {
-  const id = `${look.style}|${look.top}|${look.acc}|${view}|${gait}`
+  const id = ((((HAIR_STYLES.indexOf(look.style) * 3 + TOP_STYLES.indexOf(look.top)) * 5 + ACCESSORIES.indexOf(look.acc)) * 2 + (view === 'front' ? 0 : 1)) * 3 + GAIT_INDEX[gait]) * 2
   let rows = cache.get(id)
   if (!rows) {
     const front = view === 'front'
@@ -326,7 +328,7 @@ export function avatarRows(look: Pick<Look, 'style' | 'top' | 'acc'>, view: View
 }
 
 export function miniRows(view: View, gait: Gait): string[] {
-  const id = `mini|${view}|${gait}`
+  const id = ((view === 'front' ? 0 : 1) * 3 + GAIT_INDEX[gait]) * 2 + 1
   let rows = cache.get(id)
   if (!rows) {
     rows = [...(view === 'front' ? MINI_HEAD_FRONT : MINI_HEAD_BACK), ...MINI_BODY[gait]]

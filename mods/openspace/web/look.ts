@@ -30,18 +30,24 @@ export const lookKey = (s: { sid: string; pid: number }): string => s.sid || Str
 
 const pick = <T>(list: readonly T[], key: string, salt: string): T => list[fnv1a(`${salt}:${key}`) % list.length] as T
 
-const cache = new Map<string, Look>()
+// One map per family, keyed by the key itself: a lookup builds no string.
+const cache: Record<Family, Map<string, Look>> = { opus: new Map(), sonnet: new Map(), haiku: new Map(), other: new Map() }
+let cached = 0
 // Memoised: the page asks for every avatar on every frame.
 export function lookOf(key: string, family: Family = 'other'): Look {
-  const id = `${family}|${key}`
-  let l = cache.get(id)
+  const m = cache[family]
+  let l = m.get(key)
   if (!l) {
-    if (cache.size >= 1024) cache.clear()
+    if (cached >= 1024) {
+      for (const f of FAMILIES) cache[f].clear()
+      cached = 0
+    }
     l = {
       hair: pick(HAIR, key, 'hair'), skin: pick(SKIN, key, 'skin'), shirt: FAMILY_COLOR[family],
       style: pick(HAIR_STYLES, key, 'style'), acc: pick(ACCESSORIES, key, 'acc'), top: pick(TOP_STYLES, key, 'top'), accent: pick(ACCENT, key, 'accent'),
     }
-    cache.set(id, l)
+    m.set(key, l)
+    cached++
   }
   return l
 }

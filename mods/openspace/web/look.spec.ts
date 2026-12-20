@@ -41,3 +41,13 @@ describe('lookOf', () => {
     expect(lookKey({ sid: '', pid: 4 })).toBe('4')
   })
 })
+
+describe('lookOf cache', () => {
+  test('families do not share entries and each keeps its own object', () => {
+    const o = lookOf('shared-key', 'opus')
+    const h = lookOf('shared-key', 'haiku')
+    expect(o).not.toBe(h)
+    expect(lookOf('shared-key', 'opus')).toBe(o)
+    expect(lookOf('shared-key', 'haiku')).toBe(h)
+  })
+})
