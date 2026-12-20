@@ -288,9 +288,10 @@ async function load(): Promise<boolean> {
     const want = firstLoad ? repoChoice(store.get(FLOOR_KEY), floors) : viewRepo
     firstLoad = false
     const v = resolveView(want, floors)
+    const kept = v.repo !== null && v.repo === viewRepo // the same repo, maybe renumbered while the page was away: its walkers keep walking
     viewRepo = v.repo
     viewFloor = v.n
-    scene.setView(viewFloor)
+    scene.setView(viewFloor, !kept)
     effects.prune(performance.now(), new Set(sessions.keys())) // nothing held for a session that left while the page was away
     rename()
     scene.sync(sessions.values(), scene.actors.size === 0)

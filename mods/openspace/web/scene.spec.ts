@@ -723,6 +723,52 @@ describe('floor renumbering', () => {
     expect(h.floor).toBe(1)
     expect(h.riding).toBeNull()
   })
+  test('a renumbering walker and one leaving the dissolved floor share a spot index: no key stuck, none freed by the other', () => {
+    const sc = new Scene()
+    sc.setView(1)
+    const w = (pid: number, seat: number, floor: number, repo: string) => sv(pid, seat, { floor, repo, status: 'working', tool: 'Read' })
+    let m = new Map([[1, w(1, 0, 1, 'a')], [2, w(2, 4, 2, 'b')]])
+    sc.sync(m.values(), true)
+    sc.tick(m, 0, 0)
+    sc.tick(m, 5000, 5000)
+    const s1 = sc.actors.get(1)!.spot
+    const s2 = sc.actors.get(2)!.spot
+    expect(s1).toBe(s2) // same index, floors 1 and 2
+    m = new Map([[1, w(1, 0, 0, 'a')], [2, w(2, 4, 1, 'b')]]) // a dissolves, b moves down
+    sc.sync(m.values())
+    sc.tick(m, 5100, 5100)
+    const keys = (sc as unknown as { taken: Map<string, unknown> }).taken
+    expect(keys.get(`1:${s2}`)).toBe(sc.actors.get(2)!)
+    expect(keys.has(`2:${s2}`)).toBe(false)
+    for (let i = 0; i < 100; i++) sc.step(100)
+    sc.tick(m, 20_000, 20_000)
+    for (const [k, o] of keys) expect([...sc.actors.values()].some((a) => a === o && k === `${a.floor}:${a.spot}`)).toBe(true)
+  })
+  test('a rider 0 -> 2 arrives on floor 1 at its seat when floor 2 becomes 1', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([at(0)], true)
+    sc.sync([at(2)])
+    sc.sync([at(1)])
+    for (let i = 0; i < 100; i++) sc.step(100)
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.riding).toBeNull()
+  })
+  test('a renumbered view with settle off leaves its walkers walking', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([at(0)], true)
+    sc.sync([at(0, { seat: 9 })])
+    const a = sc.actors.get(1)!
+    const before = { ...a.pos }
+    expect(a.path.length).toBeGreaterThan(0)
+    sc.setView(0, false)
+    expect(a.pos).toEqual(before)
+    expect(a.path.length).toBeGreaterThan(0)
+    sc.setView(0)
+    expect(a.path.length).toBe(0)
+  })
   test('the meeting continues across a renumber', () => {
     const mk = (floor: number) => sv(1, 0, { floor, repo: 'mono', status: 'working', tool: 'Agent', arrivedAt: 1, agents: [{ id: 'a0', type: 'Explore', desc: '', startedAt: 0 }, { id: 'a1', type: 'Explore', desc: '', startedAt: 1 }] })
     const sc = new Scene()
