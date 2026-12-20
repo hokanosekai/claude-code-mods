@@ -43,6 +43,10 @@ describe('parseEvent', () => {
     expect(parseEvent({ ...base, seq: 1.5, kind: 'bye', reason: 'x' })).toBeNull()
     expect(parseEvent({ ...base, epoch: 2 ** 60, kind: 'bye', reason: 'x' })).toBeNull()
   })
+  test('a turn end keeps the absolute cost and drops a negative one', () => {
+    expect((parseEvent({ ...base, kind: 'turn', phase: 'end', costAdded: 0.5, cost: 1.5 }) as any).cost).toBe(1.5)
+    expect('cost' in (parseEvent({ ...base, kind: 'turn', phase: 'end', cost: -1 }) as any)).toBe(false)
+  })
   test('negative cost and context numbers are dropped', () => {
     const t: any = parseEvent({ ...base, kind: 'turn', phase: 'end', costAdded: -3 })
     expect('costAdded' in t).toBe(false)

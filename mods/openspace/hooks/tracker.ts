@@ -54,7 +54,7 @@ export class Tracker {
     const settled = this.settleOf(undefined)
     const added = Math.max(0, cost - this.costAtTurnStart)
     this.cost = cost
-    return [...settled, { kind: 'turn', phase: 'end', reason, costAdded: Math.round(added * 100) / 100 }]
+    return [...settled, { kind: 'turn', phase: 'end', reason, costAdded: Math.round(added * 100) / 100, cost: Math.round(cost * 100) / 100 }]
   }
 
   step(agentId: string | undefined, model: string | undefined, ctxTokens: number | undefined, ctxWindow: number | undefined): Body | null {

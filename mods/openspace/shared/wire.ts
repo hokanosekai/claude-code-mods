@@ -7,7 +7,7 @@ export type Base = { pid: number; sid: string; epoch: number; seq: number }
 export type Body =
   | { kind: 'session'; cwdName: string; model?: string; label?: string }
   | { kind: 'turn'; phase: 'start' }
-  | { kind: 'turn'; phase: 'end'; reason?: string; costAdded?: number }
+  | { kind: 'turn'; phase: 'end'; reason?: string; costAdded?: number; cost?: number }
   | { kind: 'step'; agentId?: string; ctxTokens?: number; ctxWindow?: number; model?: string }
   | { kind: 'agent'; phase: 'start'; agentId: string; type: string; desc: string; model?: string }
   | { kind: 'agent'; phase: 'end'; agentId: string; reason?: string }
@@ -53,7 +53,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
     }
     case 'turn':
       if (o.phase === 'start') return { kind: 'turn', phase: 'start' }
-      if (o.phase === 'end') return { kind: 'turn', phase: 'end', ...opt('reason', str(o.reason)), ...opt('costAdded', nonNeg(o.costAdded)) }
+      if (o.phase === 'end') return { kind: 'turn', phase: 'end', ...opt('reason', str(o.reason)), ...opt('costAdded', nonNeg(o.costAdded)), ...opt('cost', nonNeg(o.cost)) }
       return null
     case 'step':
       return { kind: 'step', ...opt('agentId', str(o.agentId)), ...opt('ctxTokens', nonNeg(o.ctxTokens)), ...opt('ctxWindow', nonNeg(o.ctxWindow)), ...opt('model', str(o.model)) }

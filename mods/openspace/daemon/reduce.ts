@@ -142,7 +142,8 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       } else {
         s.turnActive = false
         clearTools(s)
-        if (e.costAdded) s.cost += e.costAdded
+        if (e.cost !== undefined) s.cost = e.cost
+        else if (e.costAdded) s.cost += e.costAdded
         note(s, now, e.costAdded ? `turn done · +$${e.costAdded.toFixed(2)}` : 'turn done')
       }
       break

@@ -13,7 +13,7 @@ describe('Tracker', () => {
     t.check('p1', 'Bash', 'ask')
     expect(t.turnEnd('answer', 1.234)).toEqual([
       { kind: 'perm', phase: 'settled', id: 'p1', denied: true },
-      { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.23 },
+      { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.23, cost: 1.23 },
     ])
     expect(t.heartbeat()).toMatchObject({ pendingPerms: [], turnActive: false, cost: 1.234 })
   })
@@ -76,7 +76,7 @@ describe('Tracker', () => {
     expect(t.turnEnd('answer', 0)).toEqual([
       { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
       { kind: 'tool', phase: 'end', id: 'm1', tool: 'Bash' },
-      { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0 },
+      { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0, cost: 0 },
     ])
     expect(t.heartbeat()).toMatchObject({ pendingPerms: ['s1'], agents: [{ agentId: 'a1', tool: 'Bash' }] })
   })

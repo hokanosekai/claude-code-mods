@@ -59,6 +59,12 @@ describe('activity', () => {
     expect(one(st).tool).toBeUndefined()
     expect(one(st).cost).toBe(0.25)
   })
+  test('a turn end with the absolute cost does not double count a heartbeat that landed mid-turn', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'turn', phase: 'start' }), ev({ kind: 'hb', agents: [], turnActive: true, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 1, cwdName: 'a', model: '' }))
+    feed(st, ev({ kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.5, cost: 1.5 }))
+    expect(one(st).cost).toBe(1.5)
+  })
   test('a settled permission goes back to working', () => {
     const st = emptyState()
     feed(st, ev({ kind: 'turn', phase: 'start' }), ev({ kind: 'perm', phase: 'ask', id: 'p1', tool: 'Bash' }), ev({ kind: 'perm', phase: 'settled', id: 'p1', denied: false }))
