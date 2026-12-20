@@ -39,6 +39,12 @@
       "source": "./mods/crew",
       "description": "Launch Claude Code sessions per scope in terminal tabs, with a shared registry of who holds which scope and one lead that can start more.",
       "category": "development"
+    },
+    {
+      "name": "openspace",
+      "source": "./mods/openspace",
+      "description": "Live isometric office of your local Claude Code sessions and subagents.",
+      "category": "development"
     }
   ]
 }
