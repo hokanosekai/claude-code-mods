@@ -20,6 +20,35 @@ describe('Tracker', () => {
     expect((t.heartbeat() as any).repo).toBe('mono ***')
     expect(Array.from((new Tracker().start('/w/app', undefined, 'r'.repeat(90)) as any).repo).length).toBe(60)
   })
+  test('a progress label different from the description becomes one task body, only when it changes', () => {
+    const t = new Tracker()
+    const row = (label: string) => [{ id: 'a1', type: 'Explore', description: 'find walls', label, status: 'running' }]
+    expect(t.reconcile(row('find walls'))).toEqual([{ kind: 'agent', phase: 'start', agentId: 'a1', type: 'Explore', desc: 'find walls' }])
+    expect(t.reconcile(row('Reading the router and its tests'))).toEqual([{ kind: 'agent', phase: 'task', agentId: 'a1', text: 'Reading the router and its tests' }])
+    expect(t.reconcile(row('Reading the router and its tests'))).toEqual([])
+    expect(t.reconcile(row('Writing the summary'))).toEqual([{ kind: 'agent', phase: 'task', agentId: 'a1', text: 'Writing the summary' }])
+    expect((t.heartbeat() as any).agents[0].task).toBe('Writing the summary')
+  })
+  test('the task is redacted, flattened to one line and cut to 80 code points', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'Explore', 'd')
+    const out: any = t.reconcile([{ id: 'a1', type: 'Explore', description: 'd', label: 'calling the api\nwith token=abc123 now', status: 'running' }])
+    expect(out[0].text).toBe('calling the api with *** now')
+    const long: any = t.reconcile([{ id: 'a1', type: 'Explore', description: 'd', label: 'z'.repeat(200), status: 'running' }])
+    expect(Array.from(long[0].text).length).toBe(80)
+    expect(long[0].text.endsWith('…')).toBe(true)
+  })
+  test('an agent with no label or description sends no task, and the label wins over a missing description', () => {
+    const t = new Tracker()
+    t.agentStart('a1', 'x', '')
+    expect(t.reconcile([{ id: 'a1', type: 'x', description: '', status: 'running' }])).toEqual([])
+    expect(t.reconcile([{ id: 'a1', type: 'x', description: '', label: 'doing it', status: 'running' }])).toEqual([{ kind: 'agent', phase: 'task', agentId: 'a1', text: 'doing it' }])
+  })
+  test('an ended or unknown agent gets no task', () => {
+    const t = new Tracker()
+    t.agentEnd('done', 'answer')
+    expect(t.reconcile([{ id: 'done', type: 'x', description: 'd', label: 'late text', status: 'running' }])).toEqual([])
+  })
   test('a turn end reports the cost added since its start and clears pending asks', () => {
     const t = new Tracker()
     t.turnStart(1.0)

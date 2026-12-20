@@ -3,9 +3,10 @@ import type { AgentSnap, Body } from '../shared/wire'
 import { lastSegment, redact } from './redact'
 
 const ENDED_MAX = 200
+const TASK_MAX = 80
 
 // The part of $.agent.list() rows the tracker reads.
-export type ListedAgent = { id: string; type?: string; name?: string; description?: string; status?: string }
+export type ListedAgent = { id: string; type?: string; name?: string; description?: string; label?: string; status?: string }
 const ACTIVE = new Set(['pending', 'running', 'waiting'])
 
 function startOf(t: Tracker, a: ListedAgent): Body | null {
@@ -94,6 +95,7 @@ export class Tracker {
   }
 
   // The listed running agents become the agent set: missing ones start, vanished ones end (their asks and calls settle).
+  // A running agent whose progress label (AgentInfo.label, else its description) differs from what was last sent gets one task body.
   reconcile(list: ListedAgent[]): Body[] {
     const active = list.filter((a) => a && typeof a.id === 'string' && a.id && ACTIVE.has(String(a.status)))
     const out: Body[] = []
@@ -102,6 +104,15 @@ export class Tracker {
     for (const a of active) if (!this.agents.has(a.id)) {
       const b = startOf(this, a)
       if (b) out.push(b)
+    }
+    for (const a of active) {
+      const snap = this.agents.get(a.id)
+      if (!snap) continue
+      const text = redact(a.label || a.description || '', TASK_MAX)
+      if (text && text !== (snap.task ?? snap.desc)) {
+        snap.task = text
+        out.push({ kind: 'agent', phase: 'task', agentId: a.id, text })
+      }
     }
     return out
   }
