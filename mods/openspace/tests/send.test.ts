@@ -63,3 +63,16 @@ describe('flush', () => {
     expect(o.size).toBe(0)
   })
 })
+
+describe('overflow', () => {
+  test('cap overflow is counted as dropped by flush, even with an empty batch', async () => {
+    const { $, store } = fake()
+    const o = new Outbox(1, 1)
+    for (let i = 0; i < CAP + 4; i++) o.push('s', { kind: 'turn', phase: 'start' })
+    o.take()
+    expect(o.overflow).toBe(4)
+    await flush($, ctxOf(o))
+    expect(store.get('dropped')).toBe(4)
+    expect(o.overflow).toBe(0)
+  })
+})

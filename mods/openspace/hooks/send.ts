@@ -44,7 +44,13 @@ export async function addDropped($: any, n: number): Promise<void> {
 }
 
 export async function flush($: any, ctx: Ctx): Promise<void> {
-  if (ctx.flushing || ctx.outbox.size === 0) return
+  if (ctx.flushing) return
+  if (ctx.outbox.overflow > 0) {
+    const n = ctx.outbox.overflow
+    ctx.outbox.overflow = 0
+    await addDropped($, n)
+  }
+  if (ctx.outbox.size === 0) return
   ctx.flushing = true
   const batch = ctx.outbox.take()
   try {
