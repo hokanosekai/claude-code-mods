@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { facingOf } from './facing'
-import { SPOTS } from './spots'
+import { SPOTS, meetingSpot } from './spots'
 
 const at = (gx: number, gy: number) => ({ gx, gy })
 
@@ -36,5 +36,13 @@ describe('facingOf', () => {
   test('on its way to a spot it faces its path, not the furniture', () => {
     const i = SPOTS.findIndex((s) => s.kind === 'read')
     expect(facingOf({ pos: at(8, 6), path: [at(8, 7)], spot: i }).back).toBe(false)
+  })
+})
+
+describe('meeting facing', () => {
+  test('a seat can override the default back view: the south and east seats show their back, the head and north seats their front', () => {
+    expect(facingOf({ pos: { gx: 0, gy: 0 }, path: [], spot: meetingSpot(0, 3) })).toEqual({ flip: false, back: true })
+    expect(facingOf({ pos: { gx: 0, gy: 0 }, path: [], spot: meetingSpot(0, 0) })).toEqual({ flip: false, back: false })
+    expect(facingOf({ pos: { gx: 0, gy: 0 }, path: [], spot: meetingSpot(0, 5) })).toEqual({ flip: true, back: true })
   })
 })

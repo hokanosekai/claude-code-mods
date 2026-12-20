@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { fitScale, toGrid, toScreen } from './iso'
-import { CANVAS_H, CANVAS_W, DESKS, DOOR_CELL, ISLAND_RECTS, RUGS, rugColor, rugRepos, seatSpots, walkable, RD, RW } from './layout'
+import { CANVAS_H, CANVAS_W, DESKS, DOOR_CELL, ISLAND_RECTS, RUGS, rugColor, rugRepos, seatSpots, walkable, RD, RW, LIFT_POS, TABLES, tablesOn } from './layout'
 import { bfs } from './path'
 import { ISLAND_SIZE, SEATS, islandOf } from '../shared/wire'
 
@@ -70,8 +70,8 @@ describe('layout', () => {
     expect(seatSpots(5).agents[0]!.gx).toBeCloseTo(14.45)
   })
   test('the canvas holds the room', () => {
-    expect(CANVAS_W).toBe(364)
-    expect(CANVAS_H).toBe(248)
+    expect(CANVAS_W).toBe(412)
+    expect(CANVAS_H).toBe(272)
   })
 })
 
@@ -120,5 +120,25 @@ describe('rugs', () => {
       const a = ISLAND_RECTS[i]!, b = ISLAND_RECTS[j]!
       expect(a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0).toBe(true)
     }
+  })
+})
+
+describe('lift and meeting tables', () => {
+  test('the room is 17 rows deep', () => expect(RD).toBe(17))
+  test('the lift is on the left wall, inside the room, walkable and reachable from the door', () => {
+    expect(LIFT_POS.gx).toBeLessThan(1)
+    expect(LIFT_POS.gy).toBeLessThan(RD)
+    expect(walkable(Math.floor(LIFT_POS.gx), Math.floor(LIFT_POS.gy))).toBe(true)
+    expect(bfs(walkable, DOOR_CELL, { x: Math.floor(LIFT_POS.gx), y: Math.floor(LIFT_POS.gy) })).not.toBeNull()
+  })
+  test('two tables of 2 by 1 cells, blocked, inside the room; floor 0 shows two, a repo floor one', () => {
+    expect(TABLES.length).toBe(2)
+    for (const t of TABLES) {
+      expect(walkable(t.gx, t.gy)).toBe(false)
+      expect(walkable(t.gx + 1, t.gy)).toBe(false)
+      expect(t.gx + 2).toBeLessThan(RW)
+      expect(t.gy + 1).toBeLessThan(RD)
+    }
+    expect([tablesOn(0), tablesOn(1), tablesOn(5)]).toEqual([2, 1, 1])
   })
 })

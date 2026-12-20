@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
 import { SEATS } from '../shared/wire'
-import { DESKS, DOOR_CELL, RD, RW, seatSpots, walkable, type GridPt } from './layout'
+import { DESKS, DOOR_CELL, RD, RW, seatSpots, TABLES, walkable, type GridPt } from './layout'
 import { bfs } from './path'
-import { SPOTS, type SpotKind } from './spots'
+import { MEETING_SEATS, SPOTS, STANDING, meetingSpot, type SpotKind } from './spots'
 
 const cell = (p: GridPt) => `${Math.floor(p.gx)},${Math.floor(p.gy)}`
 const ofKind = (k: SpotKind) => SPOTS.filter((s) => s.kind === k)
@@ -63,5 +63,45 @@ describe('subagent homes', () => {
         expect(bfs(walkable, DOOR_CELL, c)).not.toBeNull()
       }
     }
+  })
+})
+
+describe('meeting spots', () => {
+  test('six seats around each of the two tables, seat 0 at the head, the table index and seat index on the spot', () => {
+    expect(ofKind('meeting').length).toBe(12)
+    expect(MEETING_SEATS).toBe(6)
+    for (let t = 0; t < 2; t++) {
+      const seats = SPOTS.filter((s) => s.kind === 'meeting' && s.table === t).map((s) => s.seat)
+      expect(seats).toEqual([0, 1, 2, 3, 4, 5])
+    }
+  })
+  test('every seat and every standing cell is walkable, reachable and never a table cell', () => {
+    const tableCells = new Set(TABLES.flatMap((t) => [`${t.gx},${t.gy}`, `${t.gx + 1},${t.gy}`]))
+    TABLES.forEach((t, table) => {
+      for (let k = 0; k < MEETING_SEATS; k++) {
+        const at = (SPOTS[meetingSpot(table, k)] as (typeof SPOTS)[number]).at
+        expect(walkable(Math.floor(at.gx), Math.floor(at.gy))).toBe(true)
+        expect(tableCells.has(cell(at))).toBe(false)
+        expect(bfs(walkable, DOOR_CELL, { x: Math.floor(at.gx), y: Math.floor(at.gy) })).not.toBeNull()
+      }
+      for (const d of STANDING) {
+        const c = { gx: t.gx + d.dx, gy: t.gy + d.dy }
+        expect(walkable(Math.floor(c.gx), Math.floor(c.gy))).toBe(true)
+        expect(bfs(walkable, DOOR_CELL, { x: Math.floor(c.gx), y: Math.floor(c.gy) })).not.toBeNull()
+      }
+    })
+    expect(STANDING.length).toBe(6)
+  })
+  test('the head sits at the west end, the others face the table', () => {
+    const head = SPOTS[meetingSpot(0, 0)] as (typeof SPOTS)[number]
+    const t = TABLES[0] as (typeof TABLES)[number]
+    expect(head.at.gx).toBeLessThan(t.gx)
+    expect(head.flip).toBe(false)
+    const north = SPOTS[meetingSpot(0, 1)] as (typeof SPOTS)[number]
+    expect(north.at.gy).toBeLessThan(t.gy)
+    expect(north.flip).toBe(true)
+    const south = SPOTS[meetingSpot(0, 3)] as (typeof SPOTS)[number]
+    expect(south.at.gy).toBeGreaterThan(t.gy + 1)
+    expect(south.back).toBe(true)
   })
 })

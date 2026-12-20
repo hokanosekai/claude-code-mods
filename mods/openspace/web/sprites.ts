@@ -10,7 +10,8 @@ import { islandOf } from '../shared/wire'
 import { deskItem, deskItems, screen, screenMode, type DeskItem, type ScreenMode } from './desk'
 import { drawEffect, type Effects } from './effects'
 import { glow, tint } from './light'
-import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
+import { CANVAS_H, CANVAS_W, DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, tablesOn, TABLES, WALL, type GridPt } from './layout'
+import { meetingSpot, MEETING_SEATS, SPOTS } from './spots'
 import { facingOf } from './facing'
 import { lookOf, type Look } from './look'
 import { FLIGHT_MS, type Actor, type Scene } from './scene'
@@ -232,6 +233,20 @@ export function drawRoom(p: Painter, light: Light = DAY_LIGHT): void {
   p.px(k[0] + 1, k[1], C.knob)
   p.line(...at(0, 9.9, 33), ...at(0, 11.1, 33), C.trim)
 
+  // the lift, left wall below the door, and the board of the meeting rooms
+  const lift: P[] = [at(0, 12.7), at(0, 14.3), at(0, 14.3, 34), at(0, 12.7, 34)]
+  p.fillPoly(lift, '#aab2c4')
+  p.strokePoly(lift, INK)
+  p.fillPoly([at(0, 12.85, 3), at(0, 13.4, 3), at(0, 13.4, 30), at(0, 12.85, 30)], '#7d869a')
+  p.fillPoly([at(0, 13.6, 3), at(0, 14.15, 3), at(0, 14.15, 30), at(0, 13.6, 30)], '#7d869a')
+  p.line(...at(0, 13.5, 1), ...at(0, 13.5, 33), INK)
+  p.fillPoly([at(0, 13.2, 36), at(0, 13.8, 36), at(0, 13.8, 39), at(0, 13.2, 39)], '#ff9a1f')
+  const mb: P[] = [at(0, 14.9, 15), at(0, 16.6, 15), at(0, 16.6, 37), at(0, 14.9, 37)]
+  p.fillPoly(mb, '#f7f7f2')
+  p.strokePoly(mb, INK)
+  p.line(...at(0, 14.9, 14), ...at(0, 16.6, 14), C.trimd)
+  for (const [a, b, z, col] of [[15.2, 16.0, 31, '#3d7be0'], [15.2, 16.3, 26, '#e64c3c'], [15.4, 16.2, 21, '#3cb371']] as const) p.line(...at(0, a, z), ...at(0, b, z), col)
+
   const c = at(0, 4.5, 33)
   for (let a = 0; a < 6.28; a += 0.2) p.px(c[0] + Math.cos(a) * 4, c[1] + Math.sin(a) * 4, INK)
   p.fillPoly([[c[0] - 3, c[1] - 2], [c[0] + 3, c[1] - 2], [c[0] + 3, c[1] + 3], [c[0] - 3, c[1] + 3]], '#fffdf3')
@@ -264,6 +279,26 @@ function drawRugs(p: Painter, repos: (string | null)[]): void {
     p.strokePoly(poly, shade(base, 0.7))
     p.strokePoly([at(r.x0 + 0.35, r.y0 + 0.35), at(r.x1 - 0.35, r.y0 + 0.35), at(r.x1 - 0.35, r.y1 - 0.35), at(r.x0 + 0.35, r.y1 - 0.35)], shade(base, 1.25))
   })
+}
+
+// ---------- meeting rooms (they depend on the floor, so they are drawn each frame) ----------
+const TABLE_RUG = '#5c6b8a'
+function meetingRugs(p: Painter, floor: number): void {
+  for (let i = 0; i < tablesOn(floor); i++) {
+    const t = TABLES[i] as GridPt
+    const poly: P[] = [at(t.gx - 1.2, t.gy - 1.2), at(t.gx + 3.2, t.gy - 1.2), at(t.gx + 3.2, t.gy + 2.2), at(t.gx - 1.2, t.gy + 2.2)]
+    p.fillPoly(poly, TABLE_RUG)
+    p.strokePoly(poly, shade(TABLE_RUG, 0.7))
+  }
+}
+
+function meetingTable(p: Painter, t: GridPt): void {
+  for (const [lx, ly] of [[0.1, 0.1], [1.75, 0.1], [0.1, 0.75], [1.75, 0.75]]) p.box(t.gx + lx, t.gy + ly, 0.15, 0.15, 0, 8, C.leg, C.leg, C.leg)
+  p.box(t.gx, t.gy, 2, 1, 8, 3, '#d9c7a0', '#b39e74', '#97835d')
+}
+
+function chair(p: Painter, gx: number, gy: number): void {
+  p.box(gx - 0.2, gy - 0.2, 0.4, 0.4, 0, 7, '#3d7be0', '#2f62b6', '#274f94')
 }
 
 // ---------- furniture ----------
@@ -559,8 +594,8 @@ const deskDepth = (d: { gx: number; gy: number }): number => d.gx + 1 + d.gy + 0
 
 export type Hit = { key: string; pid: number; box: Box; label: { x: number; y: number }; name: string; kind: 'session' | 'agent'; status: Status; task?: string }
 
-let mask: Mask | null = null // the furniture's shadows, baked on first use
-export type FrameOpts = { light?: Light; effects?: Effects; selected?: number | null }
+const masks = new Map<number, Mask>() // the furniture's shadows, baked on first use, one per number of tables shown
+export type FrameOpts = { light?: Light; effects?: Effects; selected?: number | null; floor?: number }
 export const HALO = '#fff3a0'
 
 // By night the monitor of a typist lights the face and the desk, and a lit lamp the desk top. Drawn after the tint, so it stays bright.
@@ -583,8 +618,13 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
   const repos = rugRepos(sessions.values())
+  const floor = opts.floor ?? 0
   drawRugs(p, repos)
-  applyMask(p, (mask ??= buildMask()))
+  meetingRugs(p, floor)
+  const tables = tablesOn(floor)
+  let mask = masks.get(tables)
+  if (!mask) masks.set(tables, (mask = buildMask(CANVAS_W, CANVAS_H, tables)))
+  applyMask(p, mask)
   const typists = new Map<number, Actor>() // seat -> whoever types at that desk
   let sipper = false
   for (const a of scene.actors.values()) {
@@ -605,6 +645,14 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     })
   } }))
   for (const make of DECOR) items.push(make(p, sipper ? steam(now) : null))
+  for (let i = 0; i < tables; i++) {
+    const t = TABLES[i] as GridPt
+    items.push({ depth: t.gx + 1 + t.gy + 0.5, draw: () => meetingTable(p, t) })
+    for (let k = 0; k < MEETING_SEATS; k++) {
+      const at0 = (SPOTS[meetingSpot(i, k)] as (typeof SPOTS)[number]).at
+      items.push({ depth: at0.gx + at0.gy - 0.05, draw: () => chair(p, at0.gx, at0.gy) })
+    }
+  }
   for (const a of scene.actors.values()) {
     const s = sessions.get(a.pid)
     const look = lookOf(a.key, a.family)

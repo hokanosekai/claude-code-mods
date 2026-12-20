@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { CANVAS_H, CANVAS_W, DESKS } from './layout'
 import { at, Painter } from './sprites'
-import { applyMask, avatarShadow, buildMask, FOOTPRINTS, FULL, onFloor, SHADE } from './shadows'
+import { applyMask, avatarShadow, buildMask, FOOTPRINTS, FULL, onFloor, SHADE, TABLE_FOOTPRINTS } from './shadows'
 
 const solid = () => {
   const p = new Painter(CANVAS_W, CANVAS_H)
@@ -60,5 +60,15 @@ describe('avatar shadow', () => {
     const q = solid()
     avatarShadow(q, 4, 4, 6, 2) // off the floor
     expect(q.data.every((v, i) => v === (i % 4 === 3 ? 255 : 200))).toBe(true)
+  })
+})
+
+describe('table shadows', () => {
+  test('two tables cast more shadow than one, one more than none; the footprint list of the room is unchanged', () => {
+    expect(FOOTPRINTS.length).toBe(DESKS.length + 5)
+    expect(TABLE_FOOTPRINTS.length).toBe(2)
+    const n = (tables: number) => buildMask(CANVAS_W, CANVAS_H, tables).idx.length
+    expect(n(2)).toBeGreaterThan(n(1))
+    expect(n(1)).toBeGreaterThan(n(0))
   })
 })

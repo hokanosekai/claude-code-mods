@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { SessionView } from '../shared/wire'
-import { CANVAS_H, CANVAS_W, rugColor } from './layout'
+import { CANVAS_H, CANVAS_W, rugColor, TABLES } from './layout'
 import { Scene } from './scene'
 import { phaseOf, type Pose } from './anim'
 import { lightAt } from './daycycle'
@@ -405,5 +405,24 @@ describe('selection outline', () => {
     expect(count(run(null))).toBe(0)
     expect(count(run(2))).toBe(0)
     expect(count(run(1))).toBeGreaterThan(15) // a seated avatar is half behind its desk
+  })
+})
+
+describe('meeting rooms', () => {
+  const top = (floor: number, t: number): number[] => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    drawRoom(p)
+    drawFrame(p, new Scene(), new Map(), 0, new Map(), { floor })
+    const tb = TABLES[t] as (typeof TABLES)[number]
+    const [x, y] = at(tb.gx + 1, tb.gy + 0.5, 11)
+    const i = (Math.round(y) * CANVAS_W + Math.round(x)) * 4
+    return [...p.data.slice(i, i + 3)]
+  }
+  test('floor 0 has two tables, a repo floor one', () => {
+    const wood = [0xd9, 0xc7, 0xa0]
+    expect(top(0, 0)).toEqual(wood)
+    expect(top(0, 1)).toEqual(wood)
+    expect(top(1, 0)).toEqual(wood)
+    expect(top(1, 1)).not.toEqual(wood)
   })
 })

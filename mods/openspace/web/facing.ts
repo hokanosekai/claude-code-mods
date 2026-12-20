@@ -16,7 +16,7 @@ export function facingOf(w: Mover): Facing {
   }
   if (w.spot !== null) {
     const s = SPOTS[w.spot] as (typeof SPOTS)[number]
-    return { flip: s.flip, back: s.kind !== 'coffee' }
+    return { flip: s.flip, back: s.back ?? s.kind !== 'coffee' }
   }
   return { flip: false, back: false }
 }
