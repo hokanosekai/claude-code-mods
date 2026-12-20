@@ -22,7 +22,9 @@ export class Tracker {
   ctxWindow = 0
   private costAtTurnStart = 0
   private agents = new Map<string, AgentSnap>()
-  private pending = new Map<string, string | undefined>()
+  private pending = new Map<string, string | undefined>() // asks a person was shown (perm asked was emitted)
+  private candidates = new Map<string, { tool: string; agentId?: string }>() // tool.check said ask: a dialog may or may not follow
+  private reqSeq = 0
   private calls = new Map<string, { tool: string; agentId?: string }>()
   private ended = new Set<string>() // last ENDED_MAX agent ids, so a foreground agent that ended first is not shown afterwards
 
@@ -42,6 +44,7 @@ export class Tracker {
   // A refused call never reaches callEnd: whatever the main thread left open is settled here.
   private settleOf(agentId: string | undefined): Body[] {
     const out: Body[] = []
+    for (const [id, c] of [...this.candidates]) if (c.agentId === agentId) this.candidates.delete(id)
     for (const [id, owner] of [...this.pending]) {
       if (owner !== agentId) continue
       this.pending.delete(id)
@@ -115,9 +118,23 @@ export class Tracker {
   }
 
   check(id: string, tool: string, decision: unknown, agentId?: string): Body | null {
+    // Auto mode settles some asks with nobody to answer: only a permission dialog (requested) raises the hand.
     if (decision !== 'ask' || !id) return null
-    this.pending.set(id, agentId)
-    return { kind: 'perm', phase: 'ask', id, tool }
+    this.candidates.set(id, { tool, ...(agentId ? { agentId } : {}) })
+    if (this.candidates.size > 100) this.candidates.delete(this.candidates.keys().next().value as string)
+    return null
+  }
+
+  // A permission dialog is showing for this call (classic PermissionRequest). The id is the call's when known, else the
+  // latest candidate of the same tool and thread, else a made-up one that the step or turn end settles.
+  requested(tool: string, agentId?: string, id?: string): Body | null {
+    let key = id && this.candidates.has(id) ? id : undefined
+    if (!key) for (const [cid, c] of this.candidates) if (c.tool === tool && c.agentId === agentId) key = cid
+    const useId = key ?? (id || `req-${this.reqSeq++}`)
+    this.candidates.delete(useId)
+    if (this.pending.has(useId)) return null
+    this.pending.set(useId, agentId)
+    return { kind: 'perm', phase: 'ask', id: useId, tool: redact(tool, 60) }
   }
 
   // All calls of one model step finish before the next step of the same thread: what is still asked at a step is refused.
@@ -127,7 +144,9 @@ export class Tracker {
 
   // Auto mode's classifier decides an ask with no person: allow and deny settle it now, ask stays for a person.
   judged(id: string, decision: unknown): Body[] {
-    if ((decision !== 'allow' && decision !== 'deny') || !this.pending.delete(id)) return []
+    if (decision !== 'allow' && decision !== 'deny') return []
+    this.candidates.delete(id)
+    if (!this.pending.delete(id)) return []
     return [{ kind: 'perm', phase: 'settled', id, denied: decision === 'deny' }]
   }
 
@@ -140,6 +159,7 @@ export class Tracker {
 
   callEnd(id: string, denied: boolean): Body[] {
     const out: Body[] = []
+    this.candidates.delete(id)
     if (this.pending.delete(id)) out.push({ kind: 'perm', phase: 'settled', id, denied })
     const c = this.calls.get(id)
     this.calls.delete(id)
@@ -159,6 +179,7 @@ export class Tracker {
     if (reason === 'clear') {
       this.agents.clear()
       this.pending.clear()
+      this.candidates.clear()
       this.calls.clear()
       this.ended.clear()
       this.turnActive = false

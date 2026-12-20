@@ -2,6 +2,12 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { Tracker } from '../hooks/tracker'
 
+// tool.check said ask and a permission dialog showed
+const ask = (t: Tracker, id: string, tool: string, agentId?: string) => {
+  t.check(id, tool, 'ask', agentId)
+  return t.requested(tool, agentId, id)
+}
+
 describe('Tracker', () => {
   test('start sends the folder name only, redacted, and the label', () => {
     const t = new Tracker()
@@ -10,22 +16,23 @@ describe('Tracker', () => {
   test('a turn end reports the cost added since its start and clears pending asks', () => {
     const t = new Tracker()
     t.turnStart(1.0)
-    t.check('p1', 'Bash', 'ask')
+    ask(t, 'p1', 'Bash')
     expect(t.turnEnd('answer', 1.234)).toEqual([
       { kind: 'perm', phase: 'settled', id: 'p1', denied: true },
       { kind: 'turn', phase: 'end', reason: 'answer', costAdded: 0.23, cost: 1.23 },
     ])
     expect(t.heartbeat()).toMatchObject({ pendingPerms: [], turnActive: false, cost: 1.234 })
   })
-  test('only an ask becomes a perm event', () => {
+  test('only an ask with a dialog becomes a perm event', () => {
     const t = new Tracker()
     expect(t.check('p1', 'Bash', 'allow')).toBeNull()
     expect(t.check('p2', 'Bash', 'deny')).toBeNull()
-    expect(t.check('p3', 'Bash', 'ask')).toEqual({ kind: 'perm', phase: 'ask', id: 'p3', tool: 'Bash' })
+    expect(t.check('p3', 'Bash', 'ask')).toBeNull()
+    expect(t.requested('Bash', undefined, 'p3')).toEqual({ kind: 'perm', phase: 'ask', id: 'p3', tool: 'Bash' })
   })
   test('a call settles its pending ask and reports whether it was refused', () => {
     const t = new Tracker()
-    t.check('c1', 'Bash', 'ask')
+    ask(t, 'c1', 'Bash')
     t.callStart('c1', 'Bash', undefined, undefined)
     expect(t.callEnd('c1', true)).toEqual([
       { kind: 'perm', phase: 'settled', id: 'c1', denied: true },
@@ -55,7 +62,7 @@ describe('Tracker', () => {
   test('bye clear forgets agents and asks', () => {
     const t = new Tracker()
     t.agentStart('a1', 'x', '')
-    t.check('p1', 'Bash', 'ask')
+    ask(t, 'p1', 'Bash')
     expect(t.bye('clear')).toEqual({ kind: 'bye', reason: 'clear' })
     expect(t.heartbeat()).toMatchObject({ agents: [], pendingPerms: [] })
   })
@@ -69,9 +76,9 @@ describe('Tracker', () => {
     const t = new Tracker()
     t.agentStart('a1', 'Explore', 'x')
     t.turnStart(0)
-    t.check('m1', 'Bash', 'ask')
+    ask(t, 'm1', 'Bash')
     t.callStart('m1', 'Bash', undefined, undefined)
-    t.check('s1', 'Bash', 'ask', 'a1')
+    ask(t, 's1', 'Bash', 'a1')
     t.callStart('s1', 'Bash', 'a1', undefined)
     expect(t.turnEnd('answer', 0)).toEqual([
       { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
@@ -84,9 +91,9 @@ describe('Tracker', () => {
     const t = new Tracker()
     t.agentStart('a1', 'Explore', 'x')
     t.agentStart('a2', 'Explore', 'y')
-    t.check('s1', 'Bash', 'ask', 'a1')
+    ask(t, 's1', 'Bash', 'a1')
     t.callStart('s1', 'Bash', 'a1', undefined)
-    t.check('s2', 'Bash', 'ask', 'a2')
+    ask(t, 's2', 'Bash', 'a2')
     expect(t.agentEnd('a1', 'answer')).toEqual([
       { kind: 'perm', phase: 'settled', id: 's1', denied: true },
       { kind: 'tool', phase: 'end', id: 's1', tool: 'Bash', agentId: 'a1' },
@@ -96,7 +103,7 @@ describe('Tracker', () => {
   })
   test('an agent end settles the asks of an agent it never saw, and says nothing else', () => {
     const t = new Tracker()
-    t.check('s1', 'Bash', 'ask', 'ghost')
+    ask(t, 's1', 'Bash', 'ghost')
     expect(t.agentEnd('ghost', 'answer')).toEqual([{ kind: 'perm', phase: 'settled', id: 's1', denied: true }])
   })
   test('an agent that already ended is not started again', () => {
@@ -108,9 +115,9 @@ describe('Tracker', () => {
   test('parallel asked calls on main are both settled denied at the next main step', () => {
     const t = new Tracker()
     t.callStart('m1', 'Bash', undefined, undefined)
-    t.check('m1', 'Bash', 'ask')
+    ask(t, 'm1', 'Bash')
     t.callStart('m2', 'Bash', undefined, undefined)
-    t.check('m2', 'Bash', 'ask')
+    ask(t, 'm2', 'Bash')
     expect(t.stepStart()).toEqual([
       { kind: 'perm', phase: 'settled', id: 'm1', denied: true },
       { kind: 'perm', phase: 'settled', id: 'm2', denied: true },
@@ -121,7 +128,7 @@ describe('Tracker', () => {
   test('a call that ended before the step leaves nothing to settle', () => {
     const t = new Tracker()
     t.callStart('m1', 'Bash', undefined, undefined)
-    t.check('m1', 'Bash', 'ask')
+    ask(t, 'm1', 'Bash')
     t.callEnd('m1', false)
     expect(t.stepStart()).toEqual([])
   })
@@ -129,9 +136,9 @@ describe('Tracker', () => {
     const t = new Tracker()
     t.agentStart('a1', 'x', '')
     t.callStart('m1', 'Bash', undefined, undefined)
-    t.check('m1', 'Bash', 'ask')
+    ask(t, 'm1', 'Bash')
     t.callStart('s1', 'Bash', 'a1', undefined)
-    t.check('s1', 'Bash', 'ask', 'a1')
+    ask(t, 's1', 'Bash', 'a1')
     expect(t.stepStart('a1')).toEqual([
       { kind: 'perm', phase: 'settled', id: 's1', denied: true },
       { kind: 'tool', phase: 'end', id: 's1', tool: 'Bash', agentId: 'a1' },
@@ -154,7 +161,7 @@ describe('Tracker', () => {
   test('reconcile adds a running unknown agent, drops a vanished one, ignores an ended id', () => {
     const t = new Tracker()
     t.agentStart('old', 'x', '')
-    t.check('p1', 'Bash', 'ask', 'old')
+    ask(t, 'p1', 'Bash', 'old')
     t.agentEnd('done', 'answer')
     const out = t.reconcile([
       { id: 'new', type: '', name: 'helper', description: 'does token=abc things', status: 'running' },
@@ -181,14 +188,47 @@ describe('Tracker', () => {
   })
   test('a classifier verdict settles an ask now: allow not denied, deny denied, ask stays', () => {
     const t = new Tracker()
-    t.check('j1', 'Bash', 'ask')
-    t.check('j2', 'Bash', 'ask')
-    t.check('j3', 'Bash', 'ask')
+    ask(t, 'j1', 'Bash')
+    ask(t, 'j2', 'Bash')
+    ask(t, 'j3', 'Bash')
     expect(t.judged('j1', 'allow')).toEqual([{ kind: 'perm', phase: 'settled', id: 'j1', denied: false }])
     expect(t.judged('j2', 'deny')).toEqual([{ kind: 'perm', phase: 'settled', id: 'j2', denied: true }])
     expect(t.judged('j3', 'ask')).toEqual([])
     expect(t.judged('j1', 'allow')).toEqual([])
     expect(t.judged('nope', 'allow')).toEqual([])
     expect((t.heartbeat() as any).pendingPerms).toEqual(['j3'])
+  })
+  test('an ask nobody was shown (auto mode) leaves no perm event at all', () => {
+    const t = new Tracker()
+    t.check('q1', 'mcp__x__y', 'ask')
+    t.callStart('q1', 'mcp__x__y', undefined, undefined)
+    expect(t.callEnd('q1', false)).toEqual([{ kind: 'tool', phase: 'end', id: 'q1', tool: 'mcp__x__y' }])
+    expect((t.heartbeat() as any).pendingPerms).toEqual([])
+    t.check('q2', 'Bash', 'ask')
+    expect(t.stepStart()).toEqual([])
+    expect(t.requested('Bash')).toMatchObject({ kind: 'perm', phase: 'ask' })
+  })
+  test('a dialog on a checked call raises the hand, a refusal settles it denied at the next step', () => {
+    const t = new Tracker()
+    t.callStart('r1', 'Bash', undefined, undefined)
+    t.check('r1', 'Bash', 'ask')
+    expect(t.requested('Bash')).toEqual({ kind: 'perm', phase: 'ask', id: 'r1', tool: 'Bash' })
+    expect(t.stepStart()).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'r1', denied: true },
+      { kind: 'tool', phase: 'end', id: 'r1', tool: 'Bash' },
+    ])
+  })
+  test('a dialog with no prior check takes its id from the event fields, or a made-up one', () => {
+    const t = new Tracker()
+    expect(t.requested('Edit', 'a1', 'evt-1')).toEqual({ kind: 'perm', phase: 'ask', id: 'evt-1', tool: 'Edit' })
+    const b: any = t.requested('Edit', 'a1')
+    expect(b.id.startsWith('req-')).toBe(true)
+    expect(t.stepStart('a1').length).toBe(2)
+  })
+  test('a classifier verdict clears a silent candidate without any event', () => {
+    const t = new Tracker()
+    t.check('z1', 'Bash', 'ask')
+    expect(t.judged('z1', 'allow')).toEqual([])
+    expect(t.requested('Bash', undefined, undefined)?.id.startsWith('req-')).toBe(true)
   })
 })

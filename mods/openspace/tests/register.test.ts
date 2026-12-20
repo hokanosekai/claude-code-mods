@@ -60,6 +60,7 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => ({ decision: 'ask' }))
+  await m.get('classic.PermissionRequest')!($, { tool_name: 'Bash', tool_input: {} }, async () => ({}))
   let threw = false
   try {
     await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => { throw new Error('boom') })
@@ -141,12 +142,16 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
   const m = hooks()
   expect(m.has('tool.judge')).toBe(true)
   expect(m.has('tool.run')).toBe(false)
+  expect(m.has('classic.PermissionRequest')).toBe(true)
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => ({ decision: 'ask' }))
+  await m.get('classic.PermissionRequest')!($, { tool_name: 'Bash', tool_input: {} }, async () => ({}))
   const verdict = { decision: 'allow', reason: 'safe' }
   const got = await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => verdict)
   expect(got).toBe(verdict)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
   await new Promise((r) => setTimeout(r, 20))
-  expect(posts.flat().find((b: any) => b.kind === 'perm' && b.phase === 'settled')).toMatchObject({ id: 'jj1', denied: false })
+  const perms = posts.flat().filter((b: any) => b.kind === 'perm')
+  expect(perms.map((b: any) => b.phase)).toEqual(['ask', 'settled'])
+  expect(perms[1]).toMatchObject({ id: 'jj1', denied: false })
 })

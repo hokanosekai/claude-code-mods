@@ -138,6 +138,11 @@ function judged(e: any, verdict: any): void {
   emit(ctx.tracker.judged(String(e.tool_use_id ?? ''), verdict?.decision))
 }
 
+function requested(e: any): void {
+  if (!ctx) return
+  emit([ctx.tracker.requested(String(e?.tool_name ?? ''), e?.agent_id ? String(e.agent_id) : undefined, e?.tool_use_id ? String(e.tool_use_id) : undefined)])
+}
+
 function toOf(e: any): string | undefined {
   const v = e?.to ?? e?.input?.to
   return typeof v === 'string' ? v : undefined
@@ -207,6 +212,14 @@ export const register: Register = (on, options) => {
     const verdict = await next(e)
     await guard(() => checked($, e, verdict))
     return verdict
+  }) as any)
+  on('classic.PermissionRequest', (async (_$: any, e: any, next: any) => {
+    try {
+      requested(e)
+    } catch {
+      // reporting must never disturb the session
+    }
+    return next(e)
   }) as any)
   on('tool.judge', (async (_$: any, e: any, next: any) => {
     const verdict = await next(e)
