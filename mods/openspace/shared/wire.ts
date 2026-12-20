@@ -19,7 +19,7 @@ export type Body =
   | { kind: 'agent'; phase: 'task'; agentId: string; text: string }
   | { kind: 'perm'; phase: 'ask'; id: string; tool: string }
   | { kind: 'perm'; phase: 'settled'; id: string; denied: boolean }
-  | { kind: 'tool'; phase: 'start' | 'end'; id: string; tool: string; agentId?: string; to?: string }
+  | { kind: 'tool'; phase: 'start' | 'end'; id: string; tool: string; agentId?: string; to?: string; ok?: false } // ok is sent only when the call failed or was refused
   | { kind: 'msg'; phase: 'in'; agentId?: string }
   | { kind: 'bye'; reason: string }
   | { kind: 'hb'; agents: AgentSnap[]; turnActive: boolean; pendingPerms: string[]; ctxTokens: number; ctxWindow: number; cost: number; cwdName: string; repo?: string; model: string; label?: string }
@@ -32,6 +32,7 @@ export type SessionView = {
   pid: number; sid: string; displayName: string; cwdName: string; repo: string; model: string; status: Status; seat: number | null
   agents: AgentView[]; tool?: string; ctxTokens: number; ctxWindow: number; cost: number; arrivedAt: number
   idleSince: number | null // ms epoch of the last turn end (or arrival) while the session is idle, null otherwise
+  lastToolFailedAt: number | null // ms epoch of the last failed or refused main-thread tool call of the running turn, null otherwise: a flag, never an error text
   recent: RecentEvent[]
 }
 export type Flight = { from: number; to: number | null; at: number }
@@ -88,7 +89,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       const id = str(o.id)
       const tool = str(o.tool)
       if (!id || !tool || (o.phase !== 'start' && o.phase !== 'end')) return null
-      return { kind: 'tool', phase: o.phase, id, tool, ...opt('agentId', str(o.agentId)), ...opt('to', tool === 'SendMessage' ? str(o.to) : undefined) }
+      return { kind: 'tool', phase: o.phase, id, tool, ...opt('agentId', str(o.agentId)), ...opt('to', tool === 'SendMessage' ? str(o.to) : undefined), ...opt('ok', o.phase === 'end' && o.ok === false ? false : undefined) }
     }
     case 'msg':
       return o.phase === 'in' ? { kind: 'msg', phase: 'in', ...opt('agentId', str(o.agentId)) } : null

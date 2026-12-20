@@ -100,6 +100,14 @@ describe('v2 bodies', () => {
   })
 })
 
+describe('v3 bodies', () => {
+  test('a tool end carries ok false only when it failed, a start or a true flag carries nothing', () => {
+    expect(parseEvent({ ...base, kind: 'tool', phase: 'end', id: 't', tool: 'Bash', ok: false })).toEqual({ ...base, kind: 'tool', phase: 'end', id: 't', tool: 'Bash', ok: false })
+    for (const ok of [true, 'no', 0, null, undefined]) expect('ok' in (parseEvent({ ...base, kind: 'tool', phase: 'end', id: 't', tool: 'Bash', ok }) as object)).toBe(false)
+    expect('ok' in (parseEvent({ ...base, kind: 'tool', phase: 'start', id: 't', tool: 'Bash', ok: false }) as object)).toBe(false)
+  })
+})
+
 describe('seats and islands', () => {
   test('16 seats in 4 islands of 4', () => {
     expect(SEATS).toBe(16)

@@ -4,7 +4,7 @@ import { ISLAND_SIZE, ISLANDS, SEATS, islandOf, type AgentView, type Flight, typ
 export type Session = {
   pid: number; sid: string; epoch: number; lastSeq: number
   label: string; cwdName: string; repo: string; displayName: string; named: boolean
-  model: string; seat: number | null; placed: boolean; arrivedAt: number; idleSince: number
+  model: string; seat: number | null; placed: boolean; arrivedAt: number; idleSince: number; failedAt: number | null
   agents: Map<string, AgentView>; tools: Map<string, string>; tool?: string
   ctxTokens: number; ctxWindow: number; cost: number
   pendingPerms: Set<string>; turnActive: boolean
@@ -36,7 +36,7 @@ export function view(s: Session): SessionView {
     pid: s.pid, sid: s.sid, displayName: s.displayName, cwdName: s.cwdName, repo: s.repo, model: s.model, status, seat: s.seat,
     agents: [...s.agents.values()].map((a) => ({ ...a })), ...(s.tool ? { tool: s.tool } : {}),
     ctxTokens: s.ctxTokens, ctxWindow: s.ctxWindow, cost: s.cost, arrivedAt: s.arrivedAt,
-    idleSince: status === 'idle' ? s.idleSince : null, recent: [...s.recent],
+    idleSince: status === 'idle' ? s.idleSince : null, lastToolFailedAt: s.failedAt, recent: [...s.recent],
   }
 }
 
@@ -71,7 +71,7 @@ function nameFor(state: State, base: string, self: number): string {
 function create(state: State, pid: number, now: number): Session {
   const s: Session = {
     pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', repo: '', displayName: '', named: false,
-    model: '', seat: null, placed: false, arrivedAt: now, idleSince: now, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
+    model: '', seat: null, placed: false, arrivedAt: now, idleSince: now, failedAt: null, agents: new Map(), tools: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
     pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [],
   }
   s.displayName = nameFor(state, `pid ${pid}`, pid)
@@ -167,6 +167,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
         note(s, now, 'turn started')
       } else {
         s.turnActive = false
+        s.failedAt = null
         clearTools(s)
         if (e.cost !== undefined) s.cost = e.cost
         else if (e.costAdded) s.cost += e.costAdded
@@ -219,6 +220,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       } else if (!e.agentId) {
         s.tools.delete(e.id)
         syncTool(s)
+        if (e.ok === false) s.failedAt = now
       }
       break
     }
@@ -237,6 +239,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
         s.agents.clear()
         s.pendingPerms.clear()
         s.turnActive = false
+        s.failedAt = null
         clearTools(s)
         note(s, now, '/clear')
       } else remove(state, s.pid, fx)

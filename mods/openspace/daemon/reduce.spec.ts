@@ -397,3 +397,46 @@ describe('placement and bounds', () => {
     expect(st.sessions.has(MAX_SESSIONS + 1)).toBe(false)
   })
 })
+
+describe('tool failures', () => {
+  const failing = (st: State, over: Partial<WireEvent> = {}, now = 5000) => {
+    reduce(st, ev({ kind: 'tool', phase: 'start', id: 'x', tool: 'Bash' }, over), now - 100)
+    reduce(st, ev({ kind: 'tool', phase: 'end', id: 'x', tool: 'Bash', ok: false }, over), now)
+  }
+  test('a failed main-thread call is stamped on the view, and a good one leaves it alone', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a' }), ev({ kind: 'turn', phase: 'start' }))
+    expect(view(one(st)).lastToolFailedAt).toBeNull()
+    reduce(st, ev({ kind: 'tool', phase: 'start', id: 'g', tool: 'Read' }), 2000)
+    reduce(st, ev({ kind: 'tool', phase: 'end', id: 'g', tool: 'Read' }), 2100)
+    expect(view(one(st)).lastToolFailedAt).toBeNull()
+    failing(st)
+    expect(view(one(st)).lastToolFailedAt).toBe(5000)
+  })
+  test('a failure shows in the patch of the session, never any text', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a' }), ev({ kind: 'turn', phase: 'start' }))
+    const fx = noEffects()
+    reduce(st, ev({ kind: 'tool', phase: 'start', id: 'x', tool: 'Bash' }), 4000, fx)
+    reduce(st, ev({ kind: 'tool', phase: 'end', id: 'x', tool: 'Bash', ok: false }), 5000, fx)
+    const [p] = patches(st, fx)
+    expect(p).toMatchObject({ kind: 'session', session: { lastToolFailedAt: 5000 } })
+  })
+  test('a subagent failure does not count: the smoke is for the session desk', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a' }), ev({ kind: 'turn', phase: 'start' }), ev({ kind: 'agent', phase: 'start', agentId: 'g', type: 'Explore', desc: '' }))
+    failing(st, { agentId: 'g' } as Partial<WireEvent>)
+    expect(view(one(st)).lastToolFailedAt).toBeNull()
+  })
+  test('the stamp goes with the turn, and with /clear', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a' }), ev({ kind: 'turn', phase: 'start' }))
+    failing(st)
+    reduce(st, ev({ kind: 'turn', phase: 'end', reason: 'answer' }), 6000)
+    expect(view(one(st)).lastToolFailedAt).toBeNull()
+    reduce(st, ev({ kind: 'turn', phase: 'start' }), 7000)
+    failing(st, {}, 8000)
+    reduce(st, ev({ kind: 'bye', reason: 'clear' }), 9000)
+    expect(view(one(st)).lastToolFailedAt).toBeNull()
+  })
+})
