@@ -1,6 +1,6 @@
 # openspace
 
-Every Claude Code session on this machine, and its subagents, drawn live in a pixel-art isometric office in your browser. One desk per session, subagents walk in when they start and leave when they finish, messages between agents fly across the room as paper planes. Sessions get a stable pseudo, sit in islands by git repo on a rug, walk to the bookshelf, the windows or a whiteboard by the tool they use, and take short coffee breaks when idle.
+Every Claude Code session on this machine, and its subagents, drawn live in a pixel-art isometric office in your browser. One desk per session, subagents walk in when they start and leave when they finish, messages between agents fly across the room as paper planes. Sessions get a stable pseudo, sit in islands by git repo on a rug, walk to the bookshelf, the windows or a whiteboard by the tool they use, and take short coffee breaks when idle. Repos with several live sessions get their own floor, a session waiting on its subagents holds a meeting at a table, and the sky shows how much of your usage quota is left.
 
 Two parts: a small mod in each session that sends metadata to a local daemon (`openspaced`, Bun, 127.0.0.1:7477), and a page served by that daemon.
 
@@ -31,6 +31,7 @@ Sent to the daemon, on your machine only:
 - tool names and their status, and one flag when a tool call failed or was refused (`ok: false`, never the error text)
 - subagent types, with a description redacted and cut to 80 characters
 - the repo name: the folder that holds the nearest `.git`, else the project folder name
+- the plan quota windows (the 5 hour and 7 day ones): percent used and reset time, nothing else
 - a one-line progress text of each running subagent (what it is doing), redacted and cut to 80 characters
 - `SendMessage` target names
 - an optional label: `OPENSPACE_LABEL`, or `CREW_SCOPE` when the crew mod is used
@@ -57,7 +58,11 @@ A `SendMessage` to a name that matches no session flies out the door.
 - Desks: each desk keeps a few things on it (mug, plant, paper, sticky notes, lamp). The monitor shows code while a session edits, a terminal for Bash, a page for web tools, scrolling lines for other tools and a screensaver when idle. By night a typing avatar is lit by its screen and lamps turn on.
 - Effects: a sparkle when a turn ends, confetti when it ran 10 minutes or more, a puff of smoke when a tool call failed. Page loads do not trigger them.
 - Names: tags show on hover, for the selected session, for sessions waiting for permission, and for everyone while Alt is held. The selected session gets a light outline, its subagents a dimmer one.
-- Debug: `?time=HH:MM` fixes the time of day (sky, light and wall clock). Open the page with `?coffee=<seconds>` (1 to 600) to replace the 10 minutes, the other durations scale by the same ratio. Both are page parameters only, the daemon never sees them.
+- Floors: a repo with 2 or more live sessions gets its own floor, every other session sits on the shared floor 0. The floors follow the live session count at every change. A small building on the right edge has one slab per floor: the current one is yellow, a slab turns orange with a raised hand when a session there waits on a permission or just had a failed tool call, hover shows the repo and the session count, click goes there. PageUp and PageDown move one floor. A session that changes floor walks to the lift and comes out on the new floor.
+- Meetings: a session that waits on a subagent (the `Agent` tool, with a live subagent) walks to a meeting table and sits at the head, its subagents sit around it. The shared floor has two tables, a repo floor one. Past 6 participants, or with no free table, the others stand around. Background subagents never start a meeting.
+- Weather: the sky shows the quota of the most used window across the live sessions: clear under 50 %, cloudy from 50, rain from 75, storm from 90 (rain falls, lightning flashes now and then; reduced motion turns lightning off and slows the rain). A chip next to the brand shows the window, the percentage and the time to reset. A mod that cannot read the quota leaves the sky clear.
+- Panel: the detail panel opens top left, move it by its title bar (it stays on screen and remembers where you left it), double-click the title bar to put it back.
+- Debug: `?time=HH:MM` fixes the time of day (sky, light and wall clock), `?usage=<0..100>` forces the quota percentage (weather and chip), `?coffee=<seconds>` (1 to 600) replaces the 10 minutes, the other durations scale by the same ratio. They are page parameters only, the daemon never sees them.
 
 ## Security
 
