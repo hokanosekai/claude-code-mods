@@ -3,12 +3,13 @@ export class Hub {
   private clients = new Set<ReadableStreamDefaultController<Uint8Array>>()
   private enc = new TextEncoder()
 
-  stream(): ReadableStream<Uint8Array> {
+  stream(signal?: AbortSignal): ReadableStream<Uint8Array> {
     let ctrl: ReadableStreamDefaultController<Uint8Array> | undefined
     return new ReadableStream<Uint8Array>({
       start: (c) => {
         ctrl = c
         this.clients.add(c)
+        signal?.addEventListener('abort', () => this.clients.delete(c), { once: true })
         c.enqueue(this.enc.encode(': open\n\n'))
       },
       cancel: () => {

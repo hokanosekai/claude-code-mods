@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,9 +9,11 @@ const TOKEN = 'a'.repeat(64)
 let srv: ReturnType<typeof startServer>
 let base = ''
 let seq = 0
+let pubDir = ''
 
 beforeEach(() => {
   const pub = mkdtempSync(join(tmpdir(), 'os-pub-'))
+  pubDir = pub
   writeFileSync(join(pub, 'index.html'), '<p>room</p>')
   srv = startServer({ port: 0, token: TOKEN, publicDir: pub, alive: () => true, sweepMs: 60_000, pingMs: 60_000 })
   base = `http://127.0.0.1:${srv.server.port}`
@@ -79,5 +81,49 @@ describe('page routes', () => {
     expect(text).toContain('event: patch')
     expect(text).toContain('"displayName":"live"')
     await reader.cancel()
+  })
+
+})
+
+describe('hardening', () => {
+  test('chunked body over the limit is 413', async () => {
+    const chunk = new TextEncoder().encode('x'.repeat(64 * 1024))
+    const body = new ReadableStream({
+      pull(c) {
+        c.enqueue(chunk)
+      },
+    })
+    const r = await fetch(`${base}/ingest`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Openspace-Token': TOKEN }, body, duplex: 'half' } as RequestInit)
+    expect(r.status).toBe(413)
+  })
+  test('multi-byte body under 256 Ki chars but over 256 KiB is 413', async () => {
+    expect((await post(['€'.repeat(100_000)])).status).toBe(413)
+  })
+  test('non-ASCII token header is 401', async () => {
+    const r = await fetch(`${base}/ingest`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Openspace-Token': encodeURIComponent('é') }, body: '[]' })
+    expect(r.status).toBe(401)
+    const raw = await new Promise<number>((res) => {
+      const s = Bun.connect({ hostname: '127.0.0.1', port: srv.server.port!, socket: { data(sock, d) { res(Number(new TextDecoder().decode(d).split(' ')[1])); sock.end() }, open(sock) { sock.write(Buffer.from(`POST /ingest HTTP/1.1\r\nHost: 127.0.0.1:${srv.server.port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nX-Openspace-Token: ${'é'.repeat(64)}\r\n\r\n[]`, 'latin1')) } } })
+      void s
+    })
+    expect(raw).toBe(401)
+  })
+  test('a symlink pointing outside the public dir is 404', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'os-out-'))
+    writeFileSync(join(out, 'secret.txt'), 'nope')
+    symlinkSync(join(out, 'secret.txt'), join(pubDir, 'link.txt'))
+    expect((await fetch(`${base}/link.txt`, { headers: cookie })).status).toBe(404)
+    expect((await fetch(`${base}/%00`, { headers: cookie })).status).toBe(404)
+  })
+  test('a closed SSE client leaves the hub', async () => {
+    const ac = new AbortController()
+    const r = await fetch(`${base}/events`, { headers: cookie, signal: ac.signal })
+    const reader = r.body!.getReader()
+    await readUntil(reader, ': open')
+    expect(srv.hub.size).toBe(1)
+    ac.abort()
+    const end = Date.now() + 2000
+    while (srv.hub.size > 0 && Date.now() < end) await Bun.sleep(25)
+    expect(srv.hub.size).toBe(0)
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, statSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -24,5 +24,17 @@ describe('token', () => {
     expect(sameToken(null, t)).toBe(false)
     expect(sameToken('a', t)).toBe(false)
     expect(sameToken('b'.repeat(64), t)).toBe(false)
+  })
+  test('sameToken never throws on non-ASCII of the same char length', () => {
+    expect(sameToken('é'.repeat(64), 'a'.repeat(64))).toBe(false)
+  })
+  test('an invalid token file is replaced, final mode 0600', () => {
+    const dir = join(mkdtempSync(join(tmpdir(), 'os-tok-')), 'openspace')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'token'), 'junk\n', { mode: 0o644 })
+    chmodSync(join(dir, 'token'), 0o644)
+    const t = ensureToken(dir)
+    expect(t).toMatch(/^[0-9a-f]{64}$/)
+    expect(statSync(join(dir, 'token')).mode & 0o777).toBe(0o600)
   })
 })

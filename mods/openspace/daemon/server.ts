@@ -1,4 +1,5 @@
 // openspaced's routes: ingest from the mods, pairing, state, SSE and the page.
+import { realpathSync, statSync } from 'node:fs'
 import { join, normalize, sep } from 'node:path'
 
 import { parseEvent, type Patch } from '../shared/wire'
@@ -32,14 +33,38 @@ export function startServer(o: Options) {
   }, o.sweepMs ?? 5000)
   const pinger = setInterval(() => hub.send('ping', {}), o.pingMs ?? 20_000)
 
+  async function readBody(req: Request): Promise<string | null> {
+    if (!req.body) return ''
+    const reader = req.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_BODY) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+    const all = new Uint8Array(total)
+    let off = 0
+    for (const c of chunks) {
+      all.set(c, off)
+      off += c.byteLength
+    }
+    return new TextDecoder().decode(all)
+  }
+
   async function ingest(req: Request): Promise<Response> {
     if (req.method !== 'POST') return text(405)
     if (!sameToken(req.headers.get('x-openspace-token'), o.token)) return text(401)
     if (req.headers.get('content-type') !== 'application/json') return text(415)
     if (req.headers.get('origin') !== null) return text(403)
     if (Number(req.headers.get('content-length') ?? '0') > MAX_BODY) return text(413)
-    const raw = await req.text()
-    if (raw.length > MAX_BODY) return text(413)
+    const raw = await readBody(req)
+    if (raw === null) return text(413)
     let list: unknown
     try {
       list = JSON.parse(raw)
@@ -64,11 +89,14 @@ export function startServer(o: Options) {
     } catch {
       return text(404)
     }
-    const full = normalize(join(root, rel))
-    if (!full.startsWith(root + sep)) return text(404)
-    const f = Bun.file(full)
-    if (!(await f.exists())) return text(404)
-    return new Response(f, { headers: headers() })
+    try {
+      const realRoot = realpathSync(root)
+      const real = realpathSync(normalize(join(realRoot, rel)))
+      if (!real.startsWith(realRoot + sep) || !statSync(real).isFile()) return text(404)
+      return new Response(Bun.file(real), { headers: headers() })
+    } catch {
+      return text(404)
+    }
   }
 
   const server = Bun.serve({
@@ -88,7 +116,7 @@ export function startServer(o: Options) {
         return url.pathname === '/' ? new Response(HELP, { status: 401, headers: headers({ 'Content-Type': 'text/html; charset=utf-8' }) }) : text(401)
       }
       if (url.pathname === '/state') return Response.json({ sessions: [...state.sessions.values()].map(view) }, { headers: headers() })
-      if (url.pathname === '/events') return new Response(hub.stream(), { headers: headers({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }) })
+      if (url.pathname === '/events') return new Response(hub.stream(req.signal), { headers: headers({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' }) })
       return serveStatic(url.pathname)
     },
   })
