@@ -142,6 +142,11 @@ export function drawRoom(p: Painter): void {
   p.strokePoly(nb, INK)
   p.fillPoly([at(11.1, 0, 26), at(11.6, 0, 26), at(11.6, 0, 31), at(11.1, 0, 31)], '#fff6a8')
   p.fillPoly([at(11.8, 0, 22), at(12.2, 0, 22), at(12.2, 0, 30), at(11.8, 0, 30)], '#ffb3c7')
+  const wb: P[] = [at(0, 5.4, 15), at(0, 8.6, 15), at(0, 8.6, 37), at(0, 5.4, 37)]
+  p.fillPoly(wb, '#f7f7f2')
+  p.strokePoly(wb, INK)
+  p.line(...at(0, 5.5, 14), ...at(0, 8.5, 14), C.trimd)
+  for (const [a, b, z, col] of [[5.8, 7.4, 31, '#3d7be0'], [5.8, 6.8, 27, '#e64c3c'], [6.2, 8.0, 23, '#3cb371'], [5.8, 7.0, 19, '#3d7be0']] as const) p.line(...at(0, a, z), ...at(0, b, z), col)
 
   const door: P[] = [at(0, 9.9), at(0, 11.1), at(0, 11.1, 32), at(0, 9.9, 32)]
   p.fillPoly(door, C.door)
