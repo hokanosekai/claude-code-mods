@@ -2,7 +2,7 @@
 import { fnv1a } from '../shared/hash'
 import { toolKind } from '../shared/tools'
 import type { SessionView } from '../shared/wire'
-import { DOOR_POS, seatSpots, walkable, type GridPt } from './layout'
+import { DOOR_POS, LIFT_POS, seatSpots, walkable, type GridPt } from './layout'
 import { lookKey, modelFamily, type Family } from './look'
 import { Hysteresis } from './moves'
 import { bfs } from './path'
@@ -27,7 +27,7 @@ export function onBreak(idleFor: number, pid: number, scale = 1): boolean {
   return t % Math.round(PERIOD_MS * scale) < Math.round(BREAK_MS * scale)
 }
 
-export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis; floor: number }
+export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis; floor: number; riding: number | null }
 // key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
 export type Actor = Walker & { pid: number; leaving: boolean; key: string; keyPinned: boolean; family: Family }
 export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
@@ -51,6 +51,7 @@ export class Scene {
   helpers = new Map<string, Helper>() // subagents, key "<pid>:<agentId>"
   flights: PlaneFlight[] = []
   private taken = new Set<string>() // floor:index into SPOTS
+  private view = 0 // floor on screen: only there walks are played
   private coffeeMs: number
 
   constructor(opts: { coffeeMs?: number } = {}) {
@@ -65,6 +66,7 @@ export class Scene {
       seen.add(s.pid)
       const spot = seatSpots(s.seat).stand
       const a = this.actors.get(s.pid)
+      const inst = instant || s.floor !== this.view
       if (a) {
         // The look never changes mid-session: the key is the pid until the first session id arrives, then that id for good.
         if (!a.keyPinned && s.sid) {
@@ -79,8 +81,8 @@ export class Scene {
       }
       if (!a) {
         this.actors.set(s.pid, {
-          pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
-          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false, floor: s.floor,
+          pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: inst ? { ...spot } : { ...DOOR_POS }, path: inst ? [] : route(DOOR_POS, spot), target: spot, home: spot,
+          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false, floor: s.floor, riding: null,
         })
       } else if (a.leaving || !same(a.home, spot)) {
         this.release(a)
@@ -95,6 +97,7 @@ export class Scene {
     for (const a of this.actors.values()) {
       if (!seen.has(a.pid) && !a.leaving) {
         this.release(a)
+        a.riding = null
         a.leaving = true
         a.target = DOOR_POS
         a.path = route(a.pos, DOOR_POS)
@@ -108,7 +111,7 @@ export class Scene {
     this.syncHelpers(sessions.values())
     for (const a of this.actors.values()) {
       const s = sessions.get(a.pid)
-      if (a.leaving || !s || s.status === 'stale') continue
+      if (a.leaving || a.riding !== null || !s || s.status === 'stale') continue
       if (s.status === 'waiting_perm') {
         a.hyst = new Hysteresis()
         this.go(a, 'desk')
@@ -122,7 +125,7 @@ export class Scene {
     for (const h of this.helpers.values()) {
       const s = sessions.get(h.pid)
       const ag = s?.agents.find((x) => x.id === h.agentId)
-      if (h.leaving || !s || !ag || s.status === 'stale') continue
+      if (h.leaving || h.riding !== null || !s || !ag || s.status === 'stale') continue
       this.go(h, h.hyst.observe(s.status === 'working' && ag.tool ? toolKind(ag.tool) : null, mono))
     }
   }
@@ -131,10 +134,12 @@ export class Scene {
     const d = (SPEED * dtMs) / 1000
     for (const a of [...this.actors.values()]) {
       this.advance(a, d)
+      if (a.riding !== null && a.path.length === 0) this.arrive(a, a.riding)
       if (a.leaving && a.path.length === 0) this.actors.delete(a.pid)
     }
     for (const [key, h] of [...this.helpers]) {
       this.advance(h, d)
+      if (h.riding !== null && h.path.length === 0) this.arrive(h, h.riding)
       if (h.leaving && h.path.length === 0) this.helpers.delete(key)
     }
   }
@@ -167,27 +172,55 @@ export class Scene {
 
   // The page shows another floor: its walkers stop where they were going, so nothing is caught mid-way between two furniture.
   setView(floor: number): void {
+    this.view = floor
     this.settle(floor)
   }
 
   settle(floor: number): void {
     for (const w of [...this.actors.values(), ...this.helpers.values()]) {
+      if (w.riding === floor) this.arrive(w, floor) // arrives where it was going
       if (w.floor !== floor) continue
       w.pos = { ...w.target }
       w.path = []
     }
   }
 
-  // The floor of a session changed: it is at its new seat at once.
+  // The floor of a session changed. On screen the avatar walks to the lift and is gone from its floor on arrival; the new floor, if it is on screen, shows it coming out of the lift.
+  // A floor not on screen plays nothing.
   private changeFloor(w: Walker, to: number, home: GridPt): void {
     this.release(w)
-    w.floor = to
     w.hyst = new Hysteresis()
     w.home = home
     w.place = 'desk'
-    w.target = home
-    w.pos = { ...home }
-    w.path = []
+    if (to === w.floor) {
+      // it came back before the lift took it
+      w.riding = null
+      w.target = home
+      w.path = route(w.pos, home)
+      return
+    }
+    if (w.floor === this.view) {
+      if (w.riding === null) {
+        w.target = LIFT_POS
+        w.path = route(w.pos, LIFT_POS)
+      }
+      w.riding = to
+      return
+    }
+    this.arrive(w, to)
+  }
+
+  private arrive(w: Walker, to: number): void {
+    w.floor = to
+    w.riding = null
+    w.target = w.home
+    if (to === this.view) {
+      w.pos = { ...LIFT_POS }
+      w.path = route(LIFT_POS, w.home)
+    } else {
+      w.pos = { ...w.home }
+      w.path = []
+    }
   }
 
   private release(w: Walker): void {
@@ -257,7 +290,7 @@ export class Scene {
       }
       if (!h) {
         if (w.owner.path.length > 0) continue
-        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis(), floor: w.floor })
+        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis(), floor: w.floor, riding: null })
       } else if (h.leaving) {
         h.leaving = false
         h.hyst = new Hysteresis()

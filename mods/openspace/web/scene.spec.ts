@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { DOOR_POS, seatSpots } from './layout'
+import { DOOR_POS, LIFT_POS, seatSpots } from './layout'
 import { BREAK_MS, breakStart, COFFEE_MS, FLIGHT_MS, onBreak, PERIOD_MS, route, Scene, type Actor, type Helper } from './scene'
 import { SPOTS } from './spots'
 import type { SessionView } from '../shared/wire'
@@ -382,6 +382,7 @@ describe('floors', () => {
   })
   test('a session that changes floor is placed at its new seat', () => {
     const sc = new Scene()
+    sc.setView(2) // neither floor is on screen
     sc.sync([sv(1, 0, { floor: 0 })], true)
     sc.sync([sv(1, 5, { floor: 1 })])
     const a = sc.actors.get(1)!
@@ -395,16 +396,109 @@ describe('floors', () => {
     sc.sync([sv(1, 0, { floor: 0, agents: ag })], true)
     sc.tick(new Map([[1, sv(1, 0, { floor: 0, agents: ag })]]), 0, 0)
     sc.sync([sv(1, 5, { floor: 1, agents: ag })])
+    for (let i = 0; i < 300; i++) sc.step(100)
     expect(sc.helpers.get('1:a')!.floor).toBe(1)
   })
   test('settle snaps the walkers of the shown floor and leaves the others walking', () => {
     const sc = new Scene()
-    sc.sync([sv(1, 0, { floor: 0 }), sv(2, 0, { floor: 1 })])
+    sc.sync([sv(1, 0, { floor: 0 })])
     expect(sc.actors.get(1)!.path.length).toBeGreaterThan(0)
-    expect(sc.actors.get(2)!.path.length).toBeGreaterThan(0)
     sc.setView(1)
-    expect(sc.actors.get(2)!.pos).toEqual(seatSpots(0).stand)
-    expect(sc.actors.get(2)!.path.length).toBe(0)
     expect(sc.actors.get(1)!.path.length).toBeGreaterThan(0)
+    sc.setView(0)
+    expect(sc.actors.get(1)!.pos).toEqual(seatSpots(0).stand)
+    expect(sc.actors.get(1)!.path.length).toBe(0)
+  })
+})
+
+describe('the lift', () => {
+  const run = (sc: Scene, n = 300) => { for (let i = 0; i < n; i++) sc.step(100) }
+  test('on screen, a session that changes floor walks to the lift and is gone from its floor on arrival', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(0)
+    expect(a.riding).toBe(1)
+    expect(a.target).toEqual(LIFT_POS)
+    expect(a.path.length).toBeGreaterThan(0)
+    run(sc)
+    expect(a.floor).toBe(1)
+    expect(a.riding).toBeNull()
+    expect(a.pos).toEqual(seatSpots(5).stand) // the new floor is off screen: it is simply there
+    expect(a.path.length).toBe(0)
+  })
+  test('when the new floor is on screen it comes out of the lift and walks to its seat', () => {
+    const sc = new Scene()
+    sc.setView(1)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.pos).toEqual(LIFT_POS)
+    expect(a.path.length).toBeGreaterThan(0)
+    run(sc)
+    expect(a.pos).toEqual(seatSpots(5).stand)
+  })
+  test('a floor not on screen plays nothing: both floors off screen, the avatar is at its seat at once', () => {
+    const sc = new Scene()
+    sc.setView(2)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.pos).toEqual(seatSpots(5).stand)
+    expect(a.path.length).toBe(0)
+  })
+  test('a session that arrives on a floor not on screen is at its seat at once, no walk from the door', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 1 })])
+    expect(sc.actors.get(1)!.pos).toEqual(seatSpots(0).stand)
+    expect(sc.actors.get(1)!.path.length).toBe(0)
+  })
+  test('the subagents ride with their session', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    const ag = [{ id: 'a', type: 'Explore', desc: '', startedAt: 0 }]
+    sc.sync([sv(1, 0, { floor: 0, agents: ag })], true)
+    sc.tick(new Map([[1, sv(1, 0, { floor: 0, agents: ag })]]), 0, 0)
+    sc.sync([sv(1, 5, { floor: 1, agents: ag })])
+    const h = sc.helpers.get('1:a')!
+    expect(h.riding).toBe(1)
+    expect(h.target).toEqual(LIFT_POS)
+    run(sc)
+    expect(h.floor).toBe(1)
+  })
+  test('while it rides the avatar takes no tool spot', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    const s0 = sv(1, 0, { floor: 0 })
+    sc.sync([s0], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    sc.tick(new Map([[1, sv(1, 5, { floor: 1, status: 'working', tool: 'Read' })]]), 5000, 5000)
+    expect(sc.actors.get(1)!.place).toBe('desk')
+  })
+  test('the viewer changing floor while it rides lets it arrive where it is going', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    sc.setView(1)
+    const a = sc.actors.get(1)!
+    expect(a.floor).toBe(1)
+    expect(a.riding).toBeNull()
+    expect(a.pos).toEqual(seatSpots(5).stand)
+  })
+  test('a session that leaves while it rides walks to the door', () => {
+    const sc = new Scene()
+    sc.setView(0)
+    sc.sync([sv(1, 0, { floor: 0 })], true)
+    sc.sync([sv(1, 5, { floor: 1 })])
+    sc.sync([])
+    const a = sc.actors.get(1)!
+    expect(a.leaving).toBe(true)
+    expect(a.riding).toBeNull()
   })
 })
