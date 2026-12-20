@@ -1,4 +1,5 @@
 // Who is where in the room: actors and subagents walking to their desk, to a spot by kind of work, or to the door; paper planes in flight.
+import { fnv1a } from '../shared/hash'
 import { toolKind } from '../shared/tools'
 import type { SessionView } from '../shared/wire'
 import { DOOR_POS, seatSpots, walkable, type GridPt } from './layout'
@@ -9,7 +10,22 @@ import { SPOTS, type Place } from './spots'
 
 export const SPEED = 2.5 // cells per second
 export const FLIGHT_MS = 1500
-export const COFFEE_MS = 10 * 60_000 // an idle session this old goes for coffee
+export const COFFEE_MS = 10 * 60_000 // an idle session this old may take its first coffee break (plus a per-session jitter)
+export const JITTER_MS = 5 * 60_000 // each session starts its first break 0 to JITTER_MS later, so they do not all leave together
+export const BREAK_MS = 3 * 60_000 // a break lasts this long, then the avatar walks back to its desk
+export const PERIOD_MS = 45 * 60_000 // further breaks start this long after the previous start
+
+// When the first break of a session starts, in idle time: COFFEE_MS plus a stable jitter drawn from the pid. scale shrinks every duration alike (debug).
+export function breakStart(pid: number, scale = 1): number {
+  return Math.round((COFFEE_MS + (fnv1a(String(pid)) % JITTER_MS)) * scale)
+}
+
+// Pure function of how long the session has been idle: true during a break, false before the first one and between breaks.
+export function onBreak(idleFor: number, pid: number, scale = 1): boolean {
+  const t = idleFor - breakStart(pid, scale)
+  if (t < 0) return false
+  return t % Math.round(PERIOD_MS * scale) < Math.round(BREAK_MS * scale)
+}
 
 export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
 // key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
@@ -95,7 +111,7 @@ export class Scene {
       }
       const kind = s.status === 'working' && s.tool ? toolKind(s.tool) : null
       const settled = a.hyst.observe(kind, mono)
-      const coffee = s.status === 'idle' && s.idleSince !== null && wall - s.idleSince >= this.coffeeMs
+      const coffee = s.status === 'idle' && s.idleSince !== null && onBreak(wall - s.idleSince, a.pid, this.coffeeMs / COFFEE_MS)
       this.go(a, coffee ? 'coffee' : settled)
     }
     for (const h of this.helpers.values()) {

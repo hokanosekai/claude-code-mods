@@ -1,6 +1,6 @@
 # openspace
 
-Every Claude Code session on this machine, and its subagents, drawn live in a pixel-art isometric office in your browser. One desk per session, subagents walk in when they start and leave when they finish, messages between agents fly across the room as paper planes. Sessions get a stable pseudo, sit in islands by git repo on a rug, walk to the bookshelf, the windows or a whiteboard by the tool they use, and go for coffee after 10 minutes idle.
+Every Claude Code session on this machine, and its subagents, drawn live in a pixel-art isometric office in your browser. One desk per session, subagents walk in when they start and leave when they finish, messages between agents fly across the room as paper planes. Sessions get a stable pseudo, sit in islands by git repo on a rug, walk to the bookshelf, the windows or a whiteboard by the tool they use, and take short coffee breaks when idle.
 
 Two parts: a small mod in each session that sends metadata to a local daemon (`openspaced`, Bun, 127.0.0.1:7477), and a page served by that daemon.
 
@@ -48,7 +48,7 @@ A `SendMessage` to a name that matches no session flies out the door.
 - Pseudo: each session shows a name like "amber otter", derived from its session id, so it stays the same across reloads. Two live sessions with the same pseudo get `#2`.
 - Islands: four islands of four desks. A new session sits in an island already used by its repo, else in an empty one, else anywhere free. The rug under an island takes its colour from the repo of the oldest session currently on that island.
 - Moves: after 2 s of reading tools (Read, Grep, Glob, LS) an avatar goes to the bookshelf, after 2 s of web tools (WebFetch, WebSearch, browser MCP) to the windows, after 2 s of planning tools (TodoWrite, plan mode, tasks) to the whiteboard. It goes back to its desk 3 s after the last such tool. Subagents do the same with their own tool.
-- Coffee: a session idle for 10 minutes walks to the coffee machine and goes back to its desk when it works again.
+- Coffee: a session idle for 10 minutes (plus 0 to 5 minutes, stable per session) walks to the coffee machine for a 3 minute break, goes back to its desk, and does it again every 45 minutes while it stays idle. A session that works again returns to its desk at once.
 - Subagents appear at their desk when they start and leave when they finish; they walk out with their session when it leaves.
 - Subagent bubbles: above each subagent, the first 24 characters of its task.
 - Looks: each avatar has its own hair, skin, accessory (glasses, headphones, beanie, beard) and top (tee, hoodie, shirt), derived from its session id. The top takes the colour of the model family (Opus purple, Sonnet blue, Haiku green, other grey). Subagents wear their session's colour, with a small chest badge in the repo colour.
@@ -57,7 +57,7 @@ A `SendMessage` to a name that matches no session flies out the door.
 - Desks: each desk keeps a few things on it (mug, plant, paper, sticky notes, lamp). The monitor shows code while a session edits, a terminal for Bash, a page for web tools, scrolling lines for other tools and a screensaver when idle. By night a typing avatar is lit by its screen and lamps turn on.
 - Effects: a sparkle when a turn ends, confetti when it ran 10 minutes or more, a puff of smoke when a tool call failed. Page loads do not trigger them.
 - Names: tags show on hover, for the selected session, for sessions waiting for permission, and for everyone while Alt is held. The selected session gets a light outline, its subagents a dimmer one.
-- Debug: `?time=HH:MM` fixes the time of day (sky, light and wall clock). Open the page with `?coffee=<seconds>` (1 to 600) to shorten the 10 minutes. Both are page parameters only, the daemon never sees them.
+- Debug: `?time=HH:MM` fixes the time of day (sky, light and wall clock). Open the page with `?coffee=<seconds>` (1 to 600) to replace the 10 minutes, the other durations scale by the same ratio. Both are page parameters only, the daemon never sees them.
 
 ## Security
 

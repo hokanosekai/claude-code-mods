@@ -18,7 +18,7 @@ import { clip } from './text'
 const sessions = new Map<number, SessionView>()
 const pseudos = new Pseudos()
 let names = new Map<number, string>()
-// ?coffee=<seconds>, 1 to 600, shortens the 10 minute coffee delay so the machine can be checked by eye. Page only: the daemon never sees it.
+// ?coffee=<seconds>, 1 to 600, replaces the 10 minute coffee delay and scales the jitter, the 3 minute break and the 45 minute period by the same ratio, so a whole cycle can be checked by eye. Page only: the daemon never sees it.
 const coffeeSec = Number(new URLSearchParams(location.search).get('coffee'))
 const scene = new Scene(coffeeSec >= 1 && coffeeSec <= 600 ? { coffeeMs: coffeeSec * 1000 } : {})
 let selected: number | null = null

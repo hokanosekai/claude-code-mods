@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { DOOR_POS, seatSpots } from './layout'
-import { FLIGHT_MS, route, Scene, type Actor, type Helper } from './scene'
+import { BREAK_MS, breakStart, COFFEE_MS, FLIGHT_MS, onBreak, PERIOD_MS, route, Scene, type Actor, type Helper } from './scene'
 import { SPOTS } from './spots'
 import type { SessionView } from '../shared/wire'
 
@@ -177,51 +177,94 @@ describe('subagent walkers', () => {
 })
 
 describe('coffee', () => {
-  test('an idle session goes for coffee after 10 minutes and comes back when it works again', () => {
-    const { sc, m } = world(sv(1, 0, { idleSince: now - 9 * MIN }))
+  // idleSince that puts the session `into` ms after the start of its first break
+  const idleIn = (pid: number, into: number, scale = 1) => now - (breakStart(pid, scale) + into)
+  test('an idle session breaks after its jitter, for 3 minutes, then walks back to its desk', () => {
+    const { sc, m } = world(sv(1, 0, { idleSince: idleIn(1, -90_000) }))
     const a = sc.actors.get(1)!
     run(sc, m, 30_000)
     expect(a.place).toBe('desk')
-    run(sc, m, 60_000)
+    run(sc, m, 90_000)
     expect(a.place).toBe('coffee')
     expect(there(a)).toBe(true)
-    m.set(1, working(1, 0))
-    run(sc, m, 10_000)
+    run(sc, m, BREAK_MS)
     expect(a.place).toBe('desk')
+    run(sc, m, 20_000)
     expect(a.pos).toEqual(seatSpots(0).stand)
+    expect(a.spot).toBeNull()
+  })
+  test('the second break starts one period after the first', () => {
+    const { sc, m } = world(sv(1, 0, { idleSince: idleIn(1, BREAK_MS + 60_000) }))
+    const a = sc.actors.get(1)!
+    run(sc, m, 20_000)
+    expect(a.place).toBe('desk')
+    // 45 min after the first start, minus what already elapsed (BREAK_MS + 60 s + 20 s)
+    expect(onBreak(breakStart(1) + PERIOD_MS - 1, 1)).toBe(false)
+    expect(onBreak(breakStart(1) + PERIOD_MS, 1)).toBe(true)
+    expect(onBreak(breakStart(1) + PERIOD_MS + BREAK_MS - 1, 1)).toBe(true)
+    expect(onBreak(breakStart(1) + PERIOD_MS + BREAK_MS, 1)).toBe(false)
+    const b = world(sv(1, 0, { idleSince: idleIn(1, PERIOD_MS - 5_000) }))
+    run(b.sc, b.m, 20_000)
+    expect(b.sc.actors.get(1)!.place).toBe('coffee')
+  })
+  test('the jitter is within 0 to 5 minutes, differs across pids and is stable per pid', () => {
+    const starts = [1, 2, 3, 4, 5, 6, 7, 8].map((p) => breakStart(p))
+    for (const s of starts) {
+      expect(s).toBeGreaterThanOrEqual(COFFEE_MS)
+      expect(s).toBeLessThan(COFFEE_MS + 5 * MIN)
+    }
+    expect(new Set(starts).size).toBeGreaterThan(1)
+    expect(breakStart(3)).toBe(breakStart(3))
   })
   test('five share the machine, the sixth stays at its desk until a place is free', () => {
-    const { sc, m } = world(...[0, 1, 2, 3, 4, 5].map((i) => sv(i + 1, i, { idleSince: now - 11 * MIN })))
+    const { sc, m } = world(...[0, 1, 2, 3, 4, 5].map((i) => sv(i + 1, i, { idleSince: idleIn(i + 1, 5_000) })))
     run(sc, m, 60_000)
     const at = [1, 2, 3, 4, 5, 6].map((p) => sc.actors.get(p)!)
     expect(at.filter((a) => a.place === 'coffee').length).toBe(5)
     expect(new Set(at.filter((a) => a.place === 'coffee').map((a) => a.spot)).size).toBe(5)
     expect(at.filter((a) => a.place === 'desk').length).toBe(1)
   })
-  test('the delay is a Scene option', () => {
-    const { sc, m } = worldWith({ coffeeMs: 20_000 }, sv(1, 0, { idleSince: now - 25_000 }))
+  test('?coffee scaling: the Scene option scales jitter, break and period by coffeeMs / COFFEE_MS', () => {
+    const scale = 20_000 / COFFEE_MS
+    expect(breakStart(1, scale)).toBe(Math.round(breakStart(1) * scale))
+    expect(breakStart(1, scale)).toBeGreaterThanOrEqual(20_000)
+    expect(breakStart(1, scale)).toBeLessThan(30_000)
+    const t = breakStart(1, scale)
+    expect(onBreak(t + BREAK_MS * scale - 1, 1, scale)).toBe(true)
+    expect(onBreak(t + BREAK_MS * scale, 1, scale)).toBe(false)
+    expect(onBreak(t + PERIOD_MS * scale, 1, scale)).toBe(true)
+    const { sc, m } = worldWith({ coffeeMs: 20_000 }, sv(1, 0, { idleSince: idleIn(1, 1_000, scale) }))
     run(sc, m, 300)
     expect(sc.actors.get(1)!.place).toBe('coffee')
     const late = worldWith({ coffeeMs: 20_000 }, sv(1, 0, { idleSince: now - 5_000 }))
     run(late.sc, late.m, 300)
     expect(late.sc.actors.get(1)!.place).toBe('desk')
   })
+  test('a session that works again leaves the machine at once', () => {
+    const { sc, m } = world(sv(1, 0, { idleSince: idleIn(1, 5_000) }))
+    run(sc, m, 30_000)
+    expect(sc.actors.get(1)!.place).toBe('coffee')
+    m.set(1, working(1, 0))
+    run(sc, m, 10_000)
+    expect(sc.actors.get(1)!.place).toBe('desk')
+    expect(sc.actors.get(1)!.pos).toEqual(seatSpots(0).stand)
+  })
   test('never for a working session, a waiting one, one with no idle time, or a stale one', () => {
-    const { sc, m } = world(working(1, 0, undefined, { idleSince: now - 99 * MIN }), sv(2, 1, { status: 'waiting_perm', idleSince: now - 99 * MIN }), sv(3, 2, { idleSince: null }))
+    const { sc, m } = world(working(1, 0, undefined, { idleSince: idleIn(1, 5_000) }), sv(2, 1, { status: 'waiting_perm', idleSince: idleIn(2, 5_000) }), sv(3, 2, { idleSince: null }))
     run(sc, m, 5000)
     expect([1, 2, 3].map((p) => sc.actors.get(p)!.place)).toEqual(['desk', 'desk', 'desk'])
-    const g = world(sv(1, 0, { idleSince: now - 11 * MIN }))
+    const g = world(sv(1, 0, { idleSince: idleIn(1, 5_000) }))
     run(g.sc, g.m, 60_000)
     g.m.set(1, sv(1, 0, { status: 'stale', idleSince: null }))
     run(g.sc, g.m, 20_000)
     expect(g.sc.actors.get(1)!.place).toBe('coffee')
   })
   test('a session that leaves frees its place at the machine', () => {
-    const { sc, m } = world(...[0, 1, 2, 3, 4, 5].map((i) => sv(i + 1, i, { idleSince: now - 11 * MIN })))
+    const { sc, m } = world(...[0, 1, 2, 3, 4, 5].map((i) => sv(i + 1, i, { idleSince: idleIn(i + 1, 5_000) })))
     run(sc, m, 60_000)
     m.delete(1)
     sc.sync(m.values())
-    run(sc, m, 60_000)
+    run(sc, m, 30_000)
     expect([2, 3, 4, 5, 6].map((p) => sc.actors.get(p)!.place)).toEqual(['coffee', 'coffee', 'coffee', 'coffee', 'coffee'])
   })
 })
