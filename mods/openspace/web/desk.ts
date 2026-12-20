@@ -40,11 +40,13 @@ export function screenMode(s: Pick<SessionView, 'status' | 'tool'> | undefined):
 export function deskItem(p: Painter, gx: number, gy: number, item: DeskItem, seat: number, lit: boolean): void {
   switch (item) {
     case 'mug': {
-      const c = mugColor(seat)
-      p.box(gx + 1.05, gy + 0.58, 0.18, 0.18, 12, 4, '#ffffff', c, c)
-      const [x, y] = at(gx + 1.27, gy + 0.68, 14)
-      p.px(x, y, '#ffffff')
-      p.px(x + 1, y + 1, '#ffffff')
+      // A 3 by 4 cup with an ink outline, a coffee top row, a colour band and a 1 pixel handle on the right.
+      const [x, y] = at(gx + 1.14, gy + 0.67, 12)
+      const ink = '#1c2033'
+      for (let j = -1; j <= 4; j++) for (let i = -1; i <= 3; i++) p.px(x + i, y + j, ink)
+      for (let j = 0; j < 4; j++) for (let i = 0; i < 3; i++) p.px(x + i, y + j, j === 0 ? '#6b3f1f' : j === 2 ? mugColor(seat) : '#f4efe0')
+      p.px(x + 4, y + 1, ink)
+      p.px(x + 4, y + 2, ink)
       break
     }
     case 'plant': {
@@ -60,8 +62,14 @@ export function deskItem(p: Painter, gx: number, gy: number, item: DeskItem, sea
       break
     }
     case 'sticky': {
-      p.box(gx + 0.66, gy + 0.54, 0.2, 0.2, 12, 1, '#fff6a8', '#e0d487', '#c8bc70')
-      p.box(gx + 0.92, gy + 0.68, 0.2, 0.2, 12, 1, '#ffb3c7', '#e098ac', '#c8849a')
+      // Two notes lying flat: a 4 wide parallelogram of 2 rows, a darker shade on the lower edge only.
+      const note = (x: number, y: number, fill: string, edge: string) => {
+        for (let i = 0; i < 4; i++) { p.px(x + i, y, fill); p.px(x + i - 1, y + 1, fill); p.px(x + i - 1, y + 2, edge) }
+      }
+      const [x1, y1] = at(gx + 0.7, gy + 0.62, 12)
+      note(x1, y1, '#fff6a8', '#d9c95c')
+      const [x2, y2] = at(gx + 0.98, gy + 0.72, 12)
+      note(x2, y2, '#ffb3c7', '#d98aa3')
       break
     }
     case 'lamp': {
