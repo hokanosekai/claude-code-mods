@@ -65,18 +65,22 @@ function agentsOf(v: unknown): AgentSnap[] {
   })
 }
 
-const LIMIT_KINDS: readonly string[] = ['five_hour', 'seven_day']
+const LIMIT_KINDS: readonly LimitKind[] = ['five_hour', 'seven_day']
+const isLimitKind = (k: unknown): k is LimitKind => LIMIT_KINDS.some((l) => l === k)
 
-// The two plan windows, one each, pct clamped to 0..100, resetsAt only as a non-negative safe integer; anything else is dropped.
+// The two plan windows, one each (the first valid window of a kind wins), pct clamped to 0..100, resetsAt only as a non-negative safe integer; anything else is dropped.
 export function limitsOf(v: unknown): Limit[] {
   if (!Array.isArray(v)) return []
   const out: Limit[] = []
-  for (const x of v.slice(0, 8)) {
+  for (const x of v.slice(0, 50)) {
+    if (out.length >= LIMIT_KINDS.length) break
     if (!x || typeof x !== 'object') continue
     const r = x as Record<string, unknown>
     const pct = num(r.pct)
-    if (typeof r.kind !== 'string' || !LIMIT_KINDS.includes(r.kind) || pct === undefined || out.some((l) => l.kind === r.kind)) continue
-    out.push({ kind: r.kind as LimitKind, pct: Math.min(100, Math.max(0, pct)), ...opt('resetsAt', uint(r.resetsAt)) } as Limit)
+    const kind = r.kind
+    if (!isLimitKind(kind) || pct === undefined || out.some((l) => l.kind === kind)) continue
+    const resetsAt = uint(r.resetsAt)
+    out.push(resetsAt === undefined ? { kind, pct: Math.min(100, Math.max(0, pct)) } : { kind, pct: Math.min(100, Math.max(0, pct)), resetsAt })
   }
   return out
 }
@@ -128,7 +132,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
         kind: 'hb', agents: agentsOf(o.agents), turnActive: o.turnActive === true, pendingPerms,
         ctxTokens: nonNeg(o.ctxTokens) ?? 0, ctxWindow: nonNeg(o.ctxWindow) ?? 0, cost: nonNeg(o.cost) ?? 0,
         cwdName: str(o.cwdName) ?? '', ...opt('repo', str(o.repo, REPO_MAX)), model: str(o.model) ?? '', ...opt('label', str(o.label)),
-        ...(limits.length > 0 ? { limits } : {}),
+        ...opt('limits', limits.length > 0 ? limits : undefined),
       }
     }
     default:

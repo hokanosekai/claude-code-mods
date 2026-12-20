@@ -140,7 +140,20 @@ describe('v4 bodies', () => {
     expect('limits' in (parseEvent({ ...hb, limits: 'nope' }) as object)).toBe(false)
   })
   test('a fractional resetsAt is dropped, the window stays', () => {
-    expect(parseEvent({ ...hb, limits: [{ kind: 'five_hour', pct: 10, resetsAt: 1.5 }] })).toMatchObject({ limits: [{ kind: 'five_hour', pct: 10 }] })
-    expect((parseEvent({ ...hb, limits: [{ kind: 'five_hour', pct: 10, resetsAt: 1.5 }] }) as { limits: object[] }).limits[0]).not.toHaveProperty('resetsAt')
+    const out = parseEvent({ ...hb, limits: [{ kind: 'five_hour', pct: 10, resetsAt: 1.5 }] }) as { limits: object[] }
+    expect(out).toMatchObject({ limits: [{ kind: 'five_hour', pct: 10 }] })
+    expect(out.limits[0]).not.toHaveProperty('resetsAt')
+  })
+  test('resetsAt boundaries', () => {
+    const at = (resetsAt: number) => (parseEvent({ ...hb, limits: [{ kind: 'five_hour', pct: 1, resetsAt }] }) as { limits: object[] }).limits[0]
+    expect(at(0)).toHaveProperty('resetsAt', 0)
+    expect(at(2 ** 53 - 1)).toHaveProperty('resetsAt', 2 ** 53 - 1)
+    expect(at(2 ** 53)).not.toHaveProperty('resetsAt')
+    expect(at(1e20)).not.toHaveProperty('resetsAt')
+  })
+  test('junk entries before the real windows do not hide them', () => {
+    const junk = Array.from({ length: 12 }, () => ({ kind: 'x', pct: 1 }))
+    const out = parseEvent({ ...hb, limits: [...junk, { kind: 'five_hour', pct: 20 }, { kind: 'seven_day', pct: 30 }] }) as { limits: unknown }
+    expect(out.limits).toEqual([{ kind: 'five_hour', pct: 20 }, { kind: 'seven_day', pct: 30 }])
   })
 })
