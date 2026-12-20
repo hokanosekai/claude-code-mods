@@ -19,7 +19,7 @@ export function startServer(o: Options) {
   const now = o.now ?? Date.now
   const state: State = emptyState()
   const hub = new Hub()
-  const meta = () => ({ floors: floorInfos(floorsOf(state.sessions.values(), state.floorBorn), state.sessions.values()), weather: weatherOf(state.sessions.values(), now()) })
+  const meta = () => ({ floors: floorInfos(floorsOf(state.sessions.values(), new Map(state.floorBorn)), state.sessions.values()), weather: weatherOf(state.sessions.values(), now()) })
   let lastMeta = JSON.stringify(meta())
   const root = normalize(o.publicDir)
   const headers = (extra: Record<string, string> = {}) => ({ ...SECURITY_HEADERS, ...extra })
