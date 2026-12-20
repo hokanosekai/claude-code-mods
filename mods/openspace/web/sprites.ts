@@ -54,6 +54,23 @@ export class Painter {
     d[i + 3] = Math.max(d[i + 3], Math.round(255 * a))
   }
 
+  // Darkens what is already painted (the shadows): nothing where nothing is painted.
+  dim(x: number, y: number, k: number): void {
+    x = Math.round(x)
+    y = Math.round(y)
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return
+    const i = (y * this.w + x) * 4
+    const d = this.data
+    if (d[i + 3] === 0) return
+    d[i] = (d[i] as number) * k
+    d[i + 1] = (d[i + 1] as number) * k
+    d[i + 2] = (d[i + 2] as number) * k
+  }
+
+  rect(x0: number, y0: number, w: number, h: number, c: string): void {
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) this.px(x, y, c)
+  }
+
   line(x0: number, y0: number, x1: number, y1: number, c: string): void {
     x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1)
     const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1
