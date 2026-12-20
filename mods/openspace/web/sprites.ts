@@ -1,5 +1,6 @@
 // All pixel art, drawn by code into an RGBA buffer: room, furniture, avatars, bubbles, planes. Original sprites.
 import type { AgentView, SessionView, Status } from '../shared/wire'
+import { blinking, dots, idleAct, keyLit, lean, pageFrame, phaseOf, poseOf, scroll, sipping, steam, typingHand, waveHand, type Pose } from './anim'
 import { toScreen } from './iso'
 import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
 import { FLIGHT_MS, type Scene, type Walker } from './scene'
@@ -192,7 +193,7 @@ function drawRugs(p: Painter, repos: (string | null)[]): void {
 }
 
 // ---------- furniture ----------
-function desk(p: Painter, gx: number, gy: number): void {
+function desk(p: Painter, gx: number, gy: number, t: number | null = null, skin = ''): void {
   for (const [lx, ly] of [[0.05, 0.75], [1.8, 0.75], [1.8, 0.05]]) p.box(gx + lx, gy + ly, 0.15, 0.15, 0, 9, C.leg, C.leg, C.leg)
   p.box(gx, gy, 2, 0.95, 9, 3, C.deskTop, C.deskL, C.deskR)
   p.box(gx + 1.5, gy + 0.12, 0.45, 0.25, 12, 1, C.monL, C.monL, C.monR)
@@ -200,6 +201,27 @@ function desk(p: Painter, gx: number, gy: number): void {
   p.box(gx + 1.45, gy + 0.15, 0.55, 0.12, 16, 8, C.monL, C.mon, C.monR)
   p.box(gx + 0.2, gy + 0.15, 0.6, 0.22, 12, 1, '#e8e6ef', '#a9a7b4', '#8d8b98')
   p.box(gx + 1.0, gy + 0.6, 0.18, 0.18, 12, 4, '#ffffff', '#e24b4b', '#c23a3a')
+  if (t === null) return
+  // the typist's forearms come from behind the monitor side of the desk: the hands hover over the back of the keyboard, one up while the other is down
+  const f = typingHand(t)
+  for (const [u, up] of [[0.33, f === 0], [0.68, f === 1]] as const) {
+    const [hx, hy] = at(gx + u, gy + 0.1, 14)
+    const y = hy - (up ? 1 : 0)
+    p.px(hx, y, skin); p.px(hx + 1, y, skin); p.px(hx, y + 1, skin); p.px(hx + 1, y + 1, skin)
+    p.px(hx - 1, y, INK); p.px(hx + 2, y, INK); p.px(hx - 1, y + 1, INK); p.px(hx + 2, y + 1, INK)
+    p.px(hx, y - 1, INK); p.px(hx + 1, y - 1, INK)
+  }
+  const k = keyLit(t)
+  for (const lit of [k, (k + 3) % 6]) {
+    const [x, y] = at(gx + 0.25 + lit * 0.09, gy + 0.22, 13)
+    p.px(x, y, GOLD)
+  }
+  const sc = scroll(t)
+  for (let i = 0; i < 3; i++) {
+    const z = 17 + ((i * 2 + sc) % 6)
+    const a = at(gx + 1.55, gy + 0.27, z), b = at(gx + 1.75 + (i % 2) * 0.1, gy + 0.27, z)
+    p.line(a[0], a[1], b[0], b[1], '#7dff9a')
+  }
 }
 
 function plant(p: Painter, gx: number, gy: number, big: boolean): void {
@@ -213,13 +235,20 @@ function plant(p: Painter, gx: number, gy: number, big: boolean): void {
   for (const [bx, by, r, c] of blobs) for (let y = -r + 1; y < r; y++) for (let x = -r + 1; x < r; x++) if (x * x + y * y < (r - 1) * (r - 1)) p.px(cx + bx + x, cy + by + y, c)
 }
 
-function coffee(p: Painter, gx: number, gy: number): void {
+function coffee(p: Painter, gx: number, gy: number, steamFrame: number | null = null): void {
   p.box(gx, gy, 1.2, 0.7, 0, 12, '#e9e3d3', '#bfb59d', '#a39a82')
   p.box(gx + 0.15, gy + 0.1, 0.6, 0.5, 12, 14, '#3a3d4a', '#c0392b', '#9c2c21')
   const [x, y] = at(gx + 0.45, gy + 0.6, 18)
   p.px(x, y, '#f9d56e')
   p.px(x + 1, y, '#f9d56e')
   p.box(gx + 0.85, gy + 0.25, 0.2, 0.2, 12, 3, '#ffffff', '#f2f2f2', '#d8d8d8')
+  if (steamFrame === null) return
+  const [sx, sy] = at(gx + 0.95, gy + 0.35, 17 + steamFrame * 2)
+  p.alpha = 0.8
+  p.px(sx, sy, '#ffffff')
+  p.px(sx + 1, sy - 2, '#ffffff')
+  p.px(sx - 1, sy - 4, '#ffffff')
+  p.alpha = 1
 }
 
 function shelf(p: Painter, gx: number, gy: number): void {
@@ -237,9 +266,9 @@ function shelf(p: Painter, gx: number, gy: number): void {
 }
 
 type Item = { depth: number; draw: () => void }
-const DECOR: ((p: Painter) => Item)[] = [
+const DECOR: ((p: Painter, steamFrame: number | null) => Item)[] = [
   (p) => ({ depth: 1.2, draw: () => shelf(p, 0.05, 0.1) }),
-  (p) => ({ depth: 14.9, draw: () => coffee(p, 14.1, 0.15) }),
+  (p, steamFrame) => ({ depth: 14.9, draw: () => coffee(p, 14.1, 0.15, steamFrame) }),
   (p) => ({ depth: 13.5, draw: () => plant(p, 12.2, 0.3, false) }),
   (p) => ({ depth: 5.5, draw: () => plant(p, 4.2, 0.25, false) }),
   (p) => ({ depth: 13.5, draw: () => plant(p, 0.25, 12.2, true) }),
@@ -270,19 +299,25 @@ export function lookOf(pid: number): Look {
 
 export type Box = { x: number; y: number; w: number; h: number }
 
-function sprite(p: Painter, rows: string[], fx: number, fy: number, look: Look, raise = false, flip = false): Box {
+export function sprite(p: Painter, rows: string[], fx: number, fy: number, look: Look, raise = false, flip = false, hand: 0 | 1 = 0, stretch = false): Box {
   const pal: Record<string, string> = {
     O: INK, E: INK, H: look.hair, h: shade(look.hair, 0.75), S: look.skin, s: shade(look.skin, 0.85), m: shade(look.skin, 0.7),
     T: look.shirt, t: shade(look.shirt, 0.78), P: look.pants ?? '#34406a', B: '#2a2a33',
   }
   const w = rows[0].length, h = rows.length
-  const rs = raise ? rows.map((r, i) => (i >= 15 && i <= 17 ? `${r.slice(0, 11)}O..` : r)) : rows
+  // A raised hand or a stretch takes the arm off the side: the overlay draws it up in the air instead.
+  const lift = (r: string, i: number, both: boolean) => {
+    if (i === 18) return `${both ? `${r[0]}.${r.slice(2, 12)}` : r.slice(0, 12)}${r.slice(12).replace('O', '.')}` // the bottom of the arm's outline goes with it
+    return i >= 15 && i <= 17 ? `${both ? '..O' : r.slice(0, 3)}${r.slice(3, 11)}O..` : r
+  }
+  const rs = raise || stretch ? rows.map((r, i) => lift(r, i, stretch)) : rows
   const x0 = Math.round(fx - w / 2), y0 = Math.round(fy - h + 1)
   rs.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') p.px(x0 + (flip ? w - 1 - x : x), y0 + y, pal[ch]) }))
   if (raise) {
     for (let y = 7; y <= 15; y++) { p.px(x0 + 12, y0 + y, INK); p.px(x0 + 13, y0 + y, look.skin); p.px(x0 + 14, y0 + y, INK) }
-    for (const [dx, dy] of [[12, 4], [13, 4], [14, 4], [11, 5], [15, 5], [11, 6], [15, 6]]) p.px(x0 + dx, y0 + dy, INK)
-    for (const [dx, dy] of [[12, 5], [13, 5], [14, 5], [12, 6], [13, 6], [14, 6]]) p.px(x0 + dx, y0 + dy, look.skin)
+    const sx = hand === 1 ? -1 : 0 // the hand tilts toward the body on the second frame, staying inside the box
+    for (const [dx, dy] of [[12, 4], [13, 4], [14, 4], [11, 5], [15, 5], [11, 6], [15, 6]]) p.px(x0 + dx + sx, y0 + dy, INK)
+    for (const [dx, dy] of [[12, 5], [13, 5], [14, 5], [12, 6], [13, 6], [14, 6]]) p.px(x0 + dx + sx, y0 + dy, look.skin)
   }
   return { x: x0, y: y0, w: raise ? w + 2 : w, h }
 }
@@ -294,6 +329,9 @@ const GLYPH: Record<string, string[]> = {
   web: ['.###.', '#.#.#', '#####', '#.#.#', '.###.'],
   grep: ['.##..', '#..#.', '#..#.', '.##..', '....#'],
   dots: ['.....', '.....', '#.#.#', '.....', '.....'],
+  think1: ['.....', '.....', '..#..', '.....', '.....'],
+  think2: ['.....', '.....', '.#.#.', '.....', '.....'],
+  think3: ['.....', '.....', '#.#.#', '.....', '.....'],
   bang: ['..#..', '..#..', '..#..', '.....', '..#..'],
 }
 
@@ -324,6 +362,76 @@ function zz(p: Painter, x: number, y: number): void {
     Z.forEach((r, yy) => [...r].forEach((ch, xx) => { if (ch === '#') p.px(x + dx + xx, y + dy + yy, '#5b7bd5') }))
   }
   p.alpha = 1
+}
+
+const GOLD = '#ffd84a'
+const EYES: [number, number][] = [[4, 6], [9, 6], [4, 7], [9, 7]]
+
+// An arm held up, centred on column cx of the avatar (13 is the right arm, 0 the left): same drawing as the raised hand of a permission wait.
+function armUp(q: (dx: number, dy: number, c: string) => void, cx: number, skin: string): void {
+  for (let y = 7; y <= 15; y++) { q(cx - 1, y, INK); q(cx, y, skin); q(cx + 1, y, INK) }
+  for (const [dx, dy] of [[-1, 4], [0, 4], [1, 4], [-2, 5], [2, 5], [-2, 6], [2, 6]]) q(cx + dx, dy, INK)
+  for (const [dx, dy] of [[-1, 5], [0, 5], [1, 5], [-1, 6], [0, 6], [1, 6]]) q(cx + dx, dy, skin)
+}
+
+// Frame-dependent pixels drawn over the base avatar. x0,y0 is the sprite's top-left, flip mirrors it like the sprite.
+export function overlay(p: Painter, pose: Pose, t: number, x0: number, y0: number, look: Look, flip: boolean): void {
+  const q = (dx: number, dy: number, c: string) => p.px(x0 + (flip ? 13 - dx : dx), y0 + dy, c)
+  const skin = look.skin
+  const eyes = (shift: number) => {
+    for (const [x, y] of EYES) q(x, y, skin)
+    for (const x of [4, 9]) { q(x + shift, 6, INK); q(x + shift, 7, INK) }
+  }
+  switch (pose) {
+    case 'idle': {
+      if (blinking(t)) { for (const [x, y] of EYES) q(x, y, skin); q(4, 7, INK); q(9, 7, INK) }
+      const act = idleAct(t)
+      if (act === 'left') eyes(-1)
+      else if (act === 'right') eyes(1)
+      else if (act === 'stretch') { armUp(q, 13, skin); armUp(q, 0, skin) }
+      break
+    }
+    case 'type': {
+      const f = typingHand(t)
+      for (const [bx, up] of [[3, f === 0], [9, f === 1]] as const) {
+        const y = up ? 15 : 16
+        for (let dx = 0; dx < 2; dx++) { q(bx + dx, y, skin); q(bx + dx, y + 1, skin); q(bx + dx, y + 2, INK) }
+      }
+      break
+    }
+    case 'think':
+      // a fist under the chin, a shade darker than the face so it reads against it
+      for (const x of [9, 10]) { q(x, 9, INK); q(x, 12, INK) }
+      for (const y of [10, 11]) { q(8, y, INK); q(11, y, INK) }
+      for (const [x, y] of [[9, 10], [10, 10], [9, 11], [10, 11]]) q(x, y, shade(skin, 0.86))
+      q(9, 10, shade(skin, 1.08))
+      break
+    case 'read': {
+      for (let y = 13; y <= 17; y++) for (let x = 4; x <= 9; x++) q(x, y, y === 13 || y === 17 || x === 4 || x === 9 ? INK : '#e8dcc0')
+      for (let y = 14; y <= 16; y++) q(6, y, '#8a5a36')
+      const page = pageFrame(t)
+      for (let y = 14; y <= 15; y++) q(7 + (page % 2), y, '#ffffff')
+      if (page >= 2) q(5, 16, '#ffffff')
+      break
+    }
+    case 'sip': {
+      // The cup is held out at chest height, and for a moment raised to the mouth.
+      const up = sipping(t)
+      const dx = up ? -2 : 1, dy = up ? 0 : 5
+      for (const [x, y] of [[10, 8], [11, 8], [10, 9], [11, 9]]) q(x + dx, y + dy, '#ffffff')
+      for (const [x, y] of [[9, 8], [9, 9], [12, 8], [12, 9], [10, 7], [11, 7], [10, 10], [11, 10]]) q(x + dx, y + dy, INK)
+      q(10 + dx, 11 + dy, skin)
+      q(11 + dx, 11 + dy, skin)
+      const s = steam(t)
+      p.alpha = 0.8
+      q(10 + dx, 6 + dy - (s % 3), '#ffffff')
+      q(11 + dx, 4 + dy - ((s + 1) % 3), '#ffffff')
+      p.alpha = 1
+      break
+    }
+    default:
+      break // walk, still, wave (the raised hand is the sprite's own) and web (a one pixel lean) draw nothing here
+  }
 }
 
 function accessory(p: Painter, kind: string, x: number, y: number): void {
@@ -367,8 +475,16 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
   drawRugs(p, rugRepos(sessions.values()))
-  for (const d of DESKS) items.push({ depth: deskDepth(d), draw: () => desk(p, d.gx, d.gy) })
-  for (const make of DECOR) items.push(make(p))
+  const typists = new Map<number, number>() // seat -> pid of whoever types at that desk
+  let sipper = false
+  for (const a of scene.actors.values()) {
+    const s = sessions.get(a.pid)
+    if (!s || s.seat === null || a.path.length > 0 || a.leaving) continue
+    if (a.place === 'coffee') sipper = true
+    if (a.place === 'desk' && poseOf({ status: s.status, tool: s.tool, place: a.place, walking: false }) === 'type') typists.set(s.seat, a.pid)
+  }
+  DESKS.forEach((d, i) => items.push({ depth: deskDepth(d), draw: () => { const pid = typists.get(i); if (pid === undefined) desk(p, d.gx, d.gy); else desk(p, d.gx, d.gy, now + phaseOf(pid), lookOf(pid).skin) } }))
+  for (const make of DECOR) items.push(make(p, sipper ? steam(now) : null))
   for (const a of scene.actors.values()) {
     const s = sessions.get(a.pid)
     const look = lookOf(a.pid)
@@ -378,13 +494,17 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     items.push({ depth: a.pos.gx + a.pos.gy, draw: () => {
       const [fx, fy] = at(a.pos.gx, a.pos.gy)
       if (status === 'stale') { p.alpha = 0.55; p.grey = true }
+      const t = now + phaseOf(a.pid)
+      const pose = poseOf({ status, tool: s?.tool, place: a.place, walking })
+      const lx = pose === 'web' ? lean(t) * (flip ? -1 : 1) : 0
       const bob = walking ? Math.floor(now / 150) % 2 : 0
-      const box = sprite(p, AV, fx, fy - bob, look, !walking && status === 'waiting_perm', flip)
+      const box = sprite(p, AV, fx + lx, fy - bob, look, pose === 'wave', flip, waveHand(t), pose === 'idle' && idleAct(t) === 'stretch')
+      overlay(p, pose, t, box.x, box.y, look, flip)
       p.alpha = 1
       p.grey = false
       hits.push({ key: `session:${a.pid}`, pid: a.pid, box, label: { x: fx + 5, y: box.y - 1 }, name: names.get(a.pid) ?? s?.displayName ?? '', kind: 'session', status })
       if (walking || !s) return
-      if (status === 'working') { const g = glyphOf(s.tool ?? ''); overlays.push(() => bubble(p, fx + 10, box.y + 2, g)) }
+      if (status === 'working') { const g = s.tool ? glyphOf(s.tool) : `think${dots(t)}`; overlays.push(() => bubble(p, fx + 10, box.y + 2, g)) }
       if (status === 'waiting_perm' && Math.floor(now / 400) % 3 !== 2) overlays.push(() => bubble(p, fx + 13, box.y - 1, 'bang', '#ff9a1f', INK, '#ffffff'))
       if (status === 'idle' && a.place === 'desk') { const lift = Math.floor(now / 300) % 3; overlays.push(() => zz(p, fx + 8, box.y - 2 - lift)) }
     } })

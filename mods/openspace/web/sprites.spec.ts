@@ -3,7 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import type { SessionView } from '../shared/wire'
 import { CANVAS_H, CANVAS_W } from './layout'
 import { Scene } from './scene'
-import { at, drawFrame, drawRoom, glyphOf, lookOf, Painter } from './sprites'
+import { phaseOf, type Pose } from './anim'
+import { at, drawFrame, drawRoom, glyphOf, lookOf, overlay, Painter } from './sprites'
 
 import { sv as fixture } from './fixtures'
 const sv = (pid: number, seat: number, over: Partial<SessionView> = {}): SessionView => fixture(pid, seat, { status: 'working', ...over })
@@ -107,5 +108,69 @@ describe('subagent depth', () => {
         expect([p.data[i], p.data[i + 1], p.data[i + 2]]).toEqual([0x4a, 0x4f, 0x63])
       }
     }
+  })
+})
+
+const sig = (d: Uint8ClampedArray) => {
+  let h = 0
+  for (let i = 0; i < d.length; i += 3) h = (Math.imul(h, 31) + (d[i] as number)) | 0
+  return h
+}
+const frameOf = (s: SessionView, now: number) => {
+  const p = new Painter(CANVAS_W, CANVAS_H)
+  const sc = new Scene()
+  const m = new Map([[s.pid, s]])
+  sc.sync(m.values(), true)
+  drawFrame(p, sc, m, now)
+  return p.data
+}
+const paint = (pose: Pose, t: number, flip = false) => {
+  const p = new Painter(40, 40)
+  overlay(p, pose, t, 10, 5, lookOf(1), flip)
+  return p.data
+}
+const blank = (d: Uint8ClampedArray) => d.every((v) => v === 0)
+
+describe('micro-animations', () => {
+  test('idle: a blink paints the lids, open eyes paint nothing', () => {
+    expect(blank(paint('idle', 0))).toBe(false)
+    expect(blank(paint('idle', 1000))).toBe(true)
+  })
+  test('idle: a look left, a look right and a stretch each paint something different', () => {
+    const left = sig(paint('idle', 10_100))
+    const right = sig(paint('idle', 10_600))
+    const stretch = sig(paint('idle', 8200))
+    expect(new Set([left, right, stretch]).size).toBe(3)
+    expect(blank(paint('idle', 10_100))).toBe(false)
+  })
+  test('type: the hands swap every 160 ms, and the picture is mirrored with the sprite', () => {
+    expect(sig(paint('type', 0))).not.toBe(sig(paint('type', 160)))
+    expect(sig(paint('type', 0))).not.toBe(sig(paint('type', 0, true)))
+  })
+  test('read: the page flips; sip: the cup rises for a moment and the steam moves; think: the hand is on the chin', () => {
+    expect(sig(paint('read', 0))).not.toBe(sig(paint('read', 600)))
+    expect(sig(paint('sip', 0))).not.toBe(sig(paint('sip', 3000)))
+    expect(sig(paint('sip', 3000))).not.toBe(sig(paint('sip', 3260)))
+    expect(blank(paint('think', 0))).toBe(false)
+  })
+  test('walking, a stale session and a plain web stand paint no overlay', () => {
+    for (const pose of ['walk', 'still', 'wave'] as const) expect(blank(paint(pose, 0))).toBe(true)
+  })
+  test('a session typing at its desk animates the hands, the keys and the monitor', () => {
+    const s = sv(1, 0, { tool: 'Bash' })
+    const sigs = new Set<number>()
+    for (let t = 0; t < 1000; t += 40) sigs.add(sig(frameOf(s, t)))
+    expect(sigs.size).toBeGreaterThan(2)
+  })
+  test('a session waiting for permission waves its raised hand', () => {
+    const s = sv(1, 0, { status: 'waiting_perm' })
+    expect(sig(frameOf(s, 0))).not.toBe(sig(frameOf(s, 220)))
+    expect(phaseOf(1)).toBeGreaterThanOrEqual(0)
+  })
+  test('a working session without a tool shows a thinking bubble whose dots count', () => {
+    const s = sv(1, 0)
+    const sigs = new Set<number>()
+    for (let t = 0; t < 1200; t += 380) sigs.add(sig(frameOf(s, t)))
+    expect(sigs.size).toBeGreaterThan(1)
   })
 })
