@@ -72,6 +72,34 @@ describe('sky weather', () => {
   test('clouds show at night when it is not clear, and the same light gives the same sky', () => {
     const night = (k: 'clear' | 'storm') => { const p = new Painter(320, 180); drawSky(p, lightAt(2 * 60), k); return p }
     expect(night('storm').data).not.toEqual(night('clear').data)
+    const CLOUD: [number, number, number] = [0x4a, 0x51, 0x63] // CLOUD_DARK at its full strength is never reached, so look at the darkest cloud tone family below
+    const cloudy = (p: Painter) => { let n = 0; for (let i = 0; i < p.data.length; i += 4) if (Math.abs(p.data[i]! - CLOUD[0]) < 14 && Math.abs(p.data[i + 1]! - CLOUD[1]) < 14 && Math.abs(p.data[i + 2]! - CLOUD[2]) < 14) n++; return n }
+    expect(cloudy(night('storm'))).toBeGreaterThan(0)
+    expect(cloudy(night('clear'))).toBe(0)
     expect(noon('rain').data).toEqual(noon('rain').data)
+  })
+})
+
+describe('sky weather at night', () => {
+  const at = (m: number, k: 'clear' | 'rain' | 'storm') => { const p = new Painter(320, 180); drawSky(p, lightAt(m), k); return p }
+  const STAR = [[0xff, 0xff, 0xff], [0xb9, 0xc4, 0xee]] as const
+  const stars = (p: Painter) => STAR.reduce((n, c) => n + count(p, c as unknown as [number, number, number]), 0)
+  test('a storm hides the stars', () => {
+    expect(stars(at(2 * 60, 'storm'))).toBeLessThan(stars(at(2 * 60, 'clear')) * 0.4)
+    expect(stars(at(2 * 60, 'rain'))).toBeLessThan(stars(at(2 * 60, 'clear')))
+  })
+  test('a storm dims the moon and the caller alpha is kept', () => {
+    const moon = (p: Painter) => { let m = 0; for (let i = 0; i < p.data.length; i += 4) { const s = p.data[i]! + p.data[i + 1]! + p.data[i + 2]!; if (s < 765) m = Math.max(m, s) } return m }
+    // find a minute where the moon is up
+    let t = 0
+    for (let m = 0; m < 1440 && !t; m += 30) if (lightAt(m).night > 0.9 && count(at(m, 'clear'), [0xf4, 0xf1, 0xd0]) > 0) t = m
+    expect(t).toBeGreaterThan(0)
+    expect(count(at(t, 'storm'), [0xf4, 0xf1, 0xd0])).toBe(0)
+    const clear = at(t, 'clear'), storm = at(t, 'storm')
+    expect(moon(storm)).toBeLessThan(moon(clear))
+    const p = new Painter(320, 180)
+    p.alpha = 0.5
+    drawSky(p, lightAt(t), 'storm')
+    expect(p.alpha).toBe(0.5)
   })
 })

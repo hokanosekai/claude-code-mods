@@ -47,7 +47,7 @@ export function drawSky(p: Painter, light: Light, kind: WeatherKind = 'clear'): 
   const top = mixHex(light.top, OVERCAST, wx.dark * 0.5), bottom = mixHex(light.bottom, OVERCAST, wx.dark * 0.5)
   for (let y = 0; y < p.h; y++) p.rect(0, y, p.w, 1, mixHex(top, bottom, Math.min(1, (y / p.h) * 1.15)))
   if (light.night > 0.3) {
-    const n = Math.floor(light.night * (p.w * p.h) / 900)
+    const n = Math.floor(light.night * (1 - wx.dark) * (p.w * p.h) / 900) // a storm hides the stars
     for (let i = 0; i < n; i++) {
       const x = h32(i, 1) % p.w, y = h32(i, 2) % Math.floor(p.h * 0.65)
       p.px(x, y, h32(i, 3) % 5 === 0 ? '#ffffff' : '#b9c4ee')
@@ -65,6 +65,7 @@ export function drawSky(p: Painter, light: Light, kind: WeatherKind = 'clear'): 
   }
   if (moon !== null) {
     const { x, y } = arc(moon)
+    p.alpha = 1 - wx.dark // the moon fades behind the clouds
     // the crescent: a disc minus a shifted disc, so no sky colour is painted over the stars or the gradient
     for (let dy = -6; dy <= 6; dy++) {
       for (let dx = -6; dx <= 6; dx++) {
@@ -73,6 +74,7 @@ export function drawSky(p: Painter, light: Light, kind: WeatherKind = 'clear'): 
         p.px(x + dx, y + dy, '#f4f1d0')
       }
     }
+    p.alpha = 1
   }
   if (light.night < 0.6 || kind !== 'clear') {
     const c = mixHex(mixHex('#ffffff', light.bottom, Math.min(1, 0.45 * light.night * 2)), CLOUD_DARK, wx.dark)

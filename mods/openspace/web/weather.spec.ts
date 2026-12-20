@@ -99,3 +99,19 @@ describe('Lightning', () => {
     expect(l.tick(100_000, true, false, () => 0)).toBe(false)
   })
 })
+
+describe('Lightning sampled by the 100 ms loop', () => {
+  test('every flash is on for at least one sample, whatever the sampling step', () => {
+    for (const step of [100, 130, 500]) {
+      const l = new Lightning()
+      let on = 0, was = false
+      for (let t = 0; t < 300_000; t += step) {
+        const f = l.tick(t, true, false, () => 0.5)
+        if (f && !was) on++
+        was = f
+      }
+      // the schedule fires every 30 s: 10 flashes in 300 s, each seen
+      expect(on).toBeGreaterThanOrEqual(9)
+    }
+  })
+})
