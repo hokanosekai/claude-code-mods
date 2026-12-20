@@ -1,6 +1,6 @@
 # openspace
 
-Every Claude Code session on this machine, and its subagents, drawn live in a pixel-art isometric office in your browser. One desk per session, subagents walk in when they start and leave when they finish, messages between agents fly across the room as paper planes.
+Every Claude Code session on this machine, and its subagents, drawn live in a pixel-art isometric office in your browser. One desk per session, subagents walk in when they start and leave when they finish, messages between agents fly across the room as paper planes. Sessions get a stable pseudo, sit in islands by git repo on a rug, walk to the bookshelf, the windows or a whiteboard by the tool they use, and go for coffee after 10 minutes idle.
 
 Two parts: a small mod in each session that sends metadata to a local daemon (`openspaced`, Bun, 127.0.0.1:7477), and a page served by that daemon.
 
@@ -30,12 +30,27 @@ Sent to the daemon, on your machine only:
 - session cost, context tokens and context window
 - tool names and their status
 - subagent types, with a description redacted and cut to 80 characters
+- the repo name: the folder that holds the nearest `.git`, else the project folder name
+- a one-line progress text of each running subagent (what it is doing), redacted and cut to 80 characters
 - `SendMessage` target names
 - an optional label: `OPENSPACE_LABEL`, or `CREW_SCOPE` when the crew mod is used
 
 Never sent: prompts, tool input, tool output, file contents.
 
+The progress text of a subagent is the model's own progress label. It is the one model-written text that leaves a session, and only to 127.0.0.1. It goes through the same redaction as every other string (secret shapes masked, control characters and line breaks removed) and is cut to 80 characters, so it can still show file names.
+
+The session title is not shown: managed plugins can skip the classic session hooks that carry it. The panel shows the folder, then the pseudo.
+
 A `SendMessage` to a name that matches no session flies out the door.
+
+## In the room
+
+- Pseudo: each session shows a name like "amber otter", derived from its session id, so it stays the same across reloads. Two live sessions with the same pseudo get `#2`.
+- Islands: four islands of four desks. A new session sits in an island already used by its repo, else in an empty one, else anywhere free. The rug under an island takes its colour from the repo of its first occupant.
+- Moves: after 2 s of reading tools (Read, Grep, Glob, LS) an avatar goes to the bookshelf, after 2 s of web tools (WebFetch, WebSearch, browser MCP) to the windows, after 2 s of planning tools (TodoWrite, plan mode, tasks) to the whiteboard. It goes back to its desk 3 s after the last such tool. Subagents do the same with their own tool.
+- Coffee: a session idle for 10 minutes walks to the coffee machine and goes back to its desk when it works again.
+- Subagent bubbles: above each subagent, the first 24 characters of its task.
+- Debug: open the page with `?coffee=<seconds>` (1 to 600) to shorten the 10 minutes. It is a page parameter only, the daemon never sees it.
 
 ## Security
 
@@ -62,5 +77,5 @@ Then `/plugin uninstall openspace`. The paths above are the defaults: `XDG_DATA_
 ## Limits
 
 - Local only. No remote machines, no sync.
-- 12 desks, the rest go in a corridor list.
+- 16 desks, the rest go in a corridor list.
 - Read only: the page cannot act on a session.
