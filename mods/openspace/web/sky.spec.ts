@@ -39,4 +39,14 @@ describe('sky', () => {
     const gradientBottom = lightAt(13 * 60).bottom
     expect(bottom).not.toEqual([parseInt(gradientBottom.slice(1, 3), 16), parseInt(gradientBottom.slice(3, 5), 16), parseInt(gradientBottom.slice(5, 7), 16)])
   })
+  test('the painter alpha of the caller is restored, and the sky is opaque whatever it was', () => {
+    const p = new Painter(320, 180)
+    p.alpha = 0.3
+    drawSky(p, lightAt(13 * 60))
+    expect(p.alpha).toBe(0.3)
+    expect(p.data.filter((_, i) => i % 4 === 3).every((v) => v === 255)).toBe(true)
+    const q = new Painter(320, 180)
+    drawSky(q, lightAt(13 * 60))
+    expect(p.data).toEqual(q.data)
+  })
 })

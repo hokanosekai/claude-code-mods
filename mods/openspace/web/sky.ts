@@ -30,6 +30,8 @@ function skyline(p: Painter, light: Light, near: boolean): void {
 }
 
 export function drawSky(p: Painter, light: Light): void {
+  const keep = p.alpha // the caller's alpha is restored; the sky itself is drawn opaque
+  p.alpha = 1
   for (let y = 0; y < p.h; y++) p.rect(0, y, p.w, 1, mixHex(light.top, light.bottom, Math.min(1, (y / p.h) * 1.15)))
   if (light.night > 0.3) {
     const n = Math.floor(light.night * (p.w * p.h) / 900)
@@ -69,4 +71,5 @@ export function drawSky(p: Painter, light: Light): void {
   }
   skyline(p, light, false)
   skyline(p, light, true)
+  p.alpha = keep
 }
