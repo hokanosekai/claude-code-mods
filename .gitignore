@@ -7,3 +7,4 @@ mods/*/.claude-plugin/types/
 .worktrees/
 mods/bambu/helper/dist/
 .claude/worktrees/
+mods/openspace/dist/

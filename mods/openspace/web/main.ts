@@ -1,0 +1,305 @@
+// Page glue: state from the daemon, the render loop, labels, selection and the HUD.
+import { Pseudos } from '../shared/pseudo'
+import type { Patch, SessionView } from '../shared/wire'
+import { minutesOf, parseTimeParam } from './clock'
+import { lightAt, lightKey, phaseNow, type Phase } from './daycycle'
+import { Effects } from './effects'
+import { drawIcon, iconFor } from './icons'
+import { labelVisible, pickHit } from './labels'
+import { fitScale } from './iso'
+import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
+import { renderPanel } from './panel'
+import { Scene } from './scene'
+import { placeBubbles, type Rect } from './place'
+import { drawFrame, drawRoom, Painter, type Hit } from './sprites'
+import { drawSky } from './sky'
+import { clip } from './text'
+
+const sessions = new Map<number, SessionView>()
+const pseudos = new Pseudos()
+let names = new Map<number, string>()
+// ?coffee=<seconds>, 1 to 600, shortens the 10 minute coffee delay so the machine can be checked by eye. Page only: the daemon never sees it.
+const coffeeSec = Number(new URLSearchParams(location.search).get('coffee'))
+const scene = new Scene(coffeeSec >= 1 && coffeeSec <= 600 ? { coffeeMs: coffeeSec * 1000 } : {})
+let selected: number | null = null
+let scale = 3
+let hits: Hit[] = []
+const effects = new Effects()
+let hover: { key: string; kind: 'session' | 'agent'; pid: number } | null = null
+let alt = false
+let phase: Phase | null = null
+const phaseChip = document.getElementById('c-phase') as HTMLElement
+const phaseIcon = (document.getElementById('phase-icon') as HTMLCanvasElement).getContext('2d') as CanvasRenderingContext2D
+const PHASE_NAME: Record<Phase, string> = { night: 'night', dawn: 'dawn', day: 'day', dusk: 'dusk' }
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const stage = $<HTMLDivElement>('stage')
+const wrap = $<HTMLDivElement>('room-wrap')
+const canvas = $<HTMLCanvasElement>('room')
+const labels = $<HTMLDivElement>('labels')
+const panel = $<HTMLElement>('panel')
+canvas.width = CANVAS_W
+canvas.height = CANVAS_H
+const ctx = canvas.getContext('2d')!
+const painter = new Painter(CANVAS_W, CANVAS_H)
+const background = new Uint8ClampedArray(painter.data.length)
+const skyCanvas = $<HTMLCanvasElement>('sky')
+const skyCtx = skyCanvas.getContext('2d')!
+let skyPainter = new Painter(1, 1)
+
+// ?time=HH:MM fixes the hour of the page (sky, tint, clock). Page only: the daemon never sees it.
+const fixedMinutes = parseTimeParam(new URLSearchParams(location.search).get('time'))
+const minutesNow = (): number => fixedMinutes ?? minutesOf(new Date())
+let light = lightAt(minutesNow())
+let lightK = lightKey(minutesNow())
+let lastMinute = minutesNow()
+
+// The sky behind the room is as big as the page, in the room's own pixels, and is drawn only when the light changes or the page is resized.
+function paintSky(): void {
+  const w = Math.ceil(innerWidth / scale), h = Math.ceil(innerHeight / scale)
+  if (skyPainter.w !== w || skyPainter.h !== h) {
+    skyPainter = new Painter(w, h)
+    skyCanvas.width = w
+    skyCanvas.height = h
+    skyCanvas.style.width = `${w * scale}px`
+    skyCanvas.style.height = `${h * scale}px`
+  }
+  drawSky(skyPainter, light)
+  skyCtx.putImageData(new ImageData(skyPainter.data, w, h), 0, 0)
+}
+// The room's windows and clock are baked into `background`: redone when the light changes and at each minute, never per frame.
+function bakeRoom(): void {
+  painter.data.fill(0)
+  drawRoom(painter, light)
+  background.set(painter.data)
+}
+bakeRoom()
+
+function resize(): void {
+  scale = fitScale(stage.clientWidth, stage.clientHeight, CANVAS_W, CANVAS_H)
+  wrap.style.width = `${CANVAS_W * scale}px`
+  wrap.style.height = `${CANVAS_H * scale}px`
+  paintSky()
+}
+addEventListener('resize', resize)
+resize()
+
+function tickLight(): void {
+  const m = minutesNow()
+  if (m === lastMinute) return
+  lastMinute = m
+  const k = lightKey(m)
+  light = lightAt(m)
+  bakeRoom()
+  if (k !== lightK) {
+    lightK = k
+    paintSky()
+  }
+}
+
+const nameOf = (pid: number): string => names.get(pid) ?? sessions.get(pid)?.displayName ?? ''
+const rename = (): void => {
+  names = pseudos.assign(sessions.values())
+}
+
+function posOf(pid: number): GridPt {
+  const a = scene.actors.get(pid)
+  if (a) return a.pos
+  const s = sessions.get(pid)
+  return s && s.seat !== null ? seatSpots(s.seat).stand : DOOR_POS
+}
+
+function select(pid: number | null): void {
+  const same = pid !== null && pid === selected
+  const top = panel.scrollTop
+  selected = pid
+  renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, pid === null ? '' : nameOf(pid), () => select(null))
+  if (same) panel.scrollTop = top
+}
+
+type Link = 'up' | 'down' | 'retrying' | 'unpaired'
+function hud(link: Link): void {
+  const all = [...sessions.values()]
+  $('c-sessions').textContent = `${all.length} session${all.length === 1 ? '' : 's'}`
+  const agents = all.reduce((n, s) => n + s.agents.length, 0)
+  $('c-agents').textContent = `${agents} subagent${agents === 1 ? '' : 's'}`
+  const perms = all.filter((s) => s.status === 'waiting_perm').length
+  const pe = $('c-perms')
+  pe.hidden = perms === 0
+  pe.textContent = `${perms} waiting for permission`
+  const corridor = all.filter((s) => s.seat === null).map((s) => nameOf(s.pid))
+  const ce = $('corridor')
+  ce.hidden = corridor.length === 0
+  ce.textContent = `corridor: ${corridor.join(', ')}`
+  $('daemon').classList.toggle('down', link !== 'up')
+  $('daemon-text').textContent =
+    link === 'up' ? `daemon ${location.host}` : link === 'unpaired' ? 'not paired: run "openspaced pair"' : link === 'retrying' ? 'daemon unreachable, retrying' : 'connecting'
+}
+
+function apply(p: Patch): void {
+  if (p.kind === 'session') {
+    effects.observe(sessions.get(p.session.pid), p.session, performance.now())
+    sessions.set(p.session.pid, p.session)
+  } else if (p.kind === 'removed') {
+    sessions.delete(p.pid)
+    effects.forget(p.pid)
+    if (selected === p.pid) select(null)
+  } else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
+  rename()
+  scene.sync(sessions.values())
+  if (selected !== null) select(selected)
+}
+
+let loading = false
+let buffered: Patch[] = []
+let unpaired = false
+
+// Snapshot first, then the patches that arrived while it was loading.
+async function load(): Promise<boolean> {
+  loading = true
+  buffered = []
+  try {
+    const r = await fetch('/state')
+    unpaired = r.status === 401
+    if (!r.ok) return false
+    const j = (await r.json()) as { sessions: SessionView[] }
+    sessions.clear()
+    for (const s of j.sessions) sessions.set(s.pid, s)
+    effects.prune(performance.now(), new Set(sessions.keys())) // nothing held for a session that left while the page was away
+    rename()
+    scene.sync(sessions.values(), scene.actors.size === 0)
+    if (selected !== null && !sessions.has(selected)) select(null)
+    for (const p of buffered) apply(p)
+    return true
+  } catch {
+    return false
+  } finally {
+    loading = false
+    buffered = []
+  }
+}
+
+let delay = 1000
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+function connect(): void {
+  const es = new EventSource('/events')
+  es.addEventListener('open', () => {
+    delay = 1000
+    void load().then((ok) => hud(ok ? 'up' : unpaired ? 'unpaired' : 'down'))
+  })
+  es.addEventListener('patch', (ev) => {
+    let p: Patch
+    try {
+      p = JSON.parse((ev as MessageEvent).data) as Patch
+    } catch {
+      return
+    }
+    if (loading) buffered.push(p)
+    else {
+      apply(p)
+      hud('up')
+    }
+  })
+  es.addEventListener('error', () => {
+    if (es.readyState !== EventSource.CLOSED) {
+      hud('retrying')
+      return
+    }
+    es.close()
+    if (retryTimer !== null) return
+    hud(unpaired ? 'unpaired' : 'retrying')
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      connect()
+    }, delay)
+    delay = Math.min(delay * 2, 15000)
+  })
+}
+
+const tags = new Map<string, HTMLSpanElement>()
+function renderLabels(): void {
+  const live = new Set<string>()
+  const tag = (key: string, text: string, cls: string, x: number, y: number): HTMLSpanElement => {
+    live.add(key)
+    let t = tags.get(key)
+    if (!t) {
+      t = document.createElement('span')
+      tags.set(key, t)
+      labels.append(t)
+    }
+    t.textContent = text
+    t.className = cls
+    t.style.left = `${x}px`
+    t.style.top = `${y}px`
+    return t
+  }
+  const fixed: HTMLSpanElement[] = []
+  const bubbles: { el: HTMLSpanElement; top: number }[] = []
+  for (const h of hits) {
+    if (!labelVisible({ key: h.key, kind: h.kind, pid: h.pid, status: h.status }, { selected, hover, alt })) continue
+    fixed.push(tag(h.key, h.name, `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`, h.label.x * scale, h.label.y * scale))
+    if (h.kind === 'agent' && h.task) {
+      const top = h.label.y * scale - 26
+      bubbles.push({ el: tag(`${h.key}:task`, clip(h.task, 24), 'tag task', (h.box.x + h.box.w / 2) * scale, top), top })
+    }
+  }
+  // Session tags win: a bubble that lands on a tag or an earlier bubble moves up, or is hidden for this frame.
+  const box = (e: HTMLElement, cx: boolean): Rect => {
+    const w = e.offsetWidth
+    const h = e.offsetHeight
+    const left = Number.parseFloat(e.style.left)
+    return { x: cx ? left - w / 2 : left - w, y: Number.parseFloat(e.style.top) - h, w, h }
+  }
+  const lifts = placeBubbles(fixed.map((e) => box(e, false)), bubbles.map((b) => box(b.el, true)))
+  bubbles.forEach((b, i) => {
+    const lift = lifts[i]
+    b.el.style.visibility = lift === null ? 'hidden' : ''
+    if (lift) b.el.style.top = `${b.top - lift}px`
+  })
+  for (const [k, t] of tags) if (!live.has(k)) { t.remove(); tags.delete(k) }
+}
+
+canvas.addEventListener('click', (ev) => {
+  const hit = pickHit(hits, ev.offsetX / scale, ev.offsetY / scale)
+  select(hit ? hit.pid : null)
+})
+canvas.addEventListener('mousemove', (ev) => {
+  const h = pickHit(hits, ev.offsetX / scale, ev.offsetY / scale)
+  hover = h ? { key: h.key, kind: h.kind, pid: h.pid } : null
+})
+canvas.addEventListener('mouseleave', () => { hover = null })
+addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && selected !== null) select(null)
+  if (ev.key === 'Alt') alt = true
+})
+addEventListener('keyup', (ev) => { if (ev.key === 'Alt') alt = false })
+addEventListener('blur', () => { alt = false })
+
+function tickPhase(): void {
+  const ph = phaseNow(minutesNow())
+  if (ph === phase) return
+  phase = ph
+  drawIcon(phaseIcon, iconFor(ph))
+  phaseChip.title = PHASE_NAME[ph]
+  ;(document.getElementById('phase-text') as HTMLElement).textContent = PHASE_NAME[ph]
+  phaseChip.hidden = false
+}
+
+let last = performance.now()
+setInterval(() => {
+  const now = performance.now()
+  scene.tick(sessions, Date.now(), now)
+  scene.step(now - last)
+  scene.prune(now)
+  effects.prune(now)
+  last = now
+  tickLight()
+  tickPhase()
+  painter.data.set(background)
+  hits = drawFrame(painter, scene, sessions, now, names, { light, effects, selected })
+  ctx.putImageData(new ImageData(painter.data, CANVAS_W, CANVAS_H), 0, 0)
+  renderLabels()
+}, 100)
+
+hud('down')
+connect()

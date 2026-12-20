@@ -1,0 +1,226 @@
+// Who is where in the room: actors and subagents walking to their desk, to a spot by kind of work, or to the door; paper planes in flight.
+import { toolKind } from '../shared/tools'
+import type { SessionView } from '../shared/wire'
+import { DOOR_POS, seatSpots, walkable, type GridPt } from './layout'
+import { lookKey, modelFamily, type Family } from './look'
+import { Hysteresis } from './moves'
+import { bfs } from './path'
+import { SPOTS, type Place } from './spots'
+
+export const SPEED = 2.5 // cells per second
+export const FLIGHT_MS = 1500
+export const COFFEE_MS = 10 * 60_000 // an idle session this old goes for coffee
+
+export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
+// key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
+export type Actor = Walker & { pid: number; leaving: boolean; key: string; keyPinned: boolean; family: Family }
+export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
+export type PlaneFlight = { from: GridPt; to: GridPt; t0: number }
+
+const cellOf = (p: GridPt) => ({ x: Math.floor(p.gx), y: Math.floor(p.gy) })
+const same = (a: GridPt, b: GridPt) => a.gx === b.gx && a.gy === b.gy
+
+export function route(from: GridPt, to: GridPt): GridPt[] {
+  const cells = bfs(walkable, cellOf(from), cellOf(to))
+  if (!cells) return [{ ...to }]
+  const pts = cells.slice(1).map((c) => ({ gx: c.x + 0.5, gy: c.y + 0.5 }))
+  pts.pop()
+  pts.push({ ...to })
+  return pts
+}
+
+export class Scene {
+  actors = new Map<number, Actor>()
+  helpers = new Map<string, Helper>() // subagents, key "<pid>:<agentId>"
+  flights: PlaneFlight[] = []
+  private taken = new Set<number>() // indexes into SPOTS
+  private coffeeMs: number
+
+  constructor(opts: { coffeeMs?: number } = {}) {
+    this.coffeeMs = opts.coffeeMs ?? COFFEE_MS
+  }
+
+  sync(sessions: Iterable<SessionView>, instant = false): void {
+    const list = [...sessions]
+    const seen = new Set<number>()
+    for (const s of list) {
+      if (s.seat === null) continue
+      seen.add(s.pid)
+      const spot = seatSpots(s.seat).stand
+      const a = this.actors.get(s.pid)
+      if (a) {
+        // The look never changes mid-session: the key is the pid until the first session id arrives, then that id for good.
+        if (!a.keyPinned && s.sid) {
+          a.key = s.sid
+          a.keyPinned = true
+        }
+        a.family = modelFamily(s.model)
+      }
+      if (!a) {
+        this.actors.set(s.pid, {
+          pid: s.pid, key: lookKey(s), keyPinned: s.sid !== '', family: modelFamily(s.model), pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
+          place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false,
+        })
+      } else if (a.leaving || !same(a.home, spot)) {
+        this.release(a)
+        a.hyst = new Hysteresis()
+        a.leaving = false
+        a.home = spot
+        a.place = 'desk'
+        a.target = spot
+        a.path = route(a.pos, spot)
+      }
+    }
+    for (const a of this.actors.values()) {
+      if (!seen.has(a.pid) && !a.leaving) {
+        this.release(a)
+        a.leaving = true
+        a.target = DOOR_POS
+        a.path = route(a.pos, DOOR_POS)
+      }
+    }
+    this.syncHelpers(list)
+  }
+
+  // Called once per frame with the epoch clock: each walker's tool feeds its hysteresis and may change where it goes.
+  tick(sessions: ReadonlyMap<number, SessionView>, wall: number, mono: number = wall): void {
+    this.syncHelpers(sessions.values())
+    for (const a of this.actors.values()) {
+      const s = sessions.get(a.pid)
+      if (a.leaving || !s || s.status === 'stale') continue
+      if (s.status === 'waiting_perm') {
+        a.hyst = new Hysteresis()
+        this.go(a, 'desk')
+        continue
+      }
+      const kind = s.status === 'working' && s.tool ? toolKind(s.tool) : null
+      const settled = a.hyst.observe(kind, mono)
+      const coffee = s.status === 'idle' && s.idleSince !== null && wall - s.idleSince >= this.coffeeMs
+      this.go(a, coffee ? 'coffee' : settled)
+    }
+    for (const h of this.helpers.values()) {
+      const s = sessions.get(h.pid)
+      const ag = s?.agents.find((x) => x.id === h.agentId)
+      if (h.leaving || !s || !ag || s.status === 'stale') continue
+      this.go(h, h.hyst.observe(s.status === 'working' && ag.tool ? toolKind(ag.tool) : null, mono))
+    }
+  }
+
+  step(dtMs: number): void {
+    const d = (SPEED * dtMs) / 1000
+    for (const a of [...this.actors.values()]) {
+      this.advance(a, d)
+      if (a.leaving && a.path.length === 0) this.actors.delete(a.pid)
+    }
+    for (const [key, h] of [...this.helpers]) {
+      this.advance(h, d)
+      if (h.leaving && h.path.length === 0) this.helpers.delete(key)
+    }
+  }
+
+  addFlight(from: GridPt, to: GridPt, now: number): void {
+    this.flights.push({ from: { ...from }, to: { ...to }, t0: now })
+  }
+
+  prune(now: number): void {
+    this.flights = this.flights.filter((f) => now - f.t0 <= FLIGHT_MS)
+  }
+
+  private advance(w: Walker, d: number): void {
+    let left = d
+    while (left > 0 && w.path.length > 0) {
+      const t = w.path[0] as GridPt
+      const dx = t.gx - w.pos.gx
+      const dy = t.gy - w.pos.gy
+      const dist = Math.hypot(dx, dy)
+      if (dist <= left) {
+        w.pos = { ...t }
+        w.path.shift()
+        left -= dist
+      } else {
+        w.pos = { gx: w.pos.gx + (dx / dist) * left, gy: w.pos.gy + (dy / dist) * left }
+        left = 0
+      }
+    }
+  }
+
+  private release(w: Walker): void {
+    if (w.spot !== null) this.taken.delete(w.spot)
+    w.spot = null
+  }
+
+  private nearestFree(kind: Place, from: GridPt): number | null {
+    let best: number | null = null
+    let bestD = Infinity
+    SPOTS.forEach((s, i) => {
+      if (s.kind !== kind || this.taken.has(i)) return
+      const d = Math.hypot(s.at.gx - from.gx, s.at.gy - from.gy)
+      if (d < bestD) {
+        best = i
+        bestD = d
+      }
+    })
+    return best
+  }
+
+  // Send a walker to a place: back to its home, or to the nearest free spot of that kind (none free: it stays, and the next tick tries again).
+  private go(w: Walker, want: Place): void {
+    if (want === 'desk') {
+      if (w.place === 'desk') return
+      this.release(w)
+      w.place = 'desk'
+      w.target = w.home
+      w.path = route(w.pos, w.home)
+      return
+    }
+    if (w.place === want && w.spot !== null) return
+    const i = this.nearestFree(want, w.pos)
+    if (i === null) return
+    this.release(w)
+    this.taken.add(i)
+    w.spot = i
+    w.place = want
+    w.target = (SPOTS[i] as (typeof SPOTS)[number]).at
+    w.path = route(w.pos, w.target)
+  }
+
+  private syncHelpers(sessions: Iterable<SessionView>): void {
+    const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt }>()
+    for (const s of sessions) {
+      const owner = this.actors.get(s.pid)
+      if (!owner || owner.leaving || s.seat === null) continue
+      const homes = seatSpots(s.seat).agents
+      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, type: ag.type, home: homes[i] as GridPt }))
+    }
+    for (const [key, h] of [...this.helpers]) {
+      if (want.has(key) || h.leaving) continue
+      this.release(h)
+      if (this.actors.get(h.pid)?.leaving) {
+        h.leaving = true
+        h.place = 'desk'
+        h.target = DOOR_POS
+        h.path = route(h.pos, DOOR_POS)
+      } else this.helpers.delete(key)
+    }
+    for (const [key, w] of want) {
+      const h = this.helpers.get(key)
+      if (h) h.family = w.owner.family
+      if (!h) {
+        if (w.owner.path.length > 0) continue
+        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis() })
+      } else if (h.leaving) {
+        h.leaving = false
+        h.hyst = new Hysteresis()
+        h.home = w.home
+        h.target = w.home
+        h.path = route(h.pos, w.home)
+      } else if (!same(h.home, w.home)) {
+        h.home = w.home
+        if (h.place === 'desk') {
+          h.target = w.home
+          h.path = route(h.pos, w.home)
+        }
+      }
+    }
+  }
+}
