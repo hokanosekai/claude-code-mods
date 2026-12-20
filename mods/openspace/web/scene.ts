@@ -14,6 +14,7 @@ export const FLIGHT_MS = 1500
 export const COFFEE_MS = 10 * 60_000 // an idle session this old may take its first coffee break (plus a per-session jitter)
 export const JITTER_MS = 5 * 60_000 // each session starts its first break 0 to JITTER_MS later, so they do not all leave together
 export const BREAK_MS = 3 * 60_000 // a break lasts this long, then the avatar walks back to its desk
+export const MEETING_GRACE_MS = 2000 // a meeting ends once its condition has been false this long (a parallel tool call must not break it)
 export const PERIOD_MS = 45 * 60_000 // further breaks start this long after the previous start
 
 // When the first break of a session starts, in idle time: COFFEE_MS plus a stable jitter drawn from the pid. scale shrinks every duration alike (debug).
@@ -54,6 +55,7 @@ export class Scene {
   private taken = new Set<string>() // floor:index into SPOTS
   private view = 0 // floor on screen: only there walks are played
   private meets = new Map<number, Slot>() // pid -> the table its meeting holds
+  private metOff = new Map<number, number>() // pid -> since when its meeting condition is false
   private coffeeMs: number
 
   constructor(opts: { coffeeMs?: number } = {}) {
@@ -113,7 +115,7 @@ export class Scene {
   // Called once per frame with the epoch clock: each walker's tool feeds its hysteresis and may change where it goes.
   tick(sessions: ReadonlyMap<number, SessionView>, wall: number, mono: number = wall): void {
     this.syncHelpers(sessions.values())
-    this.syncMeetings(sessions)
+    this.syncMeetings(sessions, mono)
     for (const a of this.actors.values()) {
       const s = sessions.get(a.pid)
       if (a.leaving || a.riding !== null || !s || s.status === 'stale') continue
@@ -278,7 +280,10 @@ export class Scene {
     }
     if (w.place === want && w.spot !== null) return
     const i = this.nearestFree(want, w.pos, w.floor)
-    if (i === null) return
+    if (i === null) {
+      if (w.place === 'meeting') this.go(w, 'desk') // leaving a table with nowhere else to go
+      return
+    }
     this.release(w)
     this.taken.add(spotKey(w.floor, i))
     w.spot = i
@@ -287,23 +292,42 @@ export class Scene {
     w.path = route(w.pos, w.target)
   }
 
-  // A meeting starts with the session and its live subagents and ends as soon as either condition fails; it takes the lowest free table of its floor.
-  private syncMeetings(sessions: ReadonlyMap<number, SessionView>): void {
+  // A meeting starts with the session and its live subagents and ends once either condition has failed for MEETING_GRACE_MS (or at once if the session is gone or changed floor).
+  // It takes the lowest free table of its floor; a table is free only when nobody still sits at it. A standing meeting takes a table as soon as one frees.
+  private syncMeetings(sessions: ReadonlyMap<number, SessionView>, mono: number): void {
     for (const [pid, slot] of [...this.meets]) {
       const s = sessions.get(pid)
-      if (!s || !inMeeting(s) || s.floor !== slot.floor) this.meets.delete(pid)
+      let over = !s || s.floor !== slot.floor
+      if (s && !over) {
+        if (inMeeting(s)) this.metOff.delete(pid)
+        else {
+          const since = this.metOff.get(pid) ?? mono
+          this.metOff.set(pid, since)
+          over = mono - since >= MEETING_GRACE_MS
+        }
+      }
+      if (over) {
+        this.meets.delete(pid)
+        this.metOff.delete(pid)
+      }
     }
-    const starting = [...sessions.values()]
+    const occupied = (floor: number): Set<number> => {
+      const used = new Set<number>()
+      for (const slot of this.meets.values()) if (slot.seated && slot.floor === floor) used.add(slot.table)
+      for (const w of [...this.actors.values(), ...this.helpers.values()]) {
+        const sp = w.spot === null ? undefined : SPOTS[w.spot]
+        if (w.place === 'meeting' && w.floor === floor && sp && sp.table !== undefined) used.add(sp.table)
+      }
+      return used
+    }
+    const candidates = [...sessions.values()]
       .filter((s) => {
         const a = this.actors.get(s.pid)
-        return inMeeting(s) && !this.meets.has(s.pid) && a !== undefined && !a.leaving && a.riding === null
+        const slot = this.meets.get(s.pid)
+        return inMeeting(s) && (!slot || !slot.seated) && a !== undefined && !a.leaving && a.riding === null
       })
       .sort((a, b) => a.arrivedAt - b.arrivedAt)
-    for (const s of starting) {
-      const used = new Set<number>()
-      for (const slot of this.meets.values()) if (slot.seated && slot.floor === s.floor) used.add(slot.table)
-      this.meets.set(s.pid, pickTable(s.floor, used))
-    }
+    for (const s of candidates) this.meets.set(s.pid, pickTable(s.floor, occupied(s.floor)))
   }
 
   // Participant k (0 is the session) of a meeting goes to its seat, or stands around the table.
