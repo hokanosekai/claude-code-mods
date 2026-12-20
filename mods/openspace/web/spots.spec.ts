@@ -9,10 +9,18 @@ const cell = (p: GridPt) => `${Math.floor(p.gx)},${Math.floor(p.gy)}`
 const ofKind = (k: SpotKind) => SPOTS.filter((s) => s.kind === k)
 
 describe('spots', () => {
-  test('three at the bookshelf, four at the windows, four at the whiteboard', () => {
+  test('three at the bookshelf, four at the windows, four at the whiteboard, five at the coffee machine', () => {
     expect(ofKind('read').length).toBe(3)
     expect(ofKind('web').length).toBe(4)
     expect(ofKind('plan').length).toBe(4)
+    expect(ofKind('coffee').length).toBe(5)
+  })
+  test('the coffee machine is against the right wall, its own cells are not walkable', () => {
+    for (const k of ofKind('coffee')) expect(k.flip).toBe(false)
+    expect(walkable(14, 0)).toBe(false)
+    expect(walkable(15, 0)).toBe(false)
+    expect(walkable(9, 0)).toBe(true)
+    expect(walkable(10, 0)).toBe(true)
   })
   test('every spot is inside the room, walkable and reachable from the door', () => {
     for (const s of SPOTS) {

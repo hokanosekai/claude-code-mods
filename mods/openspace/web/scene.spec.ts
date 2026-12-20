@@ -59,12 +59,14 @@ const run = (sc: Scene, m: Map<number, SessionView>, ms: number) => {
     sc.step(100)
   }
 }
-const world = (...list: SessionView[]) => {
+const world = (...list: SessionView[]) => worldWith({}, ...list)
+const worldWith = (opts: { coffeeMs?: number }, ...list: SessionView[]) => {
   const m = new Map(list.map((s) => [s.pid, s]))
-  const sc = new Scene()
+  const sc = new Scene(opts)
   sc.sync(m.values(), true)
   return { sc, m }
 }
+const MIN = 60_000
 const there = (w: Actor | Helper) => w.path.length === 0 && w.spot !== null && w.pos.gx === SPOTS[w.spot]!.at.gx && w.pos.gy === SPOTS[w.spot]!.at.gy
 const working = (pid: number, seat: number, tool?: string, over: Partial<SessionView> = {}) => sv(pid, seat, { status: 'working', ...(tool ? { tool } : {}), ...over })
 
@@ -171,5 +173,55 @@ describe('subagent walkers', () => {
   test('a second subagent takes the second home spot', () => {
     const { sc } = world(working(1, 0, undefined, { agents: [agent('a1'), agent('a2')] }))
     expect(sc.helpers.get('1:a2')!.home).toEqual(seatSpots(0).agents[1]!)
+  })
+})
+
+describe('coffee', () => {
+  test('an idle session goes for coffee after 10 minutes and comes back when it works again', () => {
+    const { sc, m } = world(sv(1, 0, { idleSince: now - 9 * MIN }))
+    const a = sc.actors.get(1)!
+    run(sc, m, 30_000)
+    expect(a.place).toBe('desk')
+    run(sc, m, 60_000)
+    expect(a.place).toBe('coffee')
+    expect(there(a)).toBe(true)
+    m.set(1, working(1, 0))
+    run(sc, m, 10_000)
+    expect(a.place).toBe('desk')
+    expect(a.pos).toEqual(seatSpots(0).stand)
+  })
+  test('five share the machine, the sixth stays at its desk until a place is free', () => {
+    const { sc, m } = world(...[0, 1, 2, 3, 4, 5].map((i) => sv(i + 1, i, { idleSince: now - 11 * MIN })))
+    run(sc, m, 60_000)
+    const at = [1, 2, 3, 4, 5, 6].map((p) => sc.actors.get(p)!)
+    expect(at.filter((a) => a.place === 'coffee').length).toBe(5)
+    expect(new Set(at.filter((a) => a.place === 'coffee').map((a) => a.spot)).size).toBe(5)
+    expect(at.filter((a) => a.place === 'desk').length).toBe(1)
+  })
+  test('the delay is a Scene option', () => {
+    const { sc, m } = worldWith({ coffeeMs: 20_000 }, sv(1, 0, { idleSince: now - 25_000 }))
+    run(sc, m, 300)
+    expect(sc.actors.get(1)!.place).toBe('coffee')
+    const late = worldWith({ coffeeMs: 20_000 }, sv(1, 0, { idleSince: now - 5_000 }))
+    run(late.sc, late.m, 300)
+    expect(late.sc.actors.get(1)!.place).toBe('desk')
+  })
+  test('never for a working session, a waiting one, one with no idle time, or a stale one', () => {
+    const { sc, m } = world(working(1, 0, undefined, { idleSince: now - 99 * MIN }), sv(2, 1, { status: 'waiting_perm', idleSince: now - 99 * MIN }), sv(3, 2, { idleSince: null }))
+    run(sc, m, 5000)
+    expect([1, 2, 3].map((p) => sc.actors.get(p)!.place)).toEqual(['desk', 'desk', 'desk'])
+    const g = world(sv(1, 0, { idleSince: now - 11 * MIN }))
+    run(g.sc, g.m, 60_000)
+    g.m.set(1, sv(1, 0, { status: 'stale', idleSince: null }))
+    run(g.sc, g.m, 20_000)
+    expect(g.sc.actors.get(1)!.place).toBe('coffee')
+  })
+  test('a session that leaves frees its place at the machine', () => {
+    const { sc, m } = world(...[0, 1, 2, 3, 4, 5].map((i) => sv(i + 1, i, { idleSince: now - 11 * MIN })))
+    run(sc, m, 60_000)
+    m.delete(1)
+    sc.sync(m.values())
+    run(sc, m, 60_000)
+    expect([2, 3, 4, 5, 6].map((p) => sc.actors.get(p)!.place)).toEqual(['coffee', 'coffee', 'coffee', 'coffee', 'coffee'])
   })
 })

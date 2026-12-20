@@ -20,4 +20,10 @@ export const SPOTS: Spot[] = [
   { kind: 'plan', at: { gx: 1.5, gy: 6.5 }, flip: true },
   { kind: 'plan', at: { gx: 1.5, gy: 7.5 }, flip: true },
   { kind: 'plan', at: { gx: 1.5, gy: 8.5 }, flip: true },
+  // coffee machine, right wall
+  { kind: 'coffee', at: { gx: 13.5, gy: 1.3 }, flip: false },
+  { kind: 'coffee', at: { gx: 14.5, gy: 1.3 }, flip: false },
+  { kind: 'coffee', at: { gx: 15.5, gy: 1.3 }, flip: false },
+  { kind: 'coffee', at: { gx: 15.5, gy: 2.4 }, flip: false },
+  { kind: 'coffee', at: { gx: 15.5, gy: 3.4 }, flip: false },
 ]

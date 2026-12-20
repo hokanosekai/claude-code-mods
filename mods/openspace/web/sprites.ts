@@ -239,7 +239,7 @@ function shelf(p: Painter, gx: number, gy: number): void {
 type Item = { depth: number; draw: () => void }
 const DECOR: ((p: Painter) => Item)[] = [
   (p) => ({ depth: 1.2, draw: () => shelf(p, 0.05, 0.1) }),
-  (p) => ({ depth: 10.2, draw: () => coffee(p, 9.1, 0.15) }),
+  (p) => ({ depth: 14.9, draw: () => coffee(p, 14.1, 0.15) }),
   (p) => ({ depth: 13.5, draw: () => plant(p, 12.2, 0.3, false) }),
   (p) => ({ depth: 5.5, draw: () => plant(p, 4.2, 0.25, false) }),
   (p) => ({ depth: 13.5, draw: () => plant(p, 0.25, 12.2, true) }),

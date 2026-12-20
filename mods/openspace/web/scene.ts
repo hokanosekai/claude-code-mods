@@ -8,6 +8,7 @@ import { SPOTS, type Place } from './spots'
 
 export const SPEED = 2.5 // cells per second
 export const FLIGHT_MS = 1500
+export const COFFEE_MS = 10 * 60_000 // an idle session this old goes for coffee
 
 export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
 export type Actor = Walker & { pid: number; leaving: boolean }
@@ -31,6 +32,11 @@ export class Scene {
   helpers = new Map<string, Helper>() // subagents, key "<pid>:<agentId>"
   flights: PlaneFlight[] = []
   private taken = new Set<number>() // indexes into SPOTS
+  private coffeeMs: number
+
+  constructor(opts: { coffeeMs?: number } = {}) {
+    this.coffeeMs = opts.coffeeMs ?? COFFEE_MS
+  }
 
   sync(sessions: Iterable<SessionView>, instant = false): void {
     const list = [...sessions]
@@ -72,7 +78,9 @@ export class Scene {
       const s = sessions.get(a.pid)
       if (a.leaving || !s || s.status === 'stale') continue
       const kind = s.status === 'working' && s.tool ? toolKind(s.tool) : null
-      this.go(a, a.hyst.observe(kind, wall))
+      const settled = a.hyst.observe(kind, wall)
+      const coffee = s.status === 'idle' && s.idleSince !== null && wall - s.idleSince >= this.coffeeMs
+      this.go(a, coffee ? 'coffee' : settled)
     }
     for (const h of this.helpers.values()) {
       const s = sessions.get(h.pid)

@@ -35,7 +35,7 @@ export function seatSpots(seat: number): { desk: Desk; stand: GridPt; agents: Gr
   }
 }
 
-const BLOCKED = new Set<string>(['0,0', '0,1', '9,0', '10,0', '12,0', '4,0', '0,12'])
+const BLOCKED = new Set<string>(['0,0', '0,1', '14,0', '15,0', '12,0', '4,0', '0,12'])
 for (const d of DESKS) {
   BLOCKED.add(`${d.gx},${d.gy}`)
   BLOCKED.add(`${d.gx + 1},${d.gy}`)
