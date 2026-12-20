@@ -8,6 +8,10 @@ export class Hub {
     return new ReadableStream<Uint8Array>({
       start: (c) => {
         ctrl = c
+        if (signal?.aborted) {
+          c.close()
+          return
+        }
         this.clients.add(c)
         signal?.addEventListener('abort', () => this.clients.delete(c), { once: true })
         c.enqueue(this.enc.encode(': open\n\n'))

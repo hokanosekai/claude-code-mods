@@ -99,9 +99,17 @@ describe('hardening', () => {
   test('multi-byte body under 256 Ki chars but over 256 KiB is 413', async () => {
     expect((await post(['€'.repeat(100_000)])).status).toBe(413)
   })
-  test('non-ASCII token header is 401', async () => {
-    const r = await fetch(`${base}/ingest`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Openspace-Token': encodeURIComponent('é') }, body: '[]' })
-    expect(r.status).toBe(401)
+  test('chunked multi-byte body over 256 KiB is 413', async () => {
+    const chunk = new TextEncoder().encode('€'.repeat(10_000))
+    const body = new ReadableStream({
+      pull(c) {
+        c.enqueue(chunk)
+      },
+    })
+    const r = await fetch(`${base}/ingest`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Openspace-Token': TOKEN }, body, duplex: 'half' } as RequestInit)
+    expect(r.status).toBe(413)
+  })
+  test('non-ASCII token header is 401 (raw socket)', async () => {
     const raw = await new Promise<number>((res) => {
       const s = Bun.connect({ hostname: '127.0.0.1', port: srv.server.port!, socket: { data(sock, d) { res(Number(new TextDecoder().decode(d).split(' ')[1])); sock.end() }, open(sock) { sock.write(Buffer.from(`POST /ingest HTTP/1.1\r\nHost: 127.0.0.1:${srv.server.port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nX-Openspace-Token: ${'é'.repeat(64)}\r\n\r\n[]`, 'latin1')) } } })
       void s
