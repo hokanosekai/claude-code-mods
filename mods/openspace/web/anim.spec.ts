@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { Status } from '../shared/wire'
-import { blinking, dots, idleAct, keyLit, lean, pageFrame, phaseOf, poseOf, scroll, sipping, steam, typingHand, waveHand } from './anim'
+import { blinking, dots, gaitOf, GAITS, walkFrame, idleAct, keyLit, lean, pageFrame, phaseOf, poseOf, scroll, sipping, steam, typingHand, waveHand } from './anim'
 import type { Place } from './spots'
 
 const pose = (over: { status?: Status; tool?: string; place?: Place; walking?: boolean }) => poseOf({ status: 'idle', place: 'desk', walking: false, ...over })
@@ -65,5 +65,13 @@ describe('frame timing', () => {
       expect(f).toBeLessThan(12_000)
     }
     expect(new Set(phases).size).toBeGreaterThan(15)
+  })
+})
+
+describe('walk cycle', () => {
+  test('four frames of 150 ms: stand, left step, stand, right step, then again', () => {
+    expect([0, 149, 150, 300, 450, 599, 600, 750].map(walkFrame)).toEqual([0, 0, 1, 2, 3, 3, 0, 1])
+    expect([0, 150, 300, 450, 600].map(gaitOf)).toEqual(['stand', 'stepL', 'stand', 'stepR', 'stand'])
+    expect(GAITS.length).toBe(4)
   })
 })

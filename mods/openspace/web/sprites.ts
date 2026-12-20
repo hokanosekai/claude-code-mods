@@ -1,12 +1,11 @@
 // All pixel art, drawn by code into an RGBA buffer: room, furniture, avatars, bubbles, planes. Original sprites.
 import type { AgentView, SessionView, Status } from '../shared/wire'
 import { blinking, dots, idleAct, keyLit, lean, pageFrame, phaseOf, poseOf, scroll, sipping, steam, typingHand, waveHand, type Pose } from './anim'
-import { toScreen } from './iso'
+import { at, type P } from './proj'
 import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
 import { FLIGHT_MS, type Scene, type Walker } from './scene'
 import { SPOTS } from './spots'
 
-type P = [number, number]
 export const INK = '#1c1a24'
 const C = {
   floorA: '#e2bf8f', floorB: '#d6b07d', floorLine: '#bf9563', slabL: '#9c6d43', slabR: '#7d5333',
@@ -15,10 +14,7 @@ const C = {
   deskTop: '#f3ede0', deskL: '#cdbf9f', deskR: '#ad9f80', leg: '#5a5148', mon: '#2c2f3b', monL: '#3b3f4e', monR: '#232631',
 }
 
-export const at = (gx: number, gy: number, z = 0): P => {
-  const q = toScreen(gx, gy, z, ORIGIN)
-  return [q.x, q.y]
-}
+export { at }
 const HEX = new Map<string, [number, number, number]>()
 const hex = (h: string): [number, number, number] => {
   let v = HEX.get(h)

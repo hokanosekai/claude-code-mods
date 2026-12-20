@@ -275,3 +275,30 @@ describe('review fixes', () => {
     expect(sc.actors.get(1)!.place).toBe('read')
   })
 })
+
+describe('look keys', () => {
+  test('an actor keeps the session id and the model family, and keeps them while it walks out', () => {
+    const sc = new Scene()
+    sc.sync([sv(1, 0, { sid: 'abc', model: 'claude-opus-4-1' })], true)
+    const a = sc.actors.get(1)!
+    expect([a.key, a.family]).toEqual(['abc', 'opus'])
+    sc.sync([sv(1, 0, { sid: 'abc', model: 'claude-haiku-4-5' })])
+    expect(a.family).toBe('haiku')
+    sc.sync([])
+    expect(a.leaving).toBe(true)
+    expect([a.key, a.family]).toEqual(['abc', 'haiku'])
+  })
+  test('without a session id the key is the pid', () => {
+    const sc = new Scene()
+    sc.sync([sv(9, 0, { sid: '' })], true)
+    expect(sc.actors.get(9)!.key).toBe('9')
+  })
+  test('a subagent takes the model family of its session', () => {
+    const sc = new Scene()
+    const s = (model: string) => sv(1, 0, { model, agents: [{ id: 'g1', type: 'Explore', desc: '', startedAt: 0 }] })
+    sc.sync([s('claude-sonnet-4-5')], true)
+    expect(sc.helpers.get('1:g1')!.family).toBe('sonnet')
+    sc.sync([s('claude-opus-4-1')])
+    expect(sc.helpers.get('1:g1')!.family).toBe('opus')
+  })
+})

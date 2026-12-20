@@ -2,6 +2,7 @@
 import { toolKind } from '../shared/tools'
 import type { SessionView } from '../shared/wire'
 import { DOOR_POS, seatSpots, walkable, type GridPt } from './layout'
+import { lookKey, modelFamily, type Family } from './look'
 import { Hysteresis } from './moves'
 import { bfs } from './path'
 import { SPOTS, type Place } from './spots'
@@ -11,8 +12,9 @@ export const FLIGHT_MS = 1500
 export const COFFEE_MS = 10 * 60_000 // an idle session this old goes for coffee
 
 export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
-export type Actor = Walker & { pid: number; leaving: boolean }
-export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean }
+// key and family feed the look (see look.ts); they are kept here so an avatar that is walking out after its session is gone keeps its look.
+export type Actor = Walker & { pid: number; leaving: boolean; key: string; family: Family }
+export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean; family: Family }
 export type PlaneFlight = { from: GridPt; to: GridPt; t0: number }
 
 const cellOf = (p: GridPt) => ({ x: Math.floor(p.gx), y: Math.floor(p.gy) })
@@ -46,9 +48,13 @@ export class Scene {
       seen.add(s.pid)
       const spot = seatSpots(s.seat).stand
       const a = this.actors.get(s.pid)
+      if (a) {
+        a.key = lookKey(s)
+        a.family = modelFamily(s.model)
+      }
       if (!a) {
         this.actors.set(s.pid, {
-          pid: s.pid, pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
+          pid: s.pid, key: lookKey(s), family: modelFamily(s.model), pos: instant ? { ...spot } : { ...DOOR_POS }, path: instant ? [] : route(DOOR_POS, spot), target: spot, home: spot,
           place: 'desk', spot: null, hyst: new Hysteresis(), leaving: false,
         })
       } else if (a.leaving || !same(a.home, spot)) {
@@ -194,9 +200,10 @@ export class Scene {
     }
     for (const [key, w] of want) {
       const h = this.helpers.get(key)
+      if (h) h.family = w.owner.family
       if (!h) {
         if (w.owner.path.length > 0) continue
-        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis() })
+        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, family: w.owner.family, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis() })
       } else if (h.leaving) {
         h.leaving = false
         h.hyst = new Hysteresis()
