@@ -28,8 +28,10 @@ export type SessionView = {
 export type Flight = { from: number; to: number | null; at: number }
 export type Patch = { kind: 'session'; session: SessionView } | { kind: 'removed'; pid: number } | { kind: 'flight'; flight: Flight }
 
-const str = (v: unknown, max = MAX_STR): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
+const str = (v: unknown, max = MAX_STR): string | undefined => (typeof v === 'string' ? Array.from(v).slice(0, max).join('') : undefined)
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+const nonNeg = (v: unknown): number | undefined => { const n = num(v); return n !== undefined && n >= 0 ? n : undefined }
+const uint = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined)
 const opt = (k: string, v: unknown): Record<string, unknown> => (v === undefined ? {} : { [k]: v })
 
 function agentsOf(v: unknown): AgentSnap[] {
@@ -51,10 +53,10 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
     }
     case 'turn':
       if (o.phase === 'start') return { kind: 'turn', phase: 'start' }
-      if (o.phase === 'end') return { kind: 'turn', phase: 'end', ...opt('reason', str(o.reason)), ...opt('costAdded', num(o.costAdded)) }
+      if (o.phase === 'end') return { kind: 'turn', phase: 'end', ...opt('reason', str(o.reason)), ...opt('costAdded', nonNeg(o.costAdded)) }
       return null
     case 'step':
-      return { kind: 'step', ...opt('agentId', str(o.agentId)), ...opt('ctxTokens', num(o.ctxTokens)), ...opt('ctxWindow', num(o.ctxWindow)), ...opt('model', str(o.model)) }
+      return { kind: 'step', ...opt('agentId', str(o.agentId)), ...opt('ctxTokens', nonNeg(o.ctxTokens)), ...opt('ctxWindow', nonNeg(o.ctxWindow)), ...opt('model', str(o.model)) }
     case 'agent': {
       const agentId = str(o.agentId)
       if (!agentId) return null
@@ -73,7 +75,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       const id = str(o.id)
       const tool = str(o.tool)
       if (!id || !tool || (o.phase !== 'start' && o.phase !== 'end')) return null
-      return { kind: 'tool', phase: o.phase, id, tool, ...opt('agentId', str(o.agentId)), ...opt('to', str(o.to)) }
+      return { kind: 'tool', phase: o.phase, id, tool, ...opt('agentId', str(o.agentId)), ...opt('to', tool === 'SendMessage' ? str(o.to) : undefined) }
     }
     case 'bye':
       return { kind: 'bye', reason: str(o.reason) ?? 'other' }
@@ -81,7 +83,7 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       const pendingPerms = Array.isArray(o.pendingPerms) ? o.pendingPerms.slice(0, 50).flatMap((p) => (typeof p === 'string' && p ? [p.slice(0, MAX_STR)] : [])) : []
       return {
         kind: 'hb', agents: agentsOf(o.agents), turnActive: o.turnActive === true, pendingPerms,
-        ctxTokens: num(o.ctxTokens) ?? 0, ctxWindow: num(o.ctxWindow) ?? 0, cost: num(o.cost) ?? 0,
+        ctxTokens: nonNeg(o.ctxTokens) ?? 0, ctxWindow: nonNeg(o.ctxWindow) ?? 0, cost: nonNeg(o.cost) ?? 0,
         cwdName: str(o.cwdName) ?? '', model: str(o.model) ?? '', ...opt('label', str(o.label)),
       }
     }
@@ -94,11 +96,11 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
 export function parseEvent(x: unknown): WireEvent | null {
   if (!x || typeof x !== 'object') return null
   const o = x as Record<string, unknown>
-  const pid = num(o.pid)
-  const epoch = num(o.epoch)
-  const seq = num(o.seq)
+  const pid = uint(o.pid)
+  const epoch = uint(o.epoch)
+  const seq = uint(o.seq)
   const sid = str(o.sid, 64)
-  if (pid === undefined || !Number.isInteger(pid) || pid <= 0 || epoch === undefined || seq === undefined || sid === undefined) return null
+  if (pid === undefined || pid <= 0 || pid > 4194304 || epoch === undefined || seq === undefined || sid === undefined) return null
   const body = bodyOf(o)
   return body ? ({ pid, sid, epoch, seq, ...body } as WireEvent) : null
 }
