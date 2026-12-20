@@ -4,6 +4,14 @@ import { lastSegment, redact } from './redact'
 
 const ENDED_MAX = 200
 
+// The part of $.agent.list() rows the tracker reads.
+export type ListedAgent = { id: string; type?: string; name?: string; description?: string; status?: string }
+const ACTIVE = new Set(['pending', 'running', 'waiting'])
+
+function startOf(t: Tracker, a: ListedAgent): Body | null {
+  return t.agentStart(a.id, a.type || a.name || 'agent', a.description ?? '')
+}
+
 export class Tracker {
   cwdName = ''
   model = ''
@@ -78,6 +86,32 @@ export class Tracker {
     if (this.ended.size > ENDED_MAX) this.ended.delete(this.ended.values().next().value as string)
     if (!this.agents.delete(agentId)) return settled
     return [...settled, { kind: 'agent', phase: 'end', agentId, reason }]
+  }
+
+  // The listed running agents become the agent set: missing ones start, vanished ones end (their asks and calls settle).
+  reconcile(list: ListedAgent[]): Body[] {
+    const active = list.filter((a) => a && typeof a.id === 'string' && a.id && ACTIVE.has(String(a.status)))
+    const out: Body[] = []
+    const ids = new Set(active.map((a) => a.id))
+    for (const id of [...this.agents.keys()]) if (!ids.has(id)) out.push(...this.agentEnd(id, 'gone'))
+    for (const a of active) if (!this.agents.has(a.id)) {
+      const b = startOf(this, a)
+      if (b) out.push(b)
+    }
+    return out
+  }
+
+  // True for an agent id nobody has started and nobody has ended.
+  unseen(agentId: string): boolean {
+    return !this.agents.has(agentId) && !this.ended.has(agentId)
+  }
+
+  // First sight of an agent id that never spawned here (loaded mid-session, resumed teammate).
+  firstSight(agentId: string, list: ListedAgent[]): Body[] {
+    if (!this.unseen(agentId)) return []
+    const a = list.find((x) => x && x.id === agentId && ACTIVE.has(String(x.status)))
+    const b = a ? startOf(this, a) : null
+    return b ? [b] : []
   }
 
   check(id: string, tool: string, decision: unknown, agentId?: string): Body | null {

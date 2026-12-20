@@ -151,4 +151,32 @@ describe('Tracker', () => {
     expect(t.received()).toEqual({ kind: 'msg', phase: 'in' })
     expect(t.received('a1')).toEqual({ kind: 'msg', phase: 'in', agentId: 'a1' })
   })
+  test('reconcile adds a running unknown agent, drops a vanished one, ignores an ended id', () => {
+    const t = new Tracker()
+    t.agentStart('old', 'x', '')
+    t.check('p1', 'Bash', 'ask', 'old')
+    t.agentEnd('done', 'answer')
+    const out = t.reconcile([
+      { id: 'new', type: '', name: 'helper', description: 'does token=abc things', status: 'running' },
+      { id: 'old', type: 'x', description: '', status: 'completed' },
+      { id: 'done', type: 'x', description: '', status: 'running' },
+    ])
+    expect(out).toEqual([
+      { kind: 'perm', phase: 'settled', id: 'p1', denied: true },
+      { kind: 'agent', phase: 'end', agentId: 'old', reason: 'gone' },
+      { kind: 'agent', phase: 'start', agentId: 'new', type: 'helper', desc: 'does *** things' },
+    ])
+    expect(t.reconcile([{ id: 'new', type: 'helper', description: '', status: 'running' }])).toEqual([])
+    expect(t.reconcile([{ id: 'new', type: 'helper', description: '', status: 'failed' }])).toEqual([{ kind: 'agent', phase: 'end', agentId: 'new', reason: 'gone' }])
+  })
+  test('first sight starts a listed running agent once, never an ended or unlisted one', () => {
+    const t = new Tracker()
+    const list = [{ id: 'a1', type: 'Explore', description: 'd', status: 'running' }]
+    expect(t.unseen('a1')).toBe(true)
+    expect(t.firstSight('a1', list)).toEqual([{ kind: 'agent', phase: 'start', agentId: 'a1', type: 'Explore', desc: 'd' }])
+    expect(t.firstSight('a1', list)).toEqual([])
+    expect(t.firstSight('zz', list)).toEqual([])
+    t.agentEnd('a1', 'answer')
+    expect(t.firstSight('a1', list)).toEqual([])
+  })
 })

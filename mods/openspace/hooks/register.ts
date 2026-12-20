@@ -11,6 +11,7 @@ const HB_MS = 15_000
 
 let ctx: Ctx | null = null
 let commandRegistered = false
+const looked = new Set<string>() // agent ids already looked up in $.agent.list(), once each
 
 function portOf(options: any): number {
   const n = Number(options?.port ?? 7477)
@@ -70,6 +71,11 @@ async function heartbeat($: any): Promise<void> {
   if (u.ctxTokens !== undefined) ctx.tracker.ctxTokens = u.ctxTokens
   if (u.ctxWindow) ctx.tracker.ctxWindow = u.ctxWindow
   ctx.sid = (await sidOf($)) || ctx.sid
+  try {
+    emit(ctx.tracker.reconcile(await $.agent.list()))
+  } catch {
+    // the agent set stays as it was
+  }
   emit([ctx.tracker.heartbeat()])
 }
 
@@ -142,6 +148,14 @@ async function callEnded($: any, e: any, denied: boolean): Promise<void> {
   emit(ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied))
 }
 
+async function lookup($: any, agentId: string): Promise<void> {
+  if (!ctx || !ctx.tracker.unseen(agentId) || looked.has(agentId)) return
+  looked.add(agentId)
+  if (looked.size > 500) looked.delete(looked.values().next().value as string)
+  const list = await $.agent.list()
+  if (ctx) emit(ctx.tracker.firstSight(agentId, list))
+}
+
 function received(e: any): void {
   if (!ctx) return
   const k = e?.origin?.kind
@@ -162,6 +176,7 @@ export const register: Register = (on, options) => {
   }) as any)
   on('turn.start', (async ($: any, e: any, next: any) => {
     if (e.agentId === undefined) await guard(() => turnStart($))
+    else void guard(() => lookup($, String(e.agentId)))
     return next(e)
   }) as any)
   on('turn.step', (async function* ($: any, e: any, next: any) {
@@ -189,6 +204,7 @@ export const register: Register = (on, options) => {
     return verdict
   }) as any)
   on('tool.call', (async ($: any, e: any, next: any) => {
+    if (e.agentId) void guard(() => lookup($, String(e.agentId)))
     await guard(() => callStarted($, e))
     let denied = false
     try {

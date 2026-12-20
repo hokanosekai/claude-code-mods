@@ -98,3 +98,30 @@ test('session.receive from a peer emits msg in, others do not, and the delivery 
   expect(all.filter((b: any) => b.kind === 'msg').length).toBe(2)
   expect(JSON.stringify(all)).not.toContain('secret text')
 })
+
+test('a tool.call from an unknown agent looks it up once and emits agent start without blocking', async () => {
+  const posts: any[] = []
+  let listed = 0
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4245', CLAUDE_CODE_SESSION_ID: 's4' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't' },
+    clock: { now: async () => 1, every: () => {} },
+    command: { register: async () => {} },
+    session: { id: async () => 's4', cwd: async () => '/w', usage: async () => ({}) },
+    agent: { list: async () => (listed++, [{ id: 'ag9', type: 'Explore', description: 'late', status: 'running' }]) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await m.get('tool.call')!($, { tool: 'Read', tool_use_id: 'x1', agentId: 'ag9' }, async () => ({}))
+  await m.get('tool.call')!($, { tool: 'Read', tool_use_id: 'x2', agentId: 'ag9' }, async () => ({}))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(listed).toBe(1)
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await new Promise((r) => setTimeout(r, 20))
+  const starts = posts.flat().filter((b: any) => b.kind === 'agent' && b.phase === 'start')
+  expect(starts.length).toBe(1)
+  expect(starts[0]).toMatchObject({ agentId: 'ag9', type: 'Explore', desc: 'late' })
+})
