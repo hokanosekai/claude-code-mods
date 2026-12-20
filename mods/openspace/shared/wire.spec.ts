@@ -47,6 +47,11 @@ describe('parseEvent', () => {
     expect((parseEvent({ ...base, kind: 'turn', phase: 'end', costAdded: 0.5, cost: 1.5 }) as any).cost).toBe(1.5)
     expect('cost' in (parseEvent({ ...base, kind: 'turn', phase: 'end', cost: -1 }) as any)).toBe(false)
   })
+  test('a msg in is accepted with an optional agent id, any other phase is not', () => {
+    expect(parseEvent({ ...base, kind: 'msg', phase: 'in', agentId: 'a1' })).toMatchObject({ kind: 'msg', phase: 'in', agentId: 'a1' })
+    expect(parseEvent({ ...base, kind: 'msg', phase: 'in' })).toMatchObject({ kind: 'msg' })
+    expect(parseEvent({ ...base, kind: 'msg', phase: 'out' })).toBeNull()
+  })
   test('negative cost and context numbers are dropped', () => {
     const t: any = parseEvent({ ...base, kind: 'turn', phase: 'end', costAdded: -3 })
     expect('costAdded' in t).toBe(false)

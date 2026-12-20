@@ -111,6 +111,10 @@ export class Tracker {
     return out
   }
 
+  received(agentId?: string): Body {
+    return { kind: 'msg', phase: 'in', ...(agentId ? { agentId } : {}) }
+  }
+
   bye(reason: string): Body {
     if (reason === 'clear') {
       this.agents.clear()

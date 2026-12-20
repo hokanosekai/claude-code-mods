@@ -146,4 +146,9 @@ describe('Tracker', () => {
     expect((t.heartbeat() as any).model).toBe('opus ***')
     expect((t.agentStart('a2', 'x', '', 'm token=abc') as any).model).toBe('m ***')
   })
+  test('a received message is a bare msg in', () => {
+    const t = new Tracker()
+    expect(t.received()).toEqual({ kind: 'msg', phase: 'in' })
+    expect(t.received('a1')).toEqual({ kind: 'msg', phase: 'in', agentId: 'a1' })
+  })
 })

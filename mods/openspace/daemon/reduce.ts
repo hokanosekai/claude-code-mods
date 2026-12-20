@@ -11,13 +11,15 @@ export type Session = {
   stale: boolean; staleSince: number | null; lastSeen: number
   recent: RecentEvent[]
 }
-export type State = { sessions: Map<number, Session> }
+export type Outbound = { from: number; to: string; at: number }
+export type State = { sessions: Map<number, Session>; outbound: Outbound[] }
 export type Effects = { changed: Set<number>; removed: number[]; flights: Flight[] }
 
 const RECENT = 20
 const CAP = 50
+export const PAIR_MS = 5000
 
-export const emptyState = (): State => ({ sessions: new Map() })
+export const emptyState = (): State => ({ sessions: new Map(), outbound: [] })
 export const noEffects = (): Effects => ({ changed: new Set(), removed: [], flights: [] })
 
 export function statusOf(s: Session): Status {
@@ -97,6 +99,7 @@ function reseat(state: State, fx: Effects): void {
 
 export function remove(state: State, pid: number, fx: Effects): void {
   if (!state.sessions.delete(pid)) return
+  state.outbound = state.outbound.filter((o) => o.from !== pid)
   fx.removed.push(pid)
   fx.changed.delete(pid)
   reseat(state, fx)
@@ -180,12 +183,26 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
           syncTool(s)
         }
         note(s, now, a ? `${e.tool} · ${a.type}` : e.tool)
-        if (e.tool === 'SendMessage' && e.to) fx.flights.push({ from: s.pid, to: resolveTo(state, s.pid, e.to), at: now })
+        // The target is a session name the page cannot match: the receiving session pairs it (msg in), or the sweep gives up (door or name match).
+        if (e.tool === 'SendMessage' && e.to) {
+          state.outbound.push({ from: s.pid, to: e.to, at: now })
+          if (state.outbound.length > CAP) state.outbound.splice(0, state.outbound.length - CAP)
+        }
       } else if (a) {
         if (a.tool === e.tool) a.tool = undefined
       } else if (!e.agentId) {
         s.tools.delete(e.id)
         syncTool(s)
+      }
+      break
+    }
+    case 'msg': {
+      for (let i = state.outbound.length - 1; i >= 0; i--) {
+        const o = state.outbound[i]
+        if (o.from === s.pid || now - o.at > PAIR_MS) continue
+        state.outbound.splice(i, 1)
+        fx.flights.push({ from: o.from, to: s.pid, at: now })
+        break
       }
       break
     }

@@ -70,3 +70,31 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
   const all = posts.flat()
   expect(all.find((b: any) => b.kind === 'perm' && b.phase === 'settled')).toMatchObject({ id: 'c9', denied: true })
 })
+
+test('session.receive from a peer emits msg in, others do not, and the delivery always goes on', async () => {
+  const posts: any[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4244', CLAUDE_CODE_SESSION_ID: 's3' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't' },
+    clock: { now: async () => 1, every: () => {} },
+    command: { register: async () => {} },
+    session: { id: async () => 's3', cwd: async () => '/w', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  expect(m.has('session.receive')).toBe(true)
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  const seen: unknown[] = []
+  const next = async (x: unknown) => (seen.push(x), {})
+  await m.get('session.receive')!($, { origin: { kind: 'bridge' }, text: 'secret text' }, next)
+  await m.get('session.receive')!($, { origin: { kind: 'peer-send-message' }, text: 'secret text' }, next)
+  await m.get('session.receive')!($, { origin: { kind: 'peer' }, text: 'secret text' }, next)
+  expect(seen.length).toBe(3)
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await new Promise((r) => setTimeout(r, 20))
+  const all = posts.flat()
+  expect(all.filter((b: any) => b.kind === 'msg').length).toBe(2)
+  expect(JSON.stringify(all)).not.toContain('secret text')
+})

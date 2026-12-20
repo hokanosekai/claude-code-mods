@@ -120,12 +120,41 @@ describe('leaving, seats and messages', () => {
     expect(one(st, 13).seat).toBe(4)
     expect(fx.changed.has(13)).toBe(true)
   })
-  test('SendMessage makes a flight to the matching session, or to the door', () => {
+  test('SendMessage records an outbound, no flight yet; resolveTo still matches names', () => {
     const st = emptyState()
     feed(st, ev({ kind: 'session', cwdName: 'infra' }, { pid: 1 }), ev({ kind: 'session', cwdName: 'tensai' }, { pid: 2 }))
     const fx = feed(st, ev({ kind: 'tool', phase: 'start', id: 'm1', tool: 'SendMessage', to: 'Tensai' }, { pid: 1 }))
-    expect(fx.flights).toEqual([{ from: 1, to: 2, at: 1000 }])
+    expect(fx.flights).toEqual([])
+    expect(st.outbound).toEqual([{ from: 1, to: 'Tensai', at: 1000 }])
+    expect(resolveTo(st, 1, 'Tensai')).toBe(2)
     expect(resolveTo(st, 1, 'nobody')).toBeNull()
+  })
+  test('a receive within 5 s pairs with the send: one flight S to R', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a' }, { pid: 1 }), ev({ kind: 'session', cwdName: 'b' }, { pid: 2 }))
+    feed(st, ev({ kind: 'tool', phase: 'start', id: 'm1', tool: 'SendMessage', to: 'session-name-17' }, { pid: 1 }))
+    const fx = feed(st, ev({ kind: 'msg', phase: 'in' }, { pid: 2 }))
+    expect(fx.flights).toEqual([{ from: 1, to: 2, at: 1000 }])
+    expect(st.outbound).toEqual([])
+  })
+  test('a receive with no outbound makes no flight, nor does one from the sender itself', () => {
+    const st = emptyState()
+    expect(feed(st, ev({ kind: 'msg', phase: 'in' }, { pid: 2 })).flights).toEqual([])
+    feed(st, ev({ kind: 'tool', phase: 'start', id: 'm1', tool: 'SendMessage', to: 'x' }, { pid: 1 }))
+    expect(feed(st, ev({ kind: 'msg', phase: 'in' }, { pid: 1 })).flights).toEqual([])
+    expect(st.outbound.length).toBe(1)
+  })
+  test('a receive pairs the most recent send from another pid', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'tool', phase: 'start', id: 'm1', tool: 'SendMessage', to: 'x' }, { pid: 1 }), ev({ kind: 'tool', phase: 'start', id: 'm2', tool: 'SendMessage', to: 'y' }, { pid: 3 }))
+    const fx = feed(st, ev({ kind: 'msg', phase: 'in' }, { pid: 2 }))
+    expect(fx.flights).toEqual([{ from: 3, to: 2, at: 1000 }])
+    expect(st.outbound.map((o) => o.from)).toEqual([1])
+  })
+  test('a removed session drops its outbound entries', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'tool', phase: 'start', id: 'm1', tool: 'SendMessage', to: 'x' }, { pid: 1 }), ev({ kind: 'bye', reason: 'exit' }, { pid: 1 }))
+    expect(st.outbound).toEqual([])
   })
 })
 

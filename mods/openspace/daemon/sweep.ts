@@ -1,5 +1,5 @@
 // Liveness: a dead pid leaves at once, a silent live one turns stale and leaves later. The daemon's clock decides.
-import { noEffects, remove, type Effects, type State } from './reduce'
+import { noEffects, PAIR_MS, remove, resolveTo, type Effects, type State } from './reduce'
 
 export const STALE_MS = 60_000
 export const GONE_MS = 10 * 60_000
@@ -26,6 +26,8 @@ export function sweep(state: State, now: number, lastSweep: number, alive: Alive
       }
       fx.changed.add(s.pid)
     }
+    // a late sweep says nothing about the past: stale sends are dropped, not fired
+    state.outbound = state.outbound.filter((o) => now - o.at <= PAIR_MS)
     return fx
   }
   for (const s of [...state.sessions.values()]) {
@@ -39,5 +41,11 @@ export function sweep(state: State, now: number, lastSweep: number, alive: Alive
       fx.changed.add(s.pid)
     } else if (s.stale && s.staleSince !== null && now - s.staleSince > GONE_MS) remove(state, s.pid, fx)
   }
+  const keep: typeof state.outbound = []
+  for (const o of state.outbound) {
+    if (now - o.at > PAIR_MS) fx.flights.push({ from: o.from, to: resolveTo(state, o.from, o.to), at: now })
+    else keep.push(o)
+  }
+  state.outbound = keep
   return fx
 }

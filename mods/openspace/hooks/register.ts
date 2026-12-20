@@ -142,6 +142,13 @@ async function callEnded($: any, e: any, denied: boolean): Promise<void> {
   emit(ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied))
 }
 
+function received(e: any): void {
+  if (!ctx) return
+  const k = e?.origin?.kind
+  if (k !== 'peer-send-message' && k !== 'peer') return
+  emit([ctx.tracker.received(e.agentId ? String(e.agentId) : undefined)])
+}
+
 async function ended($: any, e: any): Promise<void> {
   if (!ctx) return
   emit([ctx.tracker.bye(String(e.reason ?? 'other'))])
@@ -194,6 +201,14 @@ export const register: Register = (on, options) => {
     } finally {
       await guard(() => callEnded($, e, denied))
     }
+  }) as any)
+  on('session.receive', (async (_$: any, e: any, next: any) => {
+    try {
+      received(e)
+    } catch {
+      // reporting must never disturb the session
+    }
+    return next(e)
   }) as any)
   on('session.end', (async ($: any, e: any, next: any) => {
     void guard(() => ended($, e))

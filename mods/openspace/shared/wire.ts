@@ -14,6 +14,7 @@ export type Body =
   | { kind: 'perm'; phase: 'ask'; id: string; tool: string }
   | { kind: 'perm'; phase: 'settled'; id: string; denied: boolean }
   | { kind: 'tool'; phase: 'start' | 'end'; id: string; tool: string; agentId?: string; to?: string }
+  | { kind: 'msg'; phase: 'in'; agentId?: string }
   | { kind: 'bye'; reason: string }
   | { kind: 'hb'; agents: AgentSnap[]; turnActive: boolean; pendingPerms: string[]; ctxTokens: number; ctxWindow: number; cost: number; cwdName: string; model: string; label?: string }
 export type WireEvent = Base & Body
@@ -77,6 +78,8 @@ function bodyOf(o: Record<string, unknown>): Record<string, unknown> | null {
       if (!id || !tool || (o.phase !== 'start' && o.phase !== 'end')) return null
       return { kind: 'tool', phase: o.phase, id, tool, ...opt('agentId', str(o.agentId)), ...opt('to', tool === 'SendMessage' ? str(o.to) : undefined) }
     }
+    case 'msg':
+      return o.phase === 'in' ? { kind: 'msg', phase: 'in', ...opt('agentId', str(o.agentId)) } : null
     case 'bye':
       return { kind: 'bye', reason: str(o.reason) ?? 'other' }
     case 'hb': {

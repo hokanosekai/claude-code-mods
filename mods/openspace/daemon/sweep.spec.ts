@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { WireEvent } from '../shared/wire'
-import { emptyState, reduce, statusOf } from './reduce'
+import { emptyState, PAIR_MS, reduce, statusOf } from './reduce'
 import { GONE_MS, isAlive, STALE_MS, sweep } from './sweep'
 
 const start = (pid: number, at: number) => {
@@ -50,5 +50,31 @@ describe('late sweep and stale', () => {
     sweep(st, t + 6000, t, () => true)
     expect(st.sessions.size).toBe(1)
     expect(statusOf(st.sessions.get(42)!)).toBe('idle')
+  })
+})
+
+describe('sweep of unpaired sends', () => {
+  const send = (st: any, pid: number, to: string, at: number) => reduce(st, { pid, sid: 's', epoch: 1, seq: 100 + at, kind: 'tool', phase: 'start', id: 'm' + at, tool: 'SendMessage', to } as WireEvent, at)
+  test('no receive within 5 s: the sweep sends the flight to the door', () => {
+    const st = start(1, 0)
+    send(st, 1, 'some-session-17', 1000)
+    expect(sweep(st, 1000 + PAIR_MS - 1, 1000, () => true).flights).toEqual([])
+    const fx = sweep(st, 1000 + PAIR_MS + 1, 1000 + PAIR_MS - 1, () => true)
+    expect(fx.flights).toEqual([{ from: 1, to: null, at: 1000 + PAIR_MS + 1 }])
+    expect(st.outbound).toEqual([])
+  })
+  test('no receive, but the name matches a display name: the flight goes to that session', () => {
+    const st = start(1, 0)
+    reduce(st, { pid: 2, sid: 's', epoch: 1, seq: 0, kind: 'session', cwdName: 'tensai' } as WireEvent, 0)
+    send(st, 1, 'Tensai', 1000)
+    const fx = sweep(st, 7000, 3000, () => true)
+    expect(fx.flights).toEqual([{ from: 1, to: 2, at: 7000 }])
+  })
+  test('a late sweep drops stale sends without firing them', () => {
+    const st = start(1, 0)
+    send(st, 1, 'x', 1000)
+    const fx = sweep(st, 100_000, 1000, () => true)
+    expect(fx.flights).toEqual([])
+    expect(st.outbound).toEqual([])
   })
 })
