@@ -71,3 +71,22 @@ describe('rugs', () => {
     expect(centre('a')).toEqual(centre('a'))
   })
 })
+
+describe('hits', () => {
+  test('two subagents of one type have their own hit, key and task, a session shows its given name', () => {
+    const p = new Painter(CANVAS_W, CANVAS_H)
+    const sc = new Scene()
+    const agents = [
+      { id: 'a', type: 'Explore', desc: 'd1', task: 't1', startedAt: 0 },
+      { id: 'b', type: 'Explore', desc: 'd2', startedAt: 0 },
+    ]
+    const sessions = new Map([[1, sv(1, 0, { agents })]])
+    sc.sync(sessions.values(), true)
+    const hits = drawFrame(p, sc, sessions, 0, new Map([[1, 'amber otter']]))
+    const ag = hits.filter((h) => h.kind === 'agent')
+    expect(ag.map((h) => h.key)).toEqual(['agent:1:a', 'agent:1:b'])
+    expect(ag.map((h) => h.task)).toEqual(['t1', 'd2'])
+    expect(hits.find((h) => h.kind === 'session')).toMatchObject({ key: 'session:1', name: 'amber otter' })
+    expect(drawFrame(new Painter(CANVAS_W, CANVAS_H), sc, sessions, 0).find((h) => h.kind === 'session')!.name).toBe('s1')
+  })
+})

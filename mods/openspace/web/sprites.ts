@@ -2,7 +2,8 @@
 import type { SessionView, Status } from '../shared/wire'
 import { toScreen } from './iso'
 import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
-import { FLIGHT_MS, type Scene } from './scene'
+import { FLIGHT_MS, type Scene, type Walker } from './scene'
+import { SPOTS } from './spots'
 
 type P = [number, number]
 export const INK = '#1c1a24'
@@ -350,9 +351,16 @@ function plane(p: Painter, x: number, y: number, left: boolean): void {
 }
 
 // ---------- one frame ----------
-export type Hit = { pid: number; box: Box; label: { x: number; y: number }; name: string; kind: 'session' | 'agent'; status: Status }
+export type Hit = { key: string; pid: number; box: Box; label: { x: number; y: number }; name: string; kind: 'session' | 'agent'; status: Status; task?: string }
 
-export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, SessionView>, now: number): Hit[] {
+// The sprite is a single front view: facing is a mirror. Walking, it faces where it goes; standing at a spot, the furniture.
+function faceFlip(w: Pick<Walker, 'pos' | 'path' | 'spot'>): boolean {
+  const next = w.path[0]
+  if (next !== undefined) return next.gx - w.pos.gx - (next.gy - w.pos.gy) < 0
+  return w.spot !== null ? (SPOTS[w.spot] as (typeof SPOTS)[number]).flip : false
+}
+
+export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, SessionView>, now: number, names: ReadonlyMap<number, string> = new Map()): Hit[] {
   const items: Item[] = []
   const overlays: (() => void)[] = []
   const hits: Hit[] = []
@@ -364,8 +372,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
     const look = lookOf(a.pid)
     const status: Status = s?.status ?? 'idle'
     const walking = a.path.length > 0
-    const next = a.path[0]
-    const flip = walking && next !== undefined && (next.gx - a.pos.gx) - (next.gy - a.pos.gy) < 0
+    const flip = faceFlip(a)
     items.push({ depth: a.pos.gx + a.pos.gy, draw: () => {
       const [fx, fy] = at(a.pos.gx, a.pos.gy)
       if (status === 'stale') { p.alpha = 0.55; p.grey = true }
@@ -373,27 +380,27 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
       const box = sprite(p, AV, fx, fy - bob, look, !walking && status === 'waiting_perm', flip)
       p.alpha = 1
       p.grey = false
-      hits.push({ pid: a.pid, box, label: { x: fx + 5, y: box.y - 1 }, name: s?.displayName ?? '', kind: 'session', status })
+      hits.push({ key: `session:${a.pid}`, pid: a.pid, box, label: { x: fx + 5, y: box.y - 1 }, name: names.get(a.pid) ?? s?.displayName ?? '', kind: 'session', status })
       if (walking || !s) return
       if (status === 'working') { const g = glyphOf(s.tool ?? ''); overlays.push(() => bubble(p, fx + 10, box.y + 2, g)) }
       if (status === 'waiting_perm' && Math.floor(now / 400) % 3 !== 2) overlays.push(() => bubble(p, fx + 13, box.y - 1, 'bang', '#ff9a1f', INK, '#ffffff'))
-      if (status === 'idle') { const lift = Math.floor(now / 300) % 3; overlays.push(() => zz(p, fx + 8, box.y - 2 - lift)) }
+      if (status === 'idle' && a.place === 'desk') { const lift = Math.floor(now / 300) % 3; overlays.push(() => zz(p, fx + 8, box.y - 2 - lift)) }
     } })
-    if (s && s.seat !== null && !walking && !a.leaving) {
-      const spots = seatSpots(s.seat).agents
-      s.agents.slice(0, spots.length).forEach((ag, i) => {
-        const sp = spots[i]
-        items.push({ depth: sp.gx + sp.gy, draw: () => {
-          const [x, y] = at(sp.gx, sp.gy)
-          const box = sprite(p, MINI, x, y, { ...look, pants: '#4a4f63' })
-          const kind = kindOf(ag.type)
-          accessory(p, kind, box.x + box.w - 1, box.y + 8)
-          if (kind) box.w += 4
-          if (ag.tool) { const g = glyphOf(ag.tool); overlays.push(() => bubble(p, x + 8, box.y + 1, g)) }
-          hits.push({ pid: a.pid, box, label: { x: x + 5, y: box.y - 1 }, name: ag.type, kind: 'agent', status })
-        } })
-      })
-    }
+  }
+  for (const h of scene.helpers.values()) {
+    const s = sessions.get(h.pid)
+    const ag = s?.agents.find((x) => x.id === h.agentId)
+    if (!s || !ag) continue
+    const look = lookOf(h.pid)
+    items.push({ depth: h.pos.gx + h.pos.gy, draw: () => {
+      const [x, y] = at(h.pos.gx, h.pos.gy)
+      const box = sprite(p, MINI, x, y, { ...look, pants: '#4a4f63' })
+      const kind = kindOf(ag.type)
+      accessory(p, kind, box.x + box.w - 1, box.y + 8)
+      if (kind) box.w += 4
+      if (ag.tool) { const g = glyphOf(ag.tool); overlays.push(() => bubble(p, x + 8, box.y + 1, g)) }
+      hits.push({ key: `agent:${h.pid}:${h.agentId}`, pid: h.pid, box, label: { x: x + 5, y: box.y - 1 }, name: ag.type, kind: 'agent', status: s.status, task: ag.task || ag.desc })
+    } })
   }
   items.sort((a, b) => a.depth - b.depth).forEach((i) => i.draw())
   overlays.forEach((f) => f())

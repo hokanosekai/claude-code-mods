@@ -174,6 +174,7 @@ addEventListener('keydown', (ev) => {
 let last = performance.now()
 setInterval(() => {
   const now = performance.now()
+  scene.tick(sessions, Date.now())
   scene.step(now - last)
   scene.prune(now)
   last = now
