@@ -1,6 +1,6 @@
 {
   "name": "android-adb",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Inspect and control Android apps through explicit, bounded ADB actions.",
   "author": {
     "name": "Hokanosekai",
