@@ -1,12 +1,18 @@
 // Page glue: state from the daemon, the render loop, labels, selection and the HUD.
 import { Pseudos } from '../shared/pseudo'
 import type { Patch, SessionView } from '../shared/wire'
+import { minutesOf, parseTimeParam } from './clock'
+import { lightAt, lightKey, phaseNow, type Phase } from './daycycle'
+import { Effects } from './effects'
+import { drawIcon, iconFor } from './icons'
+import { labelVisible, pickHit } from './labels'
 import { fitScale } from './iso'
 import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
 import { renderPanel } from './panel'
 import { Scene } from './scene'
 import { placeBubbles, type Rect } from './place'
 import { drawFrame, drawRoom, Painter, type Hit } from './sprites'
+import { drawSky } from './sky'
 import { clip } from './text'
 
 const sessions = new Map<number, SessionView>()
@@ -18,6 +24,13 @@ const scene = new Scene(coffeeSec >= 1 && coffeeSec <= 600 ? { coffeeMs: coffeeS
 let selected: number | null = null
 let scale = 3
 let hits: Hit[] = []
+const effects = new Effects()
+let hover: { key: string; kind: 'session' | 'agent'; pid: number } | null = null
+let alt = false
+let phase: Phase | null = null
+const phaseChip = document.getElementById('c-phase') as HTMLElement
+const phaseIcon = (document.getElementById('phase-icon') as HTMLCanvasElement).getContext('2d') as CanvasRenderingContext2D
+const PHASE_NAME: Record<Phase, string> = { night: 'night', dawn: 'dawn', day: 'day', dusk: 'dusk' }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const stage = $<HTMLDivElement>('stage')
@@ -29,16 +42,60 @@ canvas.width = CANVAS_W
 canvas.height = CANVAS_H
 const ctx = canvas.getContext('2d')!
 const painter = new Painter(CANVAS_W, CANVAS_H)
-drawRoom(painter)
-const background = painter.data.slice()
+const background = new Uint8ClampedArray(painter.data.length)
+const skyCanvas = $<HTMLCanvasElement>('sky')
+const skyCtx = skyCanvas.getContext('2d')!
+let skyPainter = new Painter(1, 1)
+
+// ?time=HH:MM fixes the hour of the page (sky, tint, clock). Page only: the daemon never sees it.
+const fixedMinutes = parseTimeParam(new URLSearchParams(location.search).get('time'))
+const minutesNow = (): number => fixedMinutes ?? minutesOf(new Date())
+let light = lightAt(minutesNow())
+let lightK = lightKey(minutesNow())
+let lastMinute = minutesNow()
+
+// The sky behind the room is as big as the page, in the room's own pixels, and is drawn only when the light changes or the page is resized.
+function paintSky(): void {
+  const w = Math.ceil(innerWidth / scale), h = Math.ceil(innerHeight / scale)
+  if (skyPainter.w !== w || skyPainter.h !== h) {
+    skyPainter = new Painter(w, h)
+    skyCanvas.width = w
+    skyCanvas.height = h
+    skyCanvas.style.width = `${w * scale}px`
+    skyCanvas.style.height = `${h * scale}px`
+  }
+  drawSky(skyPainter, light)
+  skyCtx.putImageData(new ImageData(skyPainter.data, w, h), 0, 0)
+}
+// The room's windows and clock are baked into `background`: redone when the light changes and at each minute, never per frame.
+function bakeRoom(): void {
+  painter.data.fill(0)
+  drawRoom(painter, light)
+  background.set(painter.data)
+}
+bakeRoom()
 
 function resize(): void {
   scale = fitScale(stage.clientWidth, stage.clientHeight, CANVAS_W, CANVAS_H)
   wrap.style.width = `${CANVAS_W * scale}px`
   wrap.style.height = `${CANVAS_H * scale}px`
+  paintSky()
 }
 addEventListener('resize', resize)
 resize()
+
+function tickLight(): void {
+  const m = minutesNow()
+  if (m === lastMinute) return
+  lastMinute = m
+  const k = lightKey(m)
+  light = lightAt(m)
+  bakeRoom()
+  if (k !== lightK) {
+    lightK = k
+    paintSky()
+  }
+}
 
 const nameOf = (pid: number): string => names.get(pid) ?? sessions.get(pid)?.displayName ?? ''
 const rename = (): void => {
@@ -80,9 +137,12 @@ function hud(link: Link): void {
 }
 
 function apply(p: Patch): void {
-  if (p.kind === 'session') sessions.set(p.session.pid, p.session)
-  else if (p.kind === 'removed') {
+  if (p.kind === 'session') {
+    effects.observe(sessions.get(p.session.pid), p.session, performance.now())
+    sessions.set(p.session.pid, p.session)
+  } else if (p.kind === 'removed') {
     sessions.delete(p.pid)
+    effects.forget(p.pid)
     if (selected === p.pid) select(null)
   } else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
   rename()
@@ -105,6 +165,7 @@ async function load(): Promise<boolean> {
     const j = (await r.json()) as { sessions: SessionView[] }
     sessions.clear()
     for (const s of j.sessions) sessions.set(s.pid, s)
+    effects.prune(performance.now(), new Set(sessions.keys())) // nothing held for a session that left while the page was away
     rename()
     scene.sync(sessions.values(), scene.actors.size === 0)
     if (selected !== null && !sessions.has(selected)) select(null)
@@ -175,6 +236,7 @@ function renderLabels(): void {
   const fixed: HTMLSpanElement[] = []
   const bubbles: { el: HTMLSpanElement; top: number }[] = []
   for (const h of hits) {
+    if (!labelVisible({ key: h.key, kind: h.kind, pid: h.pid, status: h.status }, { selected, hover, alt })) continue
     fixed.push(tag(h.key, h.name, `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`, h.label.x * scale, h.label.y * scale))
     if (h.kind === 'agent' && h.task) {
       const top = h.label.y * scale - 26
@@ -198,14 +260,30 @@ function renderLabels(): void {
 }
 
 canvas.addEventListener('click', (ev) => {
-  const x = ev.offsetX / scale
-  const y = ev.offsetY / scale
-  const hit = [...hits].reverse().find((h) => x >= h.box.x && x < h.box.x + h.box.w && y >= h.box.y && y < h.box.y + h.box.h)
+  const hit = pickHit(hits, ev.offsetX / scale, ev.offsetY / scale)
   select(hit ? hit.pid : null)
 })
+canvas.addEventListener('mousemove', (ev) => {
+  const h = pickHit(hits, ev.offsetX / scale, ev.offsetY / scale)
+  hover = h ? { key: h.key, kind: h.kind, pid: h.pid } : null
+})
+canvas.addEventListener('mouseleave', () => { hover = null })
 addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && selected !== null) select(null)
+  if (ev.key === 'Alt') alt = true
 })
+addEventListener('keyup', (ev) => { if (ev.key === 'Alt') alt = false })
+addEventListener('blur', () => { alt = false })
+
+function tickPhase(): void {
+  const ph = phaseNow(minutesNow())
+  if (ph === phase) return
+  phase = ph
+  drawIcon(phaseIcon, iconFor(ph))
+  phaseChip.title = PHASE_NAME[ph]
+  ;(document.getElementById('phase-text') as HTMLElement).textContent = PHASE_NAME[ph]
+  phaseChip.hidden = false
+}
 
 let last = performance.now()
 setInterval(() => {
@@ -213,9 +291,12 @@ setInterval(() => {
   scene.tick(sessions, Date.now(), now)
   scene.step(now - last)
   scene.prune(now)
+  effects.prune(now)
   last = now
+  tickLight()
+  tickPhase()
   painter.data.set(background)
-  hits = drawFrame(painter, scene, sessions, now, names)
+  hits = drawFrame(painter, scene, sessions, now, names, { light, effects, selected })
   ctx.putImageData(new ImageData(painter.data, CANVAS_W, CANVAS_H), 0, 0)
   renderLabels()
 }, 100)
