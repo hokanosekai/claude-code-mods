@@ -1,5 +1,5 @@
 // All pixel art, drawn by code into an RGBA buffer: room, furniture, avatars, bubbles, planes. Original sprites.
-import type { SessionView, Status } from '../shared/wire'
+import type { AgentView, SessionView, Status } from '../shared/wire'
 import { toScreen } from './iso'
 import { DESKS, ISLAND_RECTS, ORIGIN, RD, RW, rugColor, rugRepos, seatSpots, WALL } from './layout'
 import { FLIGHT_MS, type Scene, type Walker } from './scene'
@@ -391,11 +391,11 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
   }
   for (const h of scene.helpers.values()) {
     const s = sessions.get(h.pid)
-    const ag = s?.agents.find((x) => x.id === h.agentId)
-    if (!s || !ag) continue
+    const ag: AgentView | undefined = s?.agents.find((x) => x.id === h.agentId) ?? (h.leaving ? { id: h.agentId, type: h.type, desc: '', startedAt: 0 } : undefined)
+    if (!ag || (!s && !h.leaving)) continue
     const look = lookOf(h.pid)
     // The left-side spots sort before their own desk: at home, a subagent is drawn just after the desk so its top cannot cover it.
-    const desk = s.seat !== null && h.place === 'desk' ? (DESKS[s.seat] as (typeof DESKS)[number]) : null
+    const desk = s && s.seat !== null && h.place === 'desk' ? (DESKS[s.seat] as (typeof DESKS)[number]) : null
     const depth = desk ? Math.max(h.pos.gx + h.pos.gy, deskDepth(desk) + 0.01) : h.pos.gx + h.pos.gy
     items.push({ depth, draw: () => {
       const [x, y] = at(h.pos.gx, h.pos.gy)
@@ -404,7 +404,7 @@ export function drawFrame(p: Painter, scene: Scene, sessions: Map<number, Sessio
       accessory(p, kind, box.x + box.w - 1, box.y + 8)
       if (kind) box.w += 4
       if (ag.tool) { const g = glyphOf(ag.tool); overlays.push(() => bubble(p, x + 8, box.y + 1, g)) }
-      hits.push({ key: `agent:${h.pid}:${h.agentId}`, pid: h.pid, box, label: { x: x + 5, y: box.y - 1 }, name: ag.type, kind: 'agent', status: s.status, task: ag.task || ag.desc })
+      hits.push({ key: `agent:${h.pid}:${h.agentId}`, pid: h.pid, box, label: { x: x + 5, y: box.y - 1 }, name: ag.type, kind: 'agent', status: s?.status ?? 'idle', task: ag.task || ag.desc })
     } })
   }
   items.sort((a, b) => a.depth - b.depth).forEach((i) => i.draw())

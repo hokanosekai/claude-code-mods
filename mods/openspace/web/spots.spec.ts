@@ -53,3 +53,15 @@ describe('spots', () => {
     for (const s of ofKind('web')) expect(s.flip).toBe(false)
   })
 })
+
+describe('subagent homes', () => {
+  test('all 16 seats: every home is walkable and reachable from the door', () => {
+    for (let seat = 0; seat < SEATS; seat++) {
+      for (const h of seatSpots(seat).agents) {
+        const c = { x: Math.floor(h.gx), y: Math.floor(h.gy) }
+        expect(walkable(c.x, c.y)).toBe(true)
+        expect(bfs(walkable, DOOR_CELL, c)).not.toBeNull()
+      }
+    }
+  })
+})

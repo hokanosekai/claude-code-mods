@@ -12,7 +12,7 @@ export const COFFEE_MS = 10 * 60_000 // an idle session this old goes for coffee
 
 export type Walker = { pos: GridPt; path: GridPt[]; target: GridPt; home: GridPt; place: Place; spot: number | null; hyst: Hysteresis }
 export type Actor = Walker & { pid: number; leaving: boolean }
-export type Helper = Walker & { pid: number; agentId: string }
+export type Helper = Walker & { pid: number; agentId: string; type: string; leaving: boolean }
 export type PlaneFlight = { from: GridPt; to: GridPt; t0: number }
 
 const cellOf = (p: GridPt) => ({ x: Math.floor(p.gx), y: Math.floor(p.gy) })
@@ -53,6 +53,7 @@ export class Scene {
         })
       } else if (a.leaving || !same(a.home, spot)) {
         this.release(a)
+        a.hyst = new Hysteresis()
         a.leaving = false
         a.home = spot
         a.place = 'desk'
@@ -72,21 +73,26 @@ export class Scene {
   }
 
   // Called once per frame with the epoch clock: each walker's tool feeds its hysteresis and may change where it goes.
-  tick(sessions: ReadonlyMap<number, SessionView>, wall: number): void {
+  tick(sessions: ReadonlyMap<number, SessionView>, wall: number, mono: number = wall): void {
     this.syncHelpers(sessions.values())
     for (const a of this.actors.values()) {
       const s = sessions.get(a.pid)
       if (a.leaving || !s || s.status === 'stale') continue
+      if (s.status === 'waiting_perm') {
+        a.hyst = new Hysteresis()
+        this.go(a, 'desk')
+        continue
+      }
       const kind = s.status === 'working' && s.tool ? toolKind(s.tool) : null
-      const settled = a.hyst.observe(kind, wall)
+      const settled = a.hyst.observe(kind, mono)
       const coffee = s.status === 'idle' && s.idleSince !== null && wall - s.idleSince >= this.coffeeMs
       this.go(a, coffee ? 'coffee' : settled)
     }
     for (const h of this.helpers.values()) {
       const s = sessions.get(h.pid)
       const ag = s?.agents.find((x) => x.id === h.agentId)
-      if (!s || !ag || s.status === 'stale') continue
-      this.go(h, h.hyst.observe(ag.tool ? toolKind(ag.tool) : null, wall))
+      if (h.leaving || !s || !ag || s.status === 'stale') continue
+      this.go(h, h.hyst.observe(s.status === 'working' && ag.tool ? toolKind(ag.tool) : null, mono))
     }
   }
 
@@ -96,7 +102,10 @@ export class Scene {
       this.advance(a, d)
       if (a.leaving && a.path.length === 0) this.actors.delete(a.pid)
     }
-    for (const h of this.helpers.values()) this.advance(h, d)
+    for (const [key, h] of [...this.helpers]) {
+      this.advance(h, d)
+      if (h.leaving && h.path.length === 0) this.helpers.delete(key)
+    }
   }
 
   addFlight(from: GridPt, to: GridPt, now: number): void {
@@ -166,23 +175,34 @@ export class Scene {
   }
 
   private syncHelpers(sessions: Iterable<SessionView>): void {
-    const want = new Map<string, { owner: Actor; pid: number; agentId: string; home: GridPt }>()
+    const want = new Map<string, { owner: Actor; pid: number; agentId: string; type: string; home: GridPt }>()
     for (const s of sessions) {
       const owner = this.actors.get(s.pid)
       if (!owner || owner.leaving || s.seat === null) continue
       const homes = seatSpots(s.seat).agents
-      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, home: homes[i] as GridPt }))
+      s.agents.slice(0, homes.length).forEach((ag, i) => want.set(`${s.pid}:${ag.id}`, { owner, pid: s.pid, agentId: ag.id, type: ag.type, home: homes[i] as GridPt }))
     }
     for (const [key, h] of [...this.helpers]) {
-      if (want.has(key)) continue
+      if (want.has(key) || h.leaving) continue
       this.release(h)
-      this.helpers.delete(key)
+      if (this.actors.get(h.pid)?.leaving) {
+        h.leaving = true
+        h.place = 'desk'
+        h.target = DOOR_POS
+        h.path = route(h.pos, DOOR_POS)
+      } else this.helpers.delete(key)
     }
     for (const [key, w] of want) {
       const h = this.helpers.get(key)
       if (!h) {
         if (w.owner.path.length > 0) continue
-        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis() })
+        this.helpers.set(key, { pid: w.pid, agentId: w.agentId, type: w.type, leaving: false, pos: { ...w.home }, path: [], target: w.home, home: w.home, place: 'desk', spot: null, hyst: new Hysteresis() })
+      } else if (h.leaving) {
+        h.leaving = false
+        h.hyst = new Hysteresis()
+        h.home = w.home
+        h.target = w.home
+        h.path = route(h.pos, w.home)
       } else if (!same(h.home, w.home)) {
         h.home = w.home
         if (h.place === 'desk') {

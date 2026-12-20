@@ -125,11 +125,11 @@ describe('moves by tool', () => {
     run(sc, m, 10_000)
     expect(a.place).toBe('read')
   })
-  test('a permission wait counts as no tool: after 3 s the actor is back at its desk', () => {
+  test('a permission wait sends the actor back to its desk at once', () => {
     const { sc, m } = world(working(1, 0, 'Read'))
     run(sc, m, 3000)
     m.set(1, sv(1, 0, { status: 'waiting_perm', tool: 'Read' }))
-    run(sc, m, 3500)
+    run(sc, m, 300)
     expect(sc.actors.get(1)!.place).toBe('desk')
   })
 })
@@ -223,5 +223,55 @@ describe('coffee', () => {
     sc.sync(m.values())
     run(sc, m, 60_000)
     expect([2, 3, 4, 5, 6].map((p) => sc.actors.get(p)!.place)).toEqual(['coffee', 'coffee', 'coffee', 'coffee', 'coffee'])
+  })
+})
+
+describe('review fixes', () => {
+  const agent = (id: string, tool?: string) => ({ id, type: 'Explore', desc: 'd', startedAt: 0, ...(tool ? { tool } : {}) })
+  test('re-seating after a leave starts a fresh hysteresis', () => {
+    const { sc, m } = world(working(1, 0, 'Read'))
+    run(sc, m, 3000)
+    expect(sc.actors.get(1)!.hyst.settled).toBe('read')
+    sc.sync([])
+    sc.sync(m.values())
+    expect(sc.actors.get(1)!.hyst.settled).toBe('desk')
+  })
+  test('subagents of a leaving owner walk out to the door with it', () => {
+    const { sc, m } = world(working(1, 0, undefined, { agents: [agent('a1')] }))
+    sc.sync([])
+    expect(sc.helpers.size).toBe(1)
+    const h = sc.helpers.get('1:a1')!
+    expect(h.leaving).toBe(true)
+    run(sc, new Map(), 200)
+    expect(sc.helpers.size).toBe(1)
+    run(sc, new Map(), 15_000)
+    expect(sc.helpers.size).toBe(0)
+    expect(sc.actors.size).toBe(0)
+  })
+  test('a subagent tool counts only while the owner is working', () => {
+    const { sc, m } = world(sv(1, 0, { status: 'idle', agents: [agent('a1', 'Read')] }))
+    run(sc, m, 4000)
+    expect(sc.helpers.get('1:a1')!.place).toBe('desk')
+    m.set(1, sv(1, 0, { status: 'waiting_perm', agents: [agent('a1', 'Read')] }))
+    run(sc, m, 4000)
+    expect(sc.helpers.get('1:a1')!.place).toBe('desk')
+  })
+  test('a permission wait resets the hold: the actor must hold the kind again', () => {
+    const { sc, m } = world(working(1, 0, 'Read'))
+    run(sc, m, 3000)
+    m.set(1, sv(1, 0, { status: 'waiting_perm', tool: 'Read' }))
+    run(sc, m, 200)
+    expect(sc.actors.get(1)!.place).toBe('desk')
+    m.set(1, working(1, 0, 'Read'))
+    run(sc, m, 1000)
+    expect(sc.actors.get(1)!.place).toBe('desk')
+  })
+  test('hysteresis runs on the monotonic clock, not the wall clock', () => {
+    const { sc, m } = world(working(1, 0, 'Read'))
+    // wall jumps 10 s per frame (a clock step), the monotonic clock moves 100 ms
+    for (let i = 0; i < 10; i++) { sc.tick(m, 1e12 + i * 10_000, 5000 + i * 100); sc.step(100) }
+    expect(sc.actors.get(1)!.place).toBe('desk')
+    for (let i = 10; i < 30; i++) { sc.tick(m, 1e12 + i * 10_000, 5000 + i * 100); sc.step(100) }
+    expect(sc.actors.get(1)!.place).toBe('read')
   })
 })
