@@ -49,11 +49,12 @@ test('session.start and tool.call reach the daemon as one batch with the token',
 test('a tool.call whose next throws ends its call as denied and rethrows', async () => {
   const posts: any[] = []
   const timers: (() => void)[] = []
+  const graces: (() => void)[] = []
   const $: any = {
     process: { hookEnv: async () => ({ CLAUDE_PID: '4243', CLAUDE_CODE_SESSION_ID: 's2' }) },
     env: { get: async () => undefined },
     fs: { read: async () => 't' },
-    clock: { now: async () => 1, every: (_ms: number, cb: () => void) => void timers.push(cb) },
+    clock: { now: async () => 1, every: (_ms: number, cb: () => void) => void timers.push(cb), after: (_ms: number, fn: () => void) => (graces.push(fn), { cancel: () => {} }) },
     command: { register: async () => {} },
     session: { id: async () => 's2', cwd: async () => '/w', usage: async () => ({}) },
     http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
@@ -62,7 +63,7 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
   const m = hooks()
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => ({ decision: 'ask' }))
-  await m.get('classic.PermissionRequest')!($, { tool_name: 'Bash', tool_input: {} }, async () => ({}))
+  graces[0]?.()
   let threw = false
   try {
     await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'c9' }, async () => { throw new Error('boom') })
@@ -131,11 +132,12 @@ test('a tool.call from an unknown agent looks it up once and emits agent start w
 
 test('tool.judge settles an auto-mode allow and returns the verdict untouched', async () => {
   const posts: any[] = []
+  const graces: (() => void)[] = []
   const $: any = {
     process: { hookEnv: async () => ({ CLAUDE_PID: '4246', CLAUDE_CODE_SESSION_ID: 's5' }) },
     env: { get: async () => undefined },
     fs: { read: async () => 't' },
-    clock: { now: async () => 1, every: () => {} },
+    clock: { now: async () => 1, every: () => {}, after: (_ms: number, fn: () => void) => (graces.push(fn), { cancel: () => {} }) },
     command: { register: async () => {} },
     session: { id: async () => 's5', cwd: async () => '/w', usage: async () => ({}) },
     http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
@@ -144,10 +146,11 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
   const m = hooks()
   expect(m.has('tool.judge')).toBe(true)
   expect(m.has('tool.run')).toBe(true)
-  expect(m.has('classic.PermissionRequest')).toBe(true)
+  expect(m.has('classic.PermissionRequest')).toBe(false)
+  expect(m.has('classic.Notification')).toBe(false)
   await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
   await m.get('tool.check')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => ({ decision: 'ask' }))
-  await m.get('classic.PermissionRequest')!($, { tool_name: 'Bash', tool_input: {} }, async () => ({}))
+  graces[0]?.()
   const verdict = { decision: 'allow', reason: 'safe' }
   const got = await m.get('tool.judge')!($, { tool: 'Bash', tool_use_id: 'jj1' }, async () => verdict)
   expect(got).toBe(verdict)
@@ -156,36 +159,6 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
   const perms = posts.flat().filter((b: any) => b.kind === 'perm')
   expect(perms.map((b: any) => b.phase)).toEqual(['ask', 'settled'])
   expect(perms[1]).toMatchObject({ id: 'jj1', denied: false })
-})
-
-test('a permission_prompt notification raises the hand for a checked call, other notifications do nothing', async () => {
-  const posts: any[] = []
-  const $: any = {
-    process: { hookEnv: async () => ({ CLAUDE_PID: '4247', CLAUDE_CODE_SESSION_ID: 's6' }) },
-    env: { get: async () => undefined },
-    fs: { read: async () => 't' },
-    clock: { now: async () => 1, every: () => {} },
-    command: { register: async () => {} },
-    session: { id: async () => 's6', cwd: async () => '/w', usage: async () => ({}) },
-    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
-    store: { get: async () => 0, set: async () => {} },
-  }
-  const m = hooks()
-  expect(m.has('classic.Notification')).toBe(true)
-  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
-  const seen: unknown[] = []
-  const next = async (x: unknown) => (seen.push(x), {})
-  await m.get('classic.Notification')!($, { notification_type: 'idle_prompt', message: 'hello private' }, next)
-  await m.get('tool.check')!($, { tool: 'mcp__x__y', tool_use_id: 'nn1' }, async () => ({ decision: 'ask' }))
-  await m.get('classic.Notification')!($, { notification_type: 'permission_prompt', message: 'hello private' }, next)
-  await m.get('classic.PermissionRequest')!($, { tool_name: 'mcp__x__y', tool_input: {} }, next)
-  expect(seen.length).toBe(3)
-  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
-  await wait(20)
-  const asks = posts.flat().filter((b: any) => b.kind === 'perm' && b.phase === 'ask')
-  expect(asks.length).toBe(1)
-  expect(asks[0]).toMatchObject({ id: 'nn1', tool: 'mcp__x__y' })
-  expect(JSON.stringify(posts)).not.toContain('hello private')
 })
 
 function graceWorld(pid: string, sid: string) {

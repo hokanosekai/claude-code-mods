@@ -162,16 +162,6 @@ function judged(e: any, verdict: any): void {
   emit(ctx.tracker.judged(String(e.tool_use_id ?? ''), verdict?.decision))
 }
 
-function requested(e: any): void {
-  if (!ctx) return
-  emit([ctx.tracker.requested(String(e?.tool_name ?? ''), e?.agent_id ? String(e.agent_id) : undefined, e?.tool_use_id ? String(e.tool_use_id) : undefined)])
-}
-
-function prompted(e: any): void {
-  if (!ctx || e?.notification_type !== 'permission_prompt') return
-  emit([ctx.tracker.prompted()])
-}
-
 function toOf(e: any): string | undefined {
   const v = e?.to ?? e?.input?.to
   return typeof v === 'string' ? v : undefined
@@ -241,22 +231,6 @@ export const register: Register = (on, options) => {
     const verdict = await next(e)
     await guard(() => checked($, e, verdict))
     return verdict
-  }) as any)
-  on('classic.PermissionRequest', (async (_$: any, e: any, next: any) => {
-    try {
-      requested(e)
-    } catch {
-      // reporting must never disturb the session
-    }
-    return next(e)
-  }) as any)
-  on('classic.Notification', (async (_$: any, e: any, next: any) => {
-    try {
-      prompted(e)
-    } catch {
-      // reporting must never disturb the session
-    }
-    return next(e)
   }) as any)
   // Not WebFetch or WebSearch: a tool.run hook on them turns off their move to the background.
   on('tool.run', { tool: /^(?!WebFetch$|WebSearch$)/ }, (async (_$: any, e: any, next: any) => {
