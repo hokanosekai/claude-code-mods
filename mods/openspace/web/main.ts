@@ -1,0 +1,140 @@
+// Page glue: state from the daemon, the render loop, labels, selection and the HUD.
+import type { Patch, SessionView } from '../shared/wire'
+import { fitScale } from './iso'
+import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
+import { renderPanel } from './panel'
+import { Scene } from './scene'
+import { drawFrame, drawRoom, Painter, type Hit } from './sprites'
+
+const sessions = new Map<number, SessionView>()
+const scene = new Scene()
+let selected: number | null = null
+let scale = 3
+let hits: Hit[] = []
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const stage = $<HTMLDivElement>('stage')
+const wrap = $<HTMLDivElement>('room-wrap')
+const canvas = $<HTMLCanvasElement>('room')
+const labels = $<HTMLDivElement>('labels')
+const panel = $<HTMLElement>('panel')
+canvas.width = CANVAS_W
+canvas.height = CANVAS_H
+const ctx = canvas.getContext('2d')!
+const painter = new Painter(CANVAS_W, CANVAS_H)
+drawRoom(painter)
+const background = painter.data.slice()
+
+function resize(): void {
+  scale = fitScale(stage.clientWidth, stage.clientHeight, CANVAS_W, CANVAS_H)
+  wrap.style.width = `${CANVAS_W * scale}px`
+  wrap.style.height = `${CANVAS_H * scale}px`
+}
+addEventListener('resize', resize)
+resize()
+
+function posOf(pid: number): GridPt {
+  const a = scene.actors.get(pid)
+  if (a) return a.pos
+  const s = sessions.get(pid)
+  return s && s.seat !== null ? seatSpots(s.seat).stand : DOOR_POS
+}
+
+function select(pid: number | null): void {
+  selected = pid
+  renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, () => select(null))
+}
+
+function hud(connected: boolean): void {
+  const all = [...sessions.values()]
+  $('c-sessions').textContent = `${all.length} session${all.length === 1 ? '' : 's'}`
+  const agents = all.reduce((n, s) => n + s.agents.length, 0)
+  $('c-agents').textContent = `${agents} subagent${agents === 1 ? '' : 's'}`
+  const perms = all.filter((s) => s.status === 'waiting_perm').length
+  const pe = $('c-perms')
+  pe.hidden = perms === 0
+  pe.textContent = `${perms} waiting for permission`
+  const corridor = all.filter((s) => s.seat === null).map((s) => s.displayName)
+  const ce = $('corridor')
+  ce.hidden = corridor.length === 0
+  ce.textContent = `corridor: ${corridor.join(', ')}`
+  $('daemon').classList.toggle('down', !connected)
+  $('daemon-text').textContent = connected ? `daemon ${location.host}` : 'daemon unreachable, retrying'
+}
+
+function apply(p: Patch): void {
+  if (p.kind === 'session') sessions.set(p.session.pid, p.session)
+  else if (p.kind === 'removed') {
+    sessions.delete(p.pid)
+    if (selected === p.pid) select(null)
+  } else scene.addFlight(posOf(p.flight.from), p.flight.to === null ? DOOR_POS : posOf(p.flight.to), performance.now())
+  scene.sync(sessions.values())
+  if (selected !== null) select(selected)
+}
+
+async function load(): Promise<void> {
+  const r = await fetch('/state')
+  if (!r.ok) return
+  const j = (await r.json()) as { sessions: SessionView[] }
+  sessions.clear()
+  for (const s of j.sessions) sessions.set(s.pid, s)
+  scene.sync(sessions.values(), scene.actors.size === 0)
+  if (selected !== null && !sessions.has(selected)) select(null)
+}
+
+function connect(): void {
+  const es = new EventSource('/events')
+  es.addEventListener('open', () => {
+    void load().then(() => hud(true))
+  })
+  es.addEventListener('patch', (ev) => {
+    apply(JSON.parse((ev as MessageEvent).data) as Patch)
+    hud(true)
+  })
+  es.addEventListener('error', () => hud(false))
+}
+
+const tags = new Map<string, HTMLSpanElement>()
+function renderLabels(): void {
+  const live = new Set<string>()
+  for (const h of hits) {
+    const key = `${h.kind}:${h.pid}:${h.name}`
+    live.add(key)
+    let t = tags.get(key)
+    if (!t) {
+      t = document.createElement('span')
+      tags.set(key, t)
+      labels.append(t)
+    }
+    t.textContent = h.name
+    t.className = `tag ${h.kind}${h.kind === 'session' && h.pid === selected ? ' picked' : ''}${h.status === 'stale' ? ' stale' : ''}`
+    t.style.left = `${h.label.x * scale}px`
+    t.style.top = `${h.label.y * scale}px`
+  }
+  for (const [k, t] of tags) if (!live.has(k)) { t.remove(); tags.delete(k) }
+}
+
+canvas.addEventListener('click', (ev) => {
+  const x = ev.offsetX / scale
+  const y = ev.offsetY / scale
+  const hit = [...hits].reverse().find((h) => x >= h.box.x && x < h.box.x + h.box.w && y >= h.box.y && y < h.box.y + h.box.h)
+  select(hit ? hit.pid : null)
+})
+addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && selected !== null) select(null)
+})
+
+let last = performance.now()
+setInterval(() => {
+  const now = performance.now()
+  scene.step(now - last)
+  scene.prune(now)
+  last = now
+  painter.data.set(background)
+  hits = drawFrame(painter, scene, sessions, now)
+  ctx.putImageData(new ImageData(painter.data, CANVAS_W, CANVAS_H), 0, 0)
+  renderLabels()
+}, 100)
+
+hud(false)
+connect()

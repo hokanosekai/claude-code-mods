@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>openspace</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="stage">
+  <div id="room-wrap">
+    <canvas id="room" aria-label="Isometric office of the Claude Code sessions on this machine"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+  </div>
+</div>
+<header id="hud">
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 14 14" aria-hidden="true" shape-rendering="crispEdges"><path d="M7 1 13 4 13 10 7 13 1 10 1 4Z" fill="#f4c430" stroke="#07080d"/><path d="M7 1 7 7 13 4M7 7 1 4M7 7 7 13" fill="none" stroke="#07080d"/></svg>
+    <h1>openspace</h1>
+  </div>
+  <span class="chip" id="c-sessions">0 sessions</span>
+  <span class="chip" id="c-agents">0 subagents</span>
+  <span class="chip alert" id="c-perms" hidden></span>
+  <span class="chip" id="corridor" hidden></span>
+  <span class="chip" id="daemon"><i class="dot"></i><span id="daemon-text">connecting</span></span>
+</header>
+<aside id="panel" aria-label="Session detail" hidden></aside>
+<script type="module" src="/main.js"></script>
+</body>
+</html>
