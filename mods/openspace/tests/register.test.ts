@@ -77,6 +77,33 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
   expect(all.find((b: any) => b.kind === 'perm' && b.phase === 'settled')).toMatchObject({ id: 'c9', denied: true })
 })
 
+test('a tool.call whose result reports an error ends with ok false, one that went well does not', async () => {
+  const posts: any[] = []
+  const timers: (() => void)[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4250', CLAUDE_CODE_SESSION_ID: 's9' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't' },
+    clock: { now: async () => 1, every: (_ms: number, cb: () => void) => void timers.push(cb) },
+    command: { register: async () => {} },
+    session: { id: async () => 's9', cwd: async () => '/w', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  await m.get('session.start')!($, { cwd: '/w' }, async () => ({}))
+  await wait(10)
+  const bad = { ref: 'r', result: {}, text: 'secret failure text', isError: true }
+  expect(await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'f1' }, async () => bad)).toBe(bad)
+  await m.get('tool.call')!($, { tool: 'Bash', tool_use_id: 'f2' }, async () => ({ ref: 'r', result: {}, text: 'fine' }))
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await wait(20)
+  const all = posts.flat()
+  expect(all.find((b: any) => b.kind === 'tool' && b.phase === 'end' && b.id === 'f1')).toMatchObject({ ok: false })
+  expect('ok' in all.find((b: any) => b.kind === 'tool' && b.phase === 'end' && b.id === 'f2')).toBe(false)
+  expect(JSON.stringify(all)).not.toContain('secret failure text')
+})
+
 test('session.receive from a peer emits msg in, others do not, and the delivery always goes on', async () => {
   const posts: any[] = []
   const $: any = {

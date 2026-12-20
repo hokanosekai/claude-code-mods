@@ -211,9 +211,9 @@ async function callStarted($: any, e: any): Promise<void> {
   emit(ctx.tracker.callStart(String(e.tool_use_id ?? ''), String(e.tool ?? ''), e.agentId ? String(e.agentId) : undefined, toOf(e)))
 }
 
-async function callEnded($: any, e: any, denied: boolean): Promise<void> {
+async function callEnded($: any, e: any, denied: boolean, failed: boolean): Promise<void> {
   if (!ctx) return
-  emit(ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied))
+  emit(ctx.tracker.callEnd(String(e.tool_use_id ?? ''), denied, failed))
 }
 
 async function lookup($: any, agentId: string): Promise<void> {
@@ -298,15 +298,17 @@ export const register: Register = (on, options) => {
     if (e.agentId) void guard(() => lookup($, String(e.agentId)))
     await guard(() => callStarted($, e))
     let denied = false
+    let failed = false
     try {
       const ran = await next(e)
       denied = ran?.deny !== undefined
+      failed = ran?.isError === true
       return ran
     } catch (err) {
       denied = true
       throw err
     } finally {
-      await guard(() => callEnded($, e, denied))
+      await guard(() => callEnded($, e, denied, failed))
     }
   }) as any)
   on('session.receive', (async (_$: any, e: any, next: any) => {

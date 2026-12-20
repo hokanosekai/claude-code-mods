@@ -72,8 +72,18 @@ describe('Tracker', () => {
     t.callStart('c1', 'Bash', undefined, undefined)
     expect(t.callEnd('c1', true)).toEqual([
       { kind: 'perm', phase: 'settled', id: 'c1', denied: true },
-      { kind: 'tool', phase: 'end', id: 'c1', tool: 'Bash' },
+      { kind: 'tool', phase: 'end', id: 'c1', tool: 'Bash', ok: false },
     ])
+  })
+  test('a call that errored or was refused ends with ok false, a call that went well carries no flag', () => {
+    const t = new Tracker()
+    t.callStart('a', 'Bash', undefined, undefined)
+    t.callStart('b', 'Bash', undefined, undefined)
+    t.callStart('c', 'Read', 'ag1', undefined)
+    expect(t.callEnd('a', false, true)).toEqual([{ kind: 'tool', phase: 'end', id: 'a', tool: 'Bash', ok: false }])
+    expect(t.callEnd('b', false, false)).toEqual([{ kind: 'tool', phase: 'end', id: 'b', tool: 'Bash' }])
+    expect(t.callEnd('c', false, true)).toEqual([{ kind: 'tool', phase: 'end', id: 'c', tool: 'Read', agentId: 'ag1', ok: false }])
+    expect(JSON.stringify(t.callEnd('zz', false, true))).toBe('[]')
   })
   test('a subagent tool is tracked on the agent and cleared at the end', () => {
     const t = new Tracker()

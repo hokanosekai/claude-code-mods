@@ -202,7 +202,8 @@ export class Tracker {
     return [{ kind: 'tool', phase: 'start', id, tool, ...(agentId ? { agentId } : {}), ...(tool === 'SendMessage' && to ? { to: redact(to, 60) } : {}) }]
   }
 
-  callEnd(id: string, denied: boolean): Body[] {
+  // failed: the tool answered with an error. A refused call (denied) is a failure too. Only the flag leaves, never the error.
+  callEnd(id: string, denied: boolean, failed = false): Body[] {
     const out: Body[] = []
     this.candidates.delete(id)
     if (this.pending.delete(id)) out.push({ kind: 'perm', phase: 'settled', id, denied })
@@ -211,7 +212,7 @@ export class Tracker {
     if (c) {
       const a = c.agentId ? this.agents.get(c.agentId) : undefined
       if (a && a.tool === c.tool) delete a.tool
-      out.push({ kind: 'tool', phase: 'end', id, tool: c.tool, ...(c.agentId ? { agentId: c.agentId } : {}) })
+      out.push({ kind: 'tool', phase: 'end', id, tool: c.tool, ...(c.agentId ? { agentId: c.agentId } : {}), ...(denied || failed ? { ok: false as const } : {}) })
     }
     return out
   }
