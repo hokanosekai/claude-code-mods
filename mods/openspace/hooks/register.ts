@@ -9,6 +9,7 @@ import { Tracker } from './tracker'
 
 const FLUSH_MS = 250
 const HB_MS = 15_000
+const REPO_BUDGET_MS = 300 // how long the .git walk may take before the session is announced with the folder name
 export const ASK_GRACE_MS = 1200 // how long a checked ask may stay silent before it counts as a dialog
 
 let ctx: Ctx | null = null
@@ -121,8 +122,33 @@ async function boot($: any, e: any, options: any): Promise<void> {
   }
   const label = (await $.env.get('CREW_SCOPE')) || (await $.env.get('OPENSPACE_LABEL')) || ''
   const cwd = String(e?.cwd ?? (await $.session.cwd()) ?? '')
-  const repo = await repoName((p) => $.fs.exists(p), cwd)
-  emit([ctx.tracker.start(cwd, label ? String(label) : undefined, repo), ctx.tracker.heartbeat()])
+  void announce($, cwd, label ? String(label) : undefined)
+}
+
+// The .git walk runs off the session.start path: the session body goes out when it resolves, or with the folder fallback after REPO_BUDGET_MS or on failure.
+async function announce($: any, cwd: string, label: string | undefined): Promise<void> {
+  const c = ctx
+  if (!c) return
+  let sent = false
+  const send = (repo?: string) => {
+    if (sent || ctx !== c) return
+    sent = true
+    try {
+      emit([c.tracker.start(cwd, label, repo), c.tracker.heartbeat()])
+    } catch {
+      // reporting must never disturb the session
+    }
+  }
+  try {
+    try {
+      $.clock.after(REPO_BUDGET_MS, () => send())
+    } catch {
+      // no timer: the walk alone decides
+    }
+    send(await repoName((p) => $.fs.exists(p), cwd))
+  } catch {
+    send()
+  }
 }
 
 async function turnStart($: any): Promise<void> {

@@ -1,7 +1,7 @@
 import type { Register } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
-import { register } from '../hooks/register'
+import { ASK_GRACE_MS, register } from '../hooks/register'
 
 const wait = (ms: number) => new Promise<void>((r) => (globalThis as any).setTimeout(r, ms))
 
@@ -54,7 +54,7 @@ test('a tool.call whose next throws ends its call as denied and rethrows', async
     process: { hookEnv: async () => ({ CLAUDE_PID: '4243', CLAUDE_CODE_SESSION_ID: 's2' }) },
     env: { get: async () => undefined },
     fs: { read: async () => 't' },
-    clock: { now: async () => 1, every: (_ms: number, cb: () => void) => void timers.push(cb), after: (_ms: number, fn: () => void) => (graces.push(fn), { cancel: () => {} }) },
+    clock: { now: async () => 1, every: (_ms: number, cb: () => void) => void timers.push(cb), after: (ms: number, fn: () => void) => (ms === ASK_GRACE_MS && graces.push(fn), { cancel: () => {} }) },
     command: { register: async () => {} },
     session: { id: async () => 's2', cwd: async () => '/w', usage: async () => ({}) },
     http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
@@ -137,7 +137,7 @@ test('tool.judge settles an auto-mode allow and returns the verdict untouched', 
     process: { hookEnv: async () => ({ CLAUDE_PID: '4246', CLAUDE_CODE_SESSION_ID: 's5' }) },
     env: { get: async () => undefined },
     fs: { read: async () => 't' },
-    clock: { now: async () => 1, every: () => {}, after: (_ms: number, fn: () => void) => (graces.push(fn), { cancel: () => {} }) },
+    clock: { now: async () => 1, every: () => {}, after: (ms: number, fn: () => void) => (ms === ASK_GRACE_MS && graces.push(fn), { cancel: () => {} }) },
     command: { register: async () => {} },
     session: { id: async () => 's5', cwd: async () => '/w', usage: async () => ({}) },
     http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
@@ -172,6 +172,7 @@ function graceWorld(pid: string, sid: string) {
       now: async () => 1,
       every: () => {},
       after: (ms: number, fn: () => void) => {
+        if (ms !== ASK_GRACE_MS) return { cancel: () => {} }
         const t = { ms, fn, cancelled: false }
         timers.push(t)
         return { cancel: () => void (t.cancelled = true) }
@@ -255,11 +256,36 @@ test('the session event carries the repo found with $.fs.exists', async () => {
   const seen: unknown[] = []
   await m.get('session.start')!($, { cwd: '/work/mono/app' }, async (x: unknown) => (seen.push(x), {}))
   expect(seen.length).toBe(1)
+  await wait(20)
   await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
   await wait(20)
   const all = posts.flat()
-  expect(all.find((b: any) => b.kind === 'session')).toMatchObject({ cwdName: 'app', repo: 'mono' })
+  expect(all.filter((b: any) => b.kind === 'session').at(-1)).toMatchObject({ cwdName: 'app', repo: 'mono' })
   expect(all.find((b: any) => b.kind === 'hb')).toMatchObject({ repo: 'mono' })
   expect(probed).toEqual(['/work/mono/app/.git', '/work/mono/.git'])
 })
 
+
+test('a hung .git probe does not delay session.start, and the session goes out with the folder fallback after the budget', async () => {
+  const posts: any[] = []
+  const afters: (() => void)[] = []
+  const $: any = {
+    process: { hookEnv: async () => ({ CLAUDE_PID: '4303', CLAUDE_CODE_SESSION_ID: 's23' }) },
+    env: { get: async () => undefined },
+    fs: { read: async () => 't', exists: () => new Promise<boolean>(() => {}) },
+    clock: { now: async () => 1, every: () => {}, after: (_ms: number, fn: () => void) => (afters.push(fn), { cancel: () => {} }) },
+    command: { register: async () => {} },
+    session: { id: async () => 's23', cwd: async () => '/work/mono/app', usage: async () => ({}) },
+    http: { fetch: async (_u: string, init: any) => (posts.push(JSON.parse(init.body)), { status: 204 }) },
+    store: { get: async () => 0, set: async () => {} },
+  }
+  const m = hooks()
+  const seen: unknown[] = []
+  await m.get('session.start')!($, { cwd: '/work/mono/app' }, async (x: unknown) => (seen.push(x), {}))
+  expect(seen.length).toBe(1)
+  expect(afters.length).toBe(1)
+  afters[0]!()
+  await m.get('session.end')!($, { reason: 'exit' }, async () => ({}))
+  await wait(20)
+  expect(posts.flat().find((b: any) => b.kind === 'session')).toMatchObject({ cwdName: 'app', repo: 'app' })
+})
