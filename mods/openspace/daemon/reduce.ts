@@ -1,0 +1,204 @@
+// The daemon's state and the deterministic fold of wire events into it (no I/O, the clock is an argument).
+import { SEATS, type AgentView, type Flight, type Patch, type RecentEvent, type SessionView, type Status, type WireEvent } from '../shared/wire'
+
+export type Session = {
+  pid: number; sid: string; epoch: number; lastSeq: number
+  label: string; cwdName: string; displayName: string; named: boolean
+  model: string; seat: number | null; arrivedAt: number
+  agents: Map<string, AgentView>; tool?: string
+  ctxTokens: number; ctxWindow: number; cost: number
+  pendingPerms: Set<string>; turnActive: boolean
+  stale: boolean; staleSince: number | null; lastSeen: number
+  recent: RecentEvent[]
+}
+export type State = { sessions: Map<number, Session> }
+export type Effects = { changed: Set<number>; removed: number[]; flights: Flight[] }
+
+const RECENT = 20
+
+export const emptyState = (): State => ({ sessions: new Map() })
+export const noEffects = (): Effects => ({ changed: new Set(), removed: [], flights: [] })
+
+export function statusOf(s: Session): Status {
+  if (s.stale) return 'stale'
+  if (s.pendingPerms.size > 0) return 'waiting_perm'
+  if (s.turnActive) return 'working'
+  return 'idle'
+}
+
+export function view(s: Session): SessionView {
+  return {
+    pid: s.pid, displayName: s.displayName, cwdName: s.cwdName, model: s.model, status: statusOf(s), seat: s.seat,
+    agents: [...s.agents.values()].map((a) => ({ ...a })), ...(s.tool ? { tool: s.tool } : {}),
+    ctxTokens: s.ctxTokens, ctxWindow: s.ctxWindow, cost: s.cost, arrivedAt: s.arrivedAt, recent: [...s.recent],
+  }
+}
+
+function freeSeat(state: State): number | null {
+  const used = new Set([...state.sessions.values()].map((s) => s.seat))
+  for (let i = 0; i < SEATS; i++) if (!used.has(i)) return i
+  return null
+}
+
+function nameFor(state: State, base: string, self: number): string {
+  const taken = new Set([...state.sessions.values()].filter((s) => s.pid !== self).map((s) => s.displayName))
+  if (!taken.has(base)) return base
+  for (let n = 2; ; n++) if (!taken.has(`${base} #${n}`)) return `${base} #${n}`
+}
+
+function create(state: State, pid: number, now: number): Session {
+  const s: Session = {
+    pid, sid: '', epoch: Number.NaN, lastSeq: -1, label: '', cwdName: '', displayName: '', named: false,
+    model: '', seat: freeSeat(state), arrivedAt: now, agents: new Map(), ctxTokens: 0, ctxWindow: 0, cost: 0,
+    pendingPerms: new Set(), turnActive: false, stale: false, staleSince: null, lastSeen: now, recent: [],
+  }
+  s.displayName = nameFor(state, `pid ${pid}`, pid)
+  state.sessions.set(pid, s)
+  return s
+}
+
+// The display name is set once, from the first label or folder seen, and never recomputed.
+function identify(state: State, s: Session, cwdName: string, label: string | undefined): void {
+  if (cwdName) s.cwdName = cwdName
+  if (label !== undefined) s.label = label
+  if (!s.named && (s.label || s.cwdName)) {
+    s.displayName = nameFor(state, s.label || s.cwdName, s.pid)
+    s.named = true
+  }
+}
+
+function note(s: Session, now: number, text: string): void {
+  s.recent.unshift({ at: now, text })
+  if (s.recent.length > RECENT) s.recent.length = RECENT
+}
+
+function reseat(state: State, fx: Effects): void {
+  const waiting = [...state.sessions.values()].filter((s) => s.seat === null).sort((a, b) => a.arrivedAt - b.arrivedAt)
+  for (const s of waiting) {
+    const seat = freeSeat(state)
+    if (seat === null) return
+    s.seat = seat
+    fx.changed.add(s.pid)
+  }
+}
+
+export function remove(state: State, pid: number, fx: Effects): void {
+  if (!state.sessions.delete(pid)) return
+  fx.removed.push(pid)
+  fx.changed.delete(pid)
+  reseat(state, fx)
+}
+
+export function resolveTo(state: State, from: number, to: string): number | null {
+  const t = to.trim().toLowerCase()
+  const others = [...state.sessions.values()].filter((s) => s.pid !== from)
+  for (const key of ['displayName', 'label', 'cwdName'] as const) {
+    const hit = others.find((s) => s[key] !== '' && s[key].toLowerCase() === t)
+    if (hit) return hit.pid
+  }
+  return null
+}
+
+export function reduce(state: State, e: WireEvent, now: number, fx: Effects = noEffects()): Effects {
+  let s = state.sessions.get(e.pid)
+  if (!s) {
+    if (e.kind === 'bye') return fx
+    s = create(state, e.pid, now)
+  }
+  if (e.epoch !== s.epoch) {
+    s.epoch = e.epoch
+    s.lastSeq = -1
+  }
+  if (e.seq <= s.lastSeq) return fx
+  s.lastSeq = e.seq
+  s.sid = e.sid
+  s.lastSeen = now
+  s.stale = false
+  s.staleSince = null
+  fx.changed.add(s.pid)
+  switch (e.kind) {
+    case 'session':
+      identify(state, s, e.cwdName, e.label)
+      if (e.model) s.model = e.model
+      break
+    case 'turn':
+      if (e.phase === 'start') {
+        s.turnActive = true
+        note(s, now, 'turn started')
+      } else {
+        s.turnActive = false
+        s.pendingPerms.clear()
+        s.tool = undefined
+        if (e.costAdded) s.cost += e.costAdded
+        note(s, now, e.costAdded ? `turn done · +$${e.costAdded.toFixed(2)}` : 'turn done')
+      }
+      break
+    case 'step':
+      if (!e.agentId) {
+        if (e.ctxTokens !== undefined) s.ctxTokens = e.ctxTokens
+        if (e.ctxWindow) s.ctxWindow = e.ctxWindow
+        if (e.model) s.model = e.model
+      }
+      break
+    case 'agent':
+      if (e.phase === 'start') {
+        s.agents.set(e.agentId, { id: e.agentId, type: e.type, desc: e.desc, startedAt: now })
+        note(s, now, `subagent ${e.type} started`)
+      } else {
+        const a = s.agents.get(e.agentId)
+        s.agents.delete(e.agentId)
+        if (a) note(s, now, `subagent ${a.type} done`)
+      }
+      break
+    case 'perm':
+      if (e.phase === 'ask') {
+        s.pendingPerms.add(e.id)
+        note(s, now, `permission asked · ${e.tool}`)
+      } else s.pendingPerms.delete(e.id)
+      break
+    case 'tool': {
+      const a = e.agentId ? s.agents.get(e.agentId) : undefined
+      if (e.phase === 'start') {
+        if (a) a.tool = e.tool
+        else if (!e.agentId) s.tool = e.tool
+        note(s, now, a ? `${e.tool} · ${a.type}` : e.tool)
+        if (e.tool === 'SendMessage' && e.to) fx.flights.push({ from: s.pid, to: resolveTo(state, s.pid, e.to), at: now })
+      } else if (a) {
+        if (a.tool === e.tool) a.tool = undefined
+      } else if (!e.agentId && s.tool === e.tool) s.tool = undefined
+      break
+    }
+    case 'bye':
+      if (e.reason === 'clear') {
+        s.agents.clear()
+        s.pendingPerms.clear()
+        s.turnActive = false
+        s.tool = undefined
+        note(s, now, '/clear')
+      } else remove(state, s.pid, fx)
+      break
+    case 'hb': {
+      identify(state, s, e.cwdName, e.label)
+      if (e.model) s.model = e.model
+      s.turnActive = e.turnActive
+      s.pendingPerms = new Set(e.pendingPerms)
+      s.ctxTokens = e.ctxTokens
+      if (e.ctxWindow) s.ctxWindow = e.ctxWindow
+      s.cost = e.cost
+      const prev = s.agents
+      s.agents = new Map(e.agents.map((a) => [a.agentId, { id: a.agentId, type: a.type, desc: a.desc, ...(a.tool ? { tool: a.tool } : {}), startedAt: prev.get(a.agentId)?.startedAt ?? now }]))
+      break
+    }
+  }
+  return fx
+}
+
+export function patches(state: State, fx: Effects): Patch[] {
+  const out: Patch[] = fx.removed.map((pid) => ({ kind: 'removed', pid }))
+  for (const pid of fx.changed) {
+    const s = state.sessions.get(pid)
+    if (s) out.push({ kind: 'session', session: view(s) })
+  }
+  for (const flight of fx.flights) out.push({ kind: 'flight', flight })
+  return out
+}
