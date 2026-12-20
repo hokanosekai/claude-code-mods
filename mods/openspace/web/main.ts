@@ -10,6 +10,7 @@ import { drawIcon, iconFor } from './icons'
 import { labelVisible, pickHit } from './labels'
 import { fitScale } from './iso'
 import { CANVAS_H, CANVAS_W, DOOR_POS, seatSpots, type GridPt } from './layout'
+import { PANEL_KEY, clampPanel, posText, startPos, type Pos } from './drag'
 import { renderPanel } from './panel'
 import { Scene } from './scene'
 import { placeBubbles, type Rect } from './place'
@@ -42,6 +43,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 const store = {
   get: (k: string): string | null => { try { return localStorage.getItem(k) } catch { return null } },
   set: (k: string, v: string): void => { try { localStorage.setItem(k, v) } catch { /* storage may be off */ } },
+  del: (k: string): void => { try { localStorage.removeItem(k) } catch { /* storage may be off */ } },
 }
 let hover: { key: string; kind: 'session' | 'agent'; pid: number } | null = null
 let alt = false
@@ -169,10 +171,62 @@ function posOf(pid: number): GridPt {
 function select(pid: number | null): void {
   const same = pid !== null && pid === selected
   const top = panel.scrollTop
+  const wasHidden = panel.hidden
   selected = pid
   renderPanel(panel, pid === null ? null : sessions.get(pid) ?? null, pid === null ? '' : nameOf(pid), () => select(null))
+  if (wasHidden && !panel.hidden) placePanel()
   if (same) panel.scrollTop = top
 }
+
+// The panel is a window: it opens top left under the brand and the weather chip, is moved by its title bar, and remembers where it was.
+const brandEl = document.querySelector('.brand') as HTMLElement
+const panelSize = () => ({ w: panel.offsetWidth, head: (panel.querySelector('.panel-head') as HTMLElement | null)?.offsetHeight ?? 44 })
+const panelView = () => ({ w: innerWidth, h: innerHeight })
+function defaultPanelPos(): Pos {
+  const b = brandEl.getBoundingClientRect()
+  const c = chipEl.hidden ? b : chipEl.getBoundingClientRect()
+  return { x: 16, y: Math.round(Math.max(b.bottom, c.bottom) + 8) }
+}
+function movePanel(p: Pos): void {
+  panel.style.left = `${p.x}px`
+  panel.style.top = `${p.y}px`
+}
+function placePanel(): void {
+  if (panel.hidden) return
+  movePanel(startPos(store.get(PANEL_KEY), defaultPanelPos(), panelSize(), panelView()))
+}
+const onHead = (ev: Event): boolean => {
+  const t = ev.target as Element
+  return t.closest('.panel-head') !== null && t.closest('.close') === null // pressing the close button never starts a drag
+}
+let drag: { id: number; dx: number; dy: number } | null = null
+panel.addEventListener('pointerdown', (ev) => {
+  if (!onHead(ev)) return
+  drag = { id: ev.pointerId, dx: ev.clientX - panel.offsetLeft, dy: ev.clientY - panel.offsetTop }
+  panel.setPointerCapture(ev.pointerId)
+  panel.classList.add('dragging')
+})
+panel.addEventListener('pointermove', (ev) => {
+  if (!drag || ev.pointerId !== drag.id) return
+  movePanel(clampPanel({ x: ev.clientX - drag.dx, y: ev.clientY - drag.dy }, panelSize(), panelView()))
+})
+const endDrag = (ev: PointerEvent): void => {
+  if (!drag || ev.pointerId !== drag.id) return
+  drag = null
+  panel.classList.remove('dragging')
+  store.set(PANEL_KEY, posText({ x: panel.offsetLeft, y: panel.offsetTop }))
+}
+panel.addEventListener('pointerup', endDrag)
+panel.addEventListener('pointercancel', endDrag)
+panel.addEventListener('dblclick', (ev) => {
+  if (!onHead(ev)) return
+  store.del(PANEL_KEY)
+  placePanel()
+})
+// a smaller window pulls the panel back on screen, without forgetting where the user put it
+addEventListener('resize', () => {
+  if (!panel.hidden) movePanel(clampPanel({ x: panel.offsetLeft, y: panel.offsetTop }, panelSize(), panelView()))
+})
 
 type Link = 'up' | 'down' | 'retrying' | 'unpaired'
 function hud(link: Link): void {
