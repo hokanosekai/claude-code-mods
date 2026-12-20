@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { TASK_MAX, parseEvent, type Body, type WireEvent } from '../shared/wire'
-import { emptyState, noEffects, patches, reduce, resolveTo, statusOf, view, type State } from './reduce'
+import { MAX_SESSIONS, emptyState, noEffects, patches, reduce, resolveTo, statusOf, view, type State } from './reduce'
 
 let seq = 0
 const ev = (body: Body, over: Partial<WireEvent> = {}): WireEvent => ({ pid: 42, sid: 's1', epoch: 1, seq: seq++, ...body, ...over } as WireEvent)
@@ -371,5 +371,29 @@ describe('stale recovery and caps', () => {
     reduce(st, parsed, 1000)
     expect(Array.from(one(st).repo).length).toBe(60)
     expect(Array.from(one(st).agents.get('a1')!.task!).length).toBe(TASK_MAX)
+  })
+})
+
+describe('placement and bounds', () => {
+  test('a session with no repo and no folder is not placed until one arrives', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: '' }))
+    expect(one(st).seat).toBeNull()
+    feed(st, ev({ kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'app', model: '' }))
+    expect(one(st).seat).toBe(0)
+  })
+  test('a placed session keeps its seat when its repo changes', () => {
+    const st = emptyState()
+    feed(st, ev({ kind: 'session', cwdName: 'a', repo: 'a' }))
+    feed(st, ev({ kind: 'session', cwdName: 'b', repo: 'b' }, { pid: 2 }))
+    feed(st, ev({ kind: 'hb', agents: [], turnActive: false, pendingPerms: [], ctxTokens: 0, ctxWindow: 0, cost: 0, cwdName: 'a', model: '', repo: 'b' }))
+    expect(one(st).seat).toBe(0)
+    expect(one(st).repo).toBe('b')
+  })
+  test('sessions are capped, a new pid past the cap is ignored', () => {
+    const st = emptyState()
+    for (let p = 1; p <= MAX_SESSIONS + 5; p++) feed(st, ev({ kind: 'session', cwdName: 'a' }, { pid: p }))
+    expect(st.sessions.size).toBe(MAX_SESSIONS)
+    expect(st.sessions.has(MAX_SESSIONS + 1)).toBe(false)
   })
 })

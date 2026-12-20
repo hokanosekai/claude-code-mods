@@ -80,6 +80,8 @@ describe('page routes', () => {
     const r = await fetch(`${base}/`, { headers: cookie })
     expect(await r.text()).toBe('<p>room</p>')
     expect(r.headers.get('content-security-policy')).toContain("default-src 'self'")
+    expect(r.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+    expect(r.headers.get('content-security-policy')).toContain("base-uri 'none'")
   })
   test('a path outside the public folder is 404', async () => expect((await fetch(`${base}/..%2f..%2fetc%2fpasswd`, { headers: cookie })).status).toBe(404))
   test('SSE sends a patch after an ingest', async () => {

@@ -46,9 +46,10 @@ A `SendMessage` to a name that matches no session flies out the door.
 ## In the room
 
 - Pseudo: each session shows a name like "amber otter", derived from its session id, so it stays the same across reloads. Two live sessions with the same pseudo get `#2`.
-- Islands: four islands of four desks. A new session sits in an island already used by its repo, else in an empty one, else anywhere free. The rug under an island takes its colour from the repo of its first occupant.
+- Islands: four islands of four desks. A new session sits in an island already used by its repo, else in an empty one, else anywhere free. The rug under an island takes its colour from the repo of the oldest session currently on that island.
 - Moves: after 2 s of reading tools (Read, Grep, Glob, LS) an avatar goes to the bookshelf, after 2 s of web tools (WebFetch, WebSearch, browser MCP) to the windows, after 2 s of planning tools (TodoWrite, plan mode, tasks) to the whiteboard. It goes back to its desk 3 s after the last such tool. Subagents do the same with their own tool.
 - Coffee: a session idle for 10 minutes walks to the coffee machine and goes back to its desk when it works again.
+- Subagents appear at their desk when they start and leave when they finish; they walk out with their session when it leaves.
 - Subagent bubbles: above each subagent, the first 24 characters of its task.
 - Debug: open the page with `?coffee=<seconds>` (1 to 600) to shorten the 10 minutes. It is a page parameter only, the daemon never sees it.
 

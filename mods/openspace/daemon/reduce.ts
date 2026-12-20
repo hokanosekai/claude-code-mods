@@ -17,6 +17,7 @@ export type Effects = { changed: Set<number>; removed: number[]; flights: Flight
 
 const RECENT = 20
 const CAP = 50
+export const MAX_SESSIONS = 256
 export const PAIR_MS = 5000
 
 export const emptyState = (): State => ({ sessions: new Map(), outbound: [] })
@@ -138,7 +139,7 @@ export function resolveTo(state: State, from: number, to: string): number | null
 export function reduce(state: State, e: WireEvent, now: number, fx: Effects = noEffects()): Effects {
   let s = state.sessions.get(e.pid)
   if (!s) {
-    if (e.kind === 'bye') return fx
+    if (e.kind === 'bye' || state.sessions.size >= MAX_SESSIONS) return fx
     s = create(state, e.pid, now)
   }
   if (e.epoch < s.epoch) return fx
@@ -257,7 +258,7 @@ export function reduce(state: State, e: WireEvent, now: number, fx: Effects = no
       break
     }
   }
-  if (!s.placed && (e.kind === 'session' || e.kind === 'hb')) {
+  if (!s.placed && s.repo !== '') {
     s.seat = seatFor(state, s.repo)
     s.placed = true
   }
