@@ -22,6 +22,8 @@ The shell equivalents are `claude plugin marketplace add hokanosekai/claude-code
 | [remind](mods/remind/README.md) | Dated reminders Claude keeps in context until done: per project or global, with lead time, recurrence, a side panel and a status line. |
 | [android-adb](mods/android-adb/README.md) | Inspect and control Android apps through bounded ADB tools: devices, logs, UI tree, screenshots, taps, recordings, deploy. A Bash guard asks before raw device commands. |
 
+openspace (live isometric office of your Claude Code sessions) moved to its own repo and marketplace: [hokanosekai/openspace](https://github.com/hokanosekai/openspace).
+
 ## Security
 
 - better-line: reads git state through `$.vcs`, no writes, no network.
